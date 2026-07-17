@@ -1,0 +1,53 @@
+spring:
+  application:
+    name: app-service
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:monolith}
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+
+server:
+  port: ${PORT:8083}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  pattern:
+    console: "[%d{yyyy-MM-dd HH:mm:ss.SSS}] [%X{traceId}] %-5level %logger{36} - %msg%n"
+  level:
+    root: INFO
+    com.fkw.appservice: DEBUG
+
+---
+spring:
+  config:
+    activate:
+      on-profile: monolith
+
+fkw:
+  services:
+    report-engine:
+      url: ${REPORT_ENGINE_URL:http://localhost:8082}
+  internal:
+    token: ${INTERNAL_TOKEN:your-internal-token}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+
+spring.freemarker.cache: false
+
+logging:
+  level:
+    com.fkw.appservice: DEBUG
+    org.springframework.web: DEBUG

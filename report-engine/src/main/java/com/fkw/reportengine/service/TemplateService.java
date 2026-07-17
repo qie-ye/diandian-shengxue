@@ -1,0 +1,459 @@
+package com.fkw.reportengine.service;
+
+import com.fkw.common.ApiException;
+import com.fkw.common.ErrorCode;
+import com.fkw.common.TemplateNotFoundException;
+import com.fkw.reportengine.config.ReportProperties;
+import com.fkw.reportengine.datasource.SqlSecurityValidator;
+import com.fkw.reportengine.entity.ReportTemplate;
+import com.fkw.reportengine.entity.TemplateSection;
+import com.fkw.reportengine.gray.GrayWhiteListService;
+import com.fkw.reportengine.repository.SectionRepository;
+import com.fkw.reportengine.repository.TemplateRepository;
+import com.fkw.reportengine.variable.VariableContractService;
+import com.fkw.reportengine.variable.VariableContractValidator;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import jakarta.annotation.PostConstruct;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+/**
+ * 模板管理服务
+ * 
+ * 核心功能:
+ * - 模板CRUD（含章节管理）
+ * - 三级缓存（L1 Caffeine / L2 Redis / L3 MySQL）
+ * - 灰度发布（version_gray_percent + agent_gray_percent）
+ * - SQL安全校验（保存时自动触发）
+ * 
+ * 开发缓存: dev profile设置 spring.freemarker.cache=false
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class TemplateService {
+
+    private final TemplateRepository templateRepository;
+    private final SectionRepository sectionRepository;
+    private final SqlSecurityValidator sqlSecurityValidator;
+    private final ReportProperties reportProperties;
+    private final VariableContractService variableContractService;
+    private final ObjectMapper objectMapper;
+    private final GrayWhiteListService grayWhiteListService;
+
+    @Autowired(required = false)
+    private StringRedisTemplate redisTemplate;
+
+    // L1缓存: Caffeine本地缓存
+    private Cache<String, ReportTemplate> localCache;
+
+    // L2互斥锁前缀
+    private static final String LOCK_PREFIX = "lock:template:";
+    // L2缓存前缀
+    private static final String REDIS_PREFIX = "template:cache:";
+
+    @PostConstruct
+    public void init() {
+        int l1Ttl = reportProperties.getCache().getL1TtlMinutes();
+        this.localCache = Caffeine.newBuilder()
+            .maximumSize(100)
+            .expireAfterWrite(Duration.ofMinutes(l1Ttl))
+            .recordStats()
+            .build();
+        log.info("[TemplateService] L1 Caffeine缓存初始化, TTL={}分钟", l1Ttl);
+    }
+
+    // ========== 查询 ==========
+
+    /**
+     * 按ID查询模板（带三级缓存 + 互斥锁防击穿）
+     */
+    public ReportTemplate findById(Long id) {
+        return loadWithCache("template:id:" + id,
+                () -> templateRepository.findById(id)
+                        .orElseThrow(() -> new TemplateNotFoundException(id)));
+    }
+
+    public ReportTemplate findByCode(String templateCode) {
+        return loadWithCache("template:code:" + templateCode,
+                () -> templateRepository.findByTemplateCode(templateCode)
+                        .orElseThrow(() -> new TemplateNotFoundException(templateCode)));
+    }
+
+    /**
+     * 三级缓存加载: L1 Caffeine → L2 Redis(带互斥锁) → L3 MySQL
+     * 提取 findById/findByCode 的公共逻辑，消除重复嵌套。
+     */
+    private ReportTemplate loadWithCache(String cacheKey, Supplier<ReportTemplate> dbLoader) {
+        ReportTemplate cached = localCache.getIfPresent(cacheKey);
+        if (cached != null) return cached;
+
+        if (redisTemplate == null) {
+            return loadFromDbAndCache(cacheKey, dbLoader);
+        }
+
+        ReportTemplate fromRedis = getFromRedis(cacheKey);
+        if (fromRedis != null) {
+            localCache.put(cacheKey, fromRedis);
+            return fromRedis;
+        }
+
+        return loadWithLock(cacheKey, dbLoader);
+    }
+
+    private ReportTemplate loadWithLock(String cacheKey, Supplier<ReportTemplate> dbLoader) {
+        String lockKey = LOCK_PREFIX + cacheKey;
+        boolean locked = acquireLock(lockKey);
+        try {
+            ReportTemplate doubleCheck = getFromRedis(cacheKey);
+            if (doubleCheck != null) {
+                localCache.put(cacheKey, doubleCheck);
+                return doubleCheck;
+            }
+            return loadFromDbAndCache(cacheKey, dbLoader);
+        } finally {
+            if (locked) {
+                releaseLock(lockKey);
+            }
+        }
+    }
+
+    private ReportTemplate loadFromDbAndCache(String cacheKey, Supplier<ReportTemplate> dbLoader) {
+        ReportTemplate template = dbLoader.get();
+        if (redisTemplate != null) {
+            putToRedis(cacheKey, template);
+        }
+        localCache.put(cacheKey, template);
+        return template;
+    }
+
+    /**
+     * 分页查询模板列表
+     */
+    public Page<ReportTemplate> listTemplates(String category, Integer status, Pageable pageable) {
+        boolean hasCategory = StringUtils.hasText(category);
+        boolean hasStatus = status != null;
+
+        if (hasCategory && hasStatus) return templateRepository.findByCategoryAndStatus(category, status, pageable);
+        if (hasCategory) return templateRepository.findByCategory(category, pageable);
+        if (hasStatus) return templateRepository.findByStatus(status, pageable);
+        return templateRepository.findAll(pageable);
+    }
+
+    /**
+     * 查询模板的所有章节
+     */
+    public List<TemplateSection> findSections(Long templateId) {
+        return sectionRepository.findByTemplateId(templateId);
+    }
+
+    // ========== 保存/更新 ==========
+
+    /**
+     * 保存模板（含安全校验 + 变量契约校验）
+     *
+     * 保存时自动触发:
+     * 1. SQL安全校验（SQL_LOCAL类型）
+     * 2. 变量契约提取与校验（AST分析）
+     * 3. 变量完整性/类型兼容性/必填项覆盖检查
+     *
+     * 如果变量校验发现ERROR且配置为强制校验，则阻止保存
+     */
+    @Transactional
+    public ReportTemplate saveTemplate(ReportTemplate template) {
+        // 检查模板代码唯一性
+        if (template.getId() == null && templateRepository.existsByTemplateCode(template.getTemplateCode())) {
+            throw new ApiException(ErrorCode.TEMPLATE_CODE_EXISTS);
+        }
+
+        // SQL安全校验
+        validateDataSourceConfig(template.getDataSourceConfig());
+
+        // 变量契约校验（AST提取 + 交叉校验）
+        VariableContractValidator.ValidationReport varReport =
+            variableContractService.validateOnSave(template);
+
+        if (varReport.hasErrors() && reportProperties.isVariableValidationEnforced()) {
+            log.error("[TemplateService] 模板变量校验未通过，阻止保存: code={}, errors={}",
+                template.getTemplateCode(), varReport.getErrorCount());
+            throw new ApiException(ErrorCode.TEMPLATE_VARIABLE_INVALID,
+                "变量校验失败: " + varReport.getMessage());
+        }
+
+        ReportTemplate saved = templateRepository.save(template);
+
+        // 清除缓存
+        evictCache(saved.getTemplateCode());
+
+        log.info("[TemplateService] 模板保存成功: code={}, id={}, varStatus={}",
+            saved.getTemplateCode(), saved.getId(), varReport.getStatus());
+        return saved;
+    }
+
+    /**
+     * 保存模板章节
+     */
+    @Transactional
+    public void saveSections(Long templateId, List<TemplateSection> sections) {
+        // 先删除旧章节
+        sectionRepository.deleteByTemplateId(templateId);
+        
+        // 保存新章节
+        for (TemplateSection section : sections) {
+            section.setTemplateId(templateId);
+            sectionRepository.save(section);
+        }
+        
+        log.info("[TemplateService] 章节保存成功: templateId={}, count={}", templateId, sections.size());
+    }
+
+    // ========== 发布/灰度 ==========
+
+    /**
+     * 发布模板（支持灰度）
+     * 
+     * @param templateId 模板ID
+     * @param versionGrayPercent 模板版本灰度比例(0-100)
+     * @param agentGrayPercent Agent模式灰度比例(0-100)
+     */
+    @Transactional
+    public void publishTemplate(Long templateId, Integer versionGrayPercent, Integer agentGrayPercent) {
+        ReportTemplate template = findById(templateId);
+        
+        if (!template.isDraft() && !template.isGray() && !template.isPublished()) {
+            throw new ApiException(ErrorCode.TEMPLATE_STATUS_INVALID, "只有草稿、灰度或已发布状态的模板可以发布");
+        }
+        
+        versionGrayPercent = clampPercent(versionGrayPercent);
+        agentGrayPercent = clampPercent(agentGrayPercent);
+        
+        int newStatus = versionGrayPercent < 100 ? 1 : 2;
+        
+        templateRepository.updateStatus(templateId, newStatus);
+        templateRepository.updateGrayPercent(templateId, versionGrayPercent, agentGrayPercent);
+        
+        evictCache(template.getTemplateCode());
+        
+        log.info("[TemplateService] 模板发布: id={}, status={}, versionGray={}, agentGray={}",
+            templateId, newStatus, versionGrayPercent, agentGrayPercent);
+    }
+
+    /**
+     * 一键回滚
+     */
+    @Transactional
+    public void rollbackTemplate(Long templateId) {
+        ReportTemplate template = findById(templateId);
+        
+        templateRepository.updateGrayPercent(templateId, 0, 0);
+        templateRepository.updateStatus(templateId, 2); // 回到已发布状态
+        
+        evictCache(template.getTemplateCode());
+        
+        log.info("[TemplateService] 模板回滚: id={}", templateId);
+    }
+
+    /**
+     * 下线模板
+     */
+    @Transactional
+    public void offlineTemplate(Long templateId) {
+        ReportTemplate template = findById(templateId);
+        templateRepository.updateStatus(templateId, 3); // 已下线
+        evictCache(template.getTemplateCode());
+        log.info("[TemplateService] 模板下线: id={}", templateId);
+    }
+
+    @Transactional
+    public void deleteTemplate(Long templateId) {
+        sectionRepository.deleteByTemplateId(templateId);
+        templateRepository.deleteById(templateId);
+        log.info("[TemplateService] 模板删除: id={}", templateId);
+    }
+
+    // ========== 灰度路由 ==========
+
+    /**
+     * 判断用户是否命中Agent灰度
+     * 规则: 白名单 > 百分比; hash(userId + templateCode + "AGENT") % 100 < agentGrayPercent
+     */
+    public boolean shouldUseAgent(Long userId, ReportTemplate template) {
+        if (!template.isAgentEnabled()) return false;
+        if (grayWhiteListService.isWhiteListed(template.getTemplateCode(), userId, "AGENT")) return true;
+
+        Integer grayPercent = template.getAgentGrayPercent();
+        if (grayPercent == null || grayPercent <= 0) return false;
+        if (grayPercent >= 100) return true;
+
+        int hash = Math.abs((userId + template.getTemplateCode() + "AGENT").hashCode()) % 100;
+        return hash < grayPercent;
+    }
+
+    /**
+     * 判断用户是否命中版本灰度
+     * 规则: 白名单 > 百分比; hash(userId + templateCode + "VERSION") % 100 < versionGrayPercent
+     */
+    public boolean shouldUseNewVersion(Long userId, ReportTemplate template) {
+        if (grayWhiteListService.isWhiteListed(template.getTemplateCode(), userId, "VERSION")) return true;
+
+        Integer grayPercent = template.getVersionGrayPercent();
+        if (grayPercent == null || grayPercent <= 0) return false;
+        if (grayPercent >= 100) return true;
+
+        int hash = Math.abs((userId + template.getTemplateCode() + "VERSION").hashCode()) % 100;
+        return hash < grayPercent;
+    }
+
+    // ========== 缓存管理 ==========
+
+    /**
+     * 清除模板缓存（L1 + L2）
+     */
+    public void evictCache(String templateCode) {
+        // 清除L1
+        localCache.invalidate("template:code:" + templateCode);
+        localCache.invalidate("template:id:" + templateCode); // 尽量清除
+
+        // 清除L2
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.delete(REDIS_PREFIX + "template:code:" + templateCode);
+                // 通过ID的缓存需要scan清除（简化：直接根据模板代码清除对应的key）
+            } catch (Exception e) {
+                log.warn("[TemplateService] Redis缓存清除失败: {}", e.getMessage());
+            }
+        }
+
+        log.debug("[TemplateService] 缓存清除: {}", templateCode);
+    }
+
+    // ========== L2 Redis缓存私有方法 ==========
+
+    /**
+     * 从Redis获取模板（反序列化）
+     */
+    private ReportTemplate getFromRedis(String cacheKey) {
+        try {
+            String json = redisTemplate.opsForValue().get(REDIS_PREFIX + cacheKey);
+            if (json != null) {
+                log.debug("[TemplateService] L2缓存命中: {}", cacheKey);
+                return objectMapper.readValue(json, ReportTemplate.class);
+            }
+        } catch (Exception e) {
+            log.warn("[TemplateService] Redis反序列化失败: key={}, error={}", cacheKey, e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * 写入Redis缓存（序列化）
+     */
+    private void putToRedis(String cacheKey, ReportTemplate template) {
+        try {
+            String json = objectMapper.writeValueAsString(template);
+            int l2Ttl = reportProperties.getCache().getL2TtlMinutes();
+            redisTemplate.opsForValue().set(REDIS_PREFIX + cacheKey, json,
+                Duration.ofMinutes(l2Ttl));
+            log.debug("[TemplateService] L2缓存回填: {}, TTL={}分钟", cacheKey, l2Ttl);
+        } catch (JsonProcessingException e) {
+            log.warn("[TemplateService] Redis序列化失败: key={}, error={}", cacheKey, e.getMessage());
+        }
+    }
+
+    /**
+     * 获取互斥锁（SET NX EX）
+     */
+    private boolean acquireLock(String lockKey) {
+        try {
+            Boolean success = redisTemplate.opsForValue()
+                .setIfAbsent(lockKey, "1",
+                    Duration.ofSeconds(reportProperties.getCache().getLockTtlSeconds()));
+            return Boolean.TRUE.equals(success);
+        } catch (Exception e) {
+            log.warn("[TemplateService] 获取锁失败: {}, error={}", lockKey, e.getMessage());
+            return true; // 降级：允许执行
+        }
+    }
+
+    /**
+     * 释放互斥锁
+     */
+    private void releaseLock(String lockKey) {
+        try {
+            redisTemplate.delete(lockKey);
+        } catch (Exception e) {
+            log.warn("[TemplateService] 释放锁失败: {}, error={}", lockKey, e.getMessage());
+        }
+    }
+
+    /**
+     * 静默sleep
+     */
+    private void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * 预热模板缓存
+     */
+    public void preheatCache(String templateCode) {
+        try {
+            templateRepository.findByTemplateCode(templateCode).ifPresent(template ->
+                localCache.put("template:code:" + templateCode, template)
+            );
+        } catch (Exception e) {
+            log.warn("[TemplateService] 缓存预热失败: {}", templateCode);
+        }
+    }
+
+    // ========== 私有方法 ==========
+
+    /**
+     * 校验数据源配置中的SQL安全
+     */
+    private void validateDataSourceConfig(String dataSourceConfig) {
+        if (dataSourceConfig == null || dataSourceConfig.isEmpty()) return;
+        
+        try {
+            @SuppressWarnings("unchecked")
+            java.util.List<Map<String, Object>> configs = objectMapper.readValue(dataSourceConfig, java.util.List.class);
+            for (Map<String, Object> config : configs) {
+                String type = (String) config.get("type");
+                if ("SQL_LOCAL".equals(type)) {
+                    String sql = (String) config.get("sql");
+                    if (sql != null && !sql.isEmpty()) {
+                        sqlSecurityValidator.validate(sql);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[TemplateService] 数据源配置校验异常: {}", e.getMessage());
+        }
+    }
+
+    private int clampPercent(Integer percent) {
+        if (percent == null) return 0;
+        return Math.max(0, Math.min(100, percent));
+    }
+}

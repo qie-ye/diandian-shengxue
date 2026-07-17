@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>点点升学 · 报告模板编辑器</title>
+    <!-- GrapesJS -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/grapesjs@0.21.10/dist/css/grapes.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/grapesjs@0.21.10/dist/grapes.min.js"></script>
+    <!-- GrapesJS Plugins -->
+    <script src="https://cdn.jsdelivr.net/npm/grapesjs-preset-webpage@1.0.2/dist/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/grapesjs-blocks-basic@1.0.2/dist/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/grapesjs-plugin-forms@2.0.6/dist/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/grapesjs-tui-image-editor@1.0.2/dist/index.min.js"></script>
+    <!-- Monaco Editor -->
+    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+    <!-- Icons -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.3.67/css/materialdesignicons.min.css">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="./editor.css">
+</head>
+<body>
+    <!-- Top Bar -->
+    <div class="editor-topbar">
+        <div class="topbar-left">
+            <span class="logo">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="2" y="3" width="20" height="18" rx="2" fill="#1a1a2e"/>
+                    <path d="M7 8h10M7 12h7M7 16h5" stroke="#c9a96e" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+                <span class="logo-text">点点升学</span>
+            </span>
+            <span class="separator">|</span>
+            <span class="editor-title">报告模板编辑器</span>
+            <span class="template-name" id="currentTemplateName">未命名模板</span>
+            <span class="save-status" id="saveStatus">
+                <span class="dot unsaved"></span>未保存
+            </span>
+        </div>
+        <div class="topbar-right">
+            <button class="btn btn-secondary" id="btnLoadTemplate">
+                <i class="mdi mdi-folder-open"></i> 打开
+            </button>
+            <button class="btn btn-secondary" id="btnEditCode">
+                <i class="mdi mdi-code-tags"></i> 编辑源码
+            </button>
+            <button class="btn btn-secondary" id="btnPreview">
+                <i class="mdi mdi-eye"></i> 预览
+            </button>
+            <button class="btn btn-primary" id="btnSaveTemplate">
+                <i class="mdi mdi-content-save"></i> 保存模板
+            </button>
+            <button class="btn btn-success" id="btnPublish">
+                <i class="mdi mdi-rocket-launch"></i> 发布
+            </button>
+        </div>
+    </div>
+
+    <!-- Main Editor Area -->
+    <div class="editor-wrapper">
+        <!-- Left Sidebar: Component Blocks -->
+        <div class="sidebar sidebar-left" id="leftSidebar">
+            <div class="sidebar-tabs">
+                <div class="tab active" data-tab="blocks">
+                    <i class="mdi mdi-shape-plus"></i> 组件
+                </div>
+                <div class="tab" data-tab="sections">
+                    <i class="mdi mdi-book-open-variant"></i> 章节
+                </div>
+                <div class="tab" data-tab="variables">
+                    <i class="mdi mdi-variable"></i> 变量
+                </div>
+                <div class="tab" data-tab="layers">
+                    <i class="mdi mdi-layers"></i> 图层
+                </div>
+            </div>
+            <div class="tab-content active" id="tab-blocks">
+                <div id="blocks-panel"></div>
+            </div>
+            <div class="tab-content" id="tab-sections">
+                <div class="section-list" id="sectionList">
+                    <!-- Section types loaded from API -->
+                </div>
+            </div>
+            <div class="tab-content" id="tab-variables">
+                <div class="var-search">
+                    <input type="text" id="varSearch" placeholder="搜索变量...">
+                </div>
+                <div class="var-categories" id="varCategories">
+                    <!-- Variable categories -->
+                </div>
+            </div>
+            <div class="tab-content" id="tab-layers">
+                <div id="layers-panel"></div>
+            </div>
+        </div>
+
+        <!-- Center: Canvas -->
+        <div class="canvas-area">
+            <div id="gjs-editor"></div>
+        </div>
+
+        <!-- Right Sidebar: Properties -->
+        <div class="sidebar sidebar-right" id="rightSidebar">
+            <div class="sidebar-tabs">
+                <div class="tab active" data-tab="styles">
+                    <i class="mdi mdi-palette"></i> 样式
+                </div>
+                <div class="tab" data-tab="traits">
+                    <i class="mdi mdi-cog"></i> 属性
+                </div>
+                <div class="tab" data-tab="datasource">
+                    <i class="mdi mdi-database"></i> 数据源
+                </div>
+            </div>
+            <div class="tab-content active" id="tab-styles">
+                <div id="styles-panel"></div>
+            </div>
+            <div class="tab-content" id="tab-traits">
+                <div id="traits-panel"></div>
+            </div>
+            <div class="tab-content" id="tab-datasource">
+                <div class="datasource-config" id="datasourceConfig">
+                    <div class="empty-state">
+                        <i class="mdi mdi-database-outline"></i>
+                        <p>选择一个 Section 组件来配置数据源</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Monaco Editor Modal -->
+    <div class="modal" id="codeModal">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h3><i class="mdi mdi-code-tags"></i> 编辑 FreeMarker 源码</h3>
+                <button class="btn-close" id="closeCodeModal">&times;</button>
+            </div>
+            <div class="modal-toolbar">
+                <div class="toolbar-left">
+                    <span class="toolbar-label">语法:</span>
+                    <select id="codeLanguage">
+                        <option value="freemarker" selected>FreeMarker HTML</option>
+                        <option value="css">CSS</option>
+                        <option value="json">JSON (数据源配置)</option>
+                    </select>
+                    <span class="toolbar-sep"></span>
+                    <button class="btn btn-sm" id="btnFormatCode">
+                        <i class="mdi mdi-format-align-left"></i> 格式化
+                    </button>
+                </div>
+                <div class="toolbar-right">
+                    <span class="code-info" id="codeInfo">行 1, 列 1</span>
+                </div>
+            </div>
+            <div class="modal-body">
+                <div id="monacoEditor" style="width:100%;height:500px;"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="btnCancelCode">取消</button>
+                <button class="btn btn-primary" id="btnConfirmCode">
+                    <i class="mdi mdi-check"></i> 应用更改
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Template Save Modal -->
+    <div class="modal" id="saveModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3><i class="mdi mdi-content-save"></i> 保存模板</h3>
+                <button class="btn-close" id="closeSaveModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>模板代码 <span class="required">*</span></label>
+                    <input type="text" id="saveTemplateCode" placeholder="如: shengxue_A1">
+                </div>
+                <div class="form-group">
+                    <label>模板名称 <span class="required">*</span></label>
+                    <input type="text" id="saveTemplateName" placeholder="如: 升学评估报告-标准版">
+                </div>
+                <div class="form-group">
+                    <label>分类</label>
+                    <select id="saveTemplateCategory">
+                        <option value="VOLUNTEER">志愿填报</option>
+                        <option value="EVALUATION">升学评估</option>
+                        <option value="DIAGNOSIS">学情诊断</option>
+                        <option value="SUBJECT">选科规划</option>
+                        <option value="MULTI">综合报告</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>数据源配置 (JSON)</label>
+                    <textarea id="saveDataSourceConfig" rows="4" placeholder='{"sources":[]}'></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="btnCancelSave">取消</button>
+                <button class="btn btn-primary" id="btnConfirmSave">
+                    <i class="mdi mdi-check"></i> 保存
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Preview Modal -->
+    <div class="modal" id="previewModal">
+        <div class="modal-content modal-preview">
+            <div class="modal-header">
+                <h3><i class="mdi mdi-eye"></i> 预览</h3>
+                <button class="btn-close" id="closePreviewModal">&times;</button>
+            </div>
+            <div class="modal-body" style="padding:0;">
+                <iframe id="previewFrame" style="width:100%;height:600px;border:none;"></iframe>
+            </div>
+        </div>
+    </div>
+
+    <!-- Publish Modal -->
+    <div class="modal" id="publishModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3><i class="mdi mdi-rocket-launch"></i> 发布模板</h3>
+                <button class="btn-close" id="closePublishModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>发布版本 <span class="required">*</span></label>
+                    <input type="text" id="publishVersion" value="v1.0" placeholder="如: v1.0">
+                </div>
+                <div class="form-group">
+                    <label>版本灰度比例 (0-100%)</label>
+                    <input type="range" id="publishVersionGray" min="0" max="100" value="100">
+                    <span class="range-value" id="versionGrayValue">100%</span>
+                </div>
+                <div class="form-group">
+                    <label>Agent 灰度比例 (0-100%)</label>
+                    <input type="range" id="publishAgentGray" min="0" max="100" value="0">
+                    <span class="range-value" id="agentGrayValue">0%</span>
+                </div>
+                <div class="publish-tips">
+                    <i class="mdi mdi-information-outline"></i>
+                    <span>100% 灰度 = 全量发布；5% = 仅5%用户看到新版本</span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="btnCancelPublish">取消</button>
+                <button class="btn btn-success" id="btnConfirmPublish">
+                    <i class="mdi mdi-rocket-launch"></i> 确认发布
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <!-- Custom Editor Scripts -->
+    <script src="./editor-blocks.js"></script>
+    <script src="./editor-variables.js"></script>
+    <script src="./editor-main.js"></script>
+</body>
+</html>

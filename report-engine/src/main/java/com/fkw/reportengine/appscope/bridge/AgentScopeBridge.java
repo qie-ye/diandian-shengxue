@@ -1,0 +1,124 @@
+package com.fkw.reportengine.appscope.bridge;
+
+import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
+import com.fkw.reportengine.appscope.core.RuntimeContextFactory;
+import com.fkw.reportengine.appscope.output.ReportOutput;
+import io.agentscope.core.ReActAgent;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.UserMessage;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * AgentScope Bridge — Service层与AgentScope的衔接门面
+ *
+ * 封装 Agent 调用细节，对外提供简洁的 Reactive API。
+ * 按 sectionType 调度对应的 Agent:
+ *   ai_advice   → buildFinalMatcher()  (综合推荐)
+ *   ai_analysis → buildMainAgent()     (通用分析)
+ *   ai_policy   → buildPolicyAnalyst() (政策研判)
+ *   ai_trend    → buildTrendAnalyst()  (趋势分析)
+ *   ai_summary  → buildMainAgent()     (通用摘要)
+ *   ai_plan     → buildMainAgent()     (通用规划)
+ *
+ * 防幻觉:
+ *   第二层(数据注入): 将 dataContext 注入到 UserMessage
+ *   第三层(防线):    Service层 validateAiContent() 执行 JSON 校验
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class AgentScopeBridge {
+
+    private final ReportAgentBuilder agentBuilder;
+
+    /**
+     * 按 sectionType + province 调度对应Agent生成内容
+     */
+    public Mono<String> generateSectionContent(
+            String sectionType, Long userId, Long studentId,
+            Map<String, Object> dataContext, String province) {
+        return generateSectionContent(sectionType, userId, studentId, dataContext, province, null);
+    }
+
+    public Mono<String> generateSectionContent(
+            String sectionType, Long userId, Long studentId,
+            Map<String, Object> dataContext, String province, String batch) {
+
+        ReActAgent agent = resolveAgent(sectionType, province, batch);
+        if (agent == null) return Mono.empty();
+
+        String sessionId = "rpt_" + sectionType + "_" + studentId + "_" + System.currentTimeMillis();
+        String prompt = buildDataFirstPrompt(dataContext);
+
+        return Mono.fromCallable(() -> {
+            Msg result = agent.call(
+                    List.of(new UserMessage(prompt)),
+                    RuntimeContextFactory.create(String.valueOf(userId), sessionId)
+            ).timeout(Duration.ofSeconds(25))
+             .onErrorResume(e -> {
+                 log.warn("[AgentScopeBridge] agent call timeout/degraded: {}", e.getMessage());
+                 return null;
+             })
+             .block();
+            return extractContent(result, sessionId);
+        });
+    }
+
+    private ReActAgent resolveAgent(String sectionType, String province, String batch) {
+        if (sectionType == null) return agentBuilder.buildByBatch("general", province, batch);
+        return switch (sectionType) {
+            case "ai_advice"  -> agentBuilder.buildByBatch("ai_advice", province, batch);
+            case "ai_policy"  -> agentBuilder.buildPolicyAnalyst(province);
+            case "ai_trend"   -> agentBuilder.buildTrendAnalyst(province);
+            default           -> agentBuilder.buildByBatch(sectionType, province, batch);
+        };
+    }
+
+    public Mono<String> executeAiReasoning(
+            Long userId, Long templateId, String templateCode,
+            Integer level, Long studentId, Map<String, Object> dataContext) {
+
+        String province = (String) dataContext.getOrDefault("province", null);
+        return generateSectionContent("ai_analysis", userId, studentId, dataContext, province);
+    }
+
+    private String extractContent(Msg result, String sessionId) {
+        if (result != null && result.getTextContent() != null) {
+            String content = result.getTextContent();
+            log.info("[AgentScopeBridge] AI generation completed, length={}, sessionId={}", content.length(), sessionId);
+            return content;
+        }
+        return null;
+    }
+
+    /**
+     * 数据先行策略: 将所有采集数据注入到用户消息中
+     */
+    private String buildDataFirstPrompt(Map<String, Object> dataContext) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("## 数据上下文（以下数据已由系统采集完成，请基于此数据进行分析）\n\n");
+        sb.append("```json\n");
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
+            sb.append(om.writerWithDefaultPrettyPrinter().writeValueAsString(dataContext));
+        } catch (Exception e) {
+            sb.append(dataContext.toString());
+        }
+        sb.append("\n```\n\n");
+        sb.append("请基于以上数据生成以下3个章节的JSON。严格输出合法JSON，不要markdown标记。\n");
+        sb.append("{\n");
+        sb.append("  \"majorSuggestions\": { \"matchAnalysis\":\"...\", \"strengthMajors\":[\"...\"], \"considerMajors\":[\"...\"], \"avoidMajors\":[\"...\"], \"employmentOutlook\":\"...\" },\n");
+        sb.append("  \"parentGuide\": \"家长行动建议(200字内，含协助要点和避免事项)\",\n");
+        sb.append("  \"actionPlan\": [ { \"phase\":\"出分前\", \"task\":\"...\" }, { \"phase\":\"出分后\", \"task\":\"...\" }, { \"phase\":\"填报前\", \"task\":\"...\" } ],\n");
+        sb.append("  \"dataIntegrity\": \"数据完整性说明\"\n");
+        sb.append("}\n");
+        return sb.toString();
+    }
+}

@@ -1,0 +1,209 @@
+{
+  "dashboard": {
+    "title": "点点升学 - 报告引擎监控",
+    "tags": ["report-engine", "diandian"],
+    "timezone": "Asia/Shanghai",
+    "refresh": "10s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "报告生成 QPS",
+        "type": "graph",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+        "targets": [
+          {
+            "expr": "rate(report_generate_total[1m])",
+            "legendFormat": "请求/秒"
+          }
+        ],
+        "yAxes": [
+          { "label": "请求/秒", "min": 0 }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "生成成功率 (%)",
+        "type": "singlestat",
+        "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+        "targets": [
+          {
+            "expr": "(report_generate_success / report_generate_total) * 100",
+            "legendFormat": "成功率"
+          }
+        ],
+        "valueName": "current",
+        "format": "percent",
+        "thresholds": "95,99",
+        "colorBackground": true,
+        "colors": ["#d44a3a", "#f2c96d", "#56a64b"]
+      },
+      {
+        "id": 3,
+        "title": "活跃生成数",
+        "type": "singlestat",
+        "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+        "targets": [
+          {
+            "expr": "report_active_generations",
+            "legendFormat": "正在生成"
+          }
+        ],
+        "valueName": "current",
+        "format": "none",
+        "thresholds": "5,10",
+        "colorBackground": true,
+        "colors": ["#56a64b", "#f2c96d", "#d44a3a"]
+      },
+      {
+        "id": 4,
+        "title": "缓存命中率 (%)",
+        "type": "singlestat",
+        "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+        "targets": [
+          {
+            "expr": "(report_cache_hit / (report_cache_hit + report_cache_miss)) * 100",
+            "legendFormat": "命中率"
+          }
+        ],
+        "valueName": "current",
+        "format": "percent",
+        "thresholds": "80,95",
+        "colorBackground": true,
+        "colors": ["#d44a3a", "#f2c96d", "#56a64b"]
+      },
+      {
+        "id": 5,
+        "title": "生成耗时分布 (P50/P95/P99)",
+        "type": "graph",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.50, rate(report_generate_duration_seconds_bucket[5m]))",
+            "legendFormat": "P50"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(report_generate_duration_seconds_bucket[5m]))",
+            "legendFormat": "P95"
+          },
+          {
+            "expr": "histogram_quantile(0.99, rate(report_generate_duration_seconds_bucket[5m]))",
+            "legendFormat": "P99"
+          }
+        ],
+        "yAxes": [
+          { "label": "秒", "min": 0, "format": "s" }
+        ]
+      },
+      {
+        "id": 6,
+        "title": "AI Token 消耗速率",
+        "type": "graph",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+        "targets": [
+          {
+            "expr": "rate(report_ai_token_used[5m])",
+            "legendFormat": "Token/秒"
+          }
+        ],
+        "yAxes": [
+          { "label": "Token/秒", "min": 0 }
+        ]
+      },
+      {
+        "id": 7,
+        "title": "AI 校验失败次数",
+        "type": "graph",
+        "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+        "targets": [
+          {
+            "expr": "rate(report_ai_check_failed[5m])",
+            "legendFormat": "失败/秒"
+          }
+        ],
+        "alert": {
+          "name": "AI校验失败率告警",
+          "message": "AI校验失败率超过阈值，请检查Prompt或数据源",
+          "conditions": [
+            {
+              "evaluator": { "type": "gt", "params": [5] },
+              "reducer": { "type": "avg" }
+            }
+          ]
+        }
+      },
+      {
+        "id": 8,
+        "title": "REMOTE 数据源失败",
+        "type": "graph",
+        "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+        "targets": [
+          {
+            "expr": "rate(report_datasource_remote_fail[5m])",
+            "legendFormat": "失败/秒"
+          }
+        ],
+        "alert": {
+          "name": "数据源调用告警",
+          "message": "data-asset 调用频繁失败，请检查服务状态",
+          "conditions": [
+            {
+              "evaluator": { "type": "gt", "params": [3] },
+              "reducer": { "type": "avg" }
+            }
+          ]
+        }
+      },
+      {
+        "id": 9,
+        "title": "PDF 大小分布 (KB)",
+        "type": "graph",
+        "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+        "targets": [
+          {
+            "expr": "report_pdf_size",
+            "legendFormat": "PDF大小"
+          }
+        ],
+        "yAxes": [
+          { "label": "KB", "min": 0 }
+        ]
+      },
+      {
+        "id": 10,
+        "title": "JVM 内存使用",
+        "type": "graph",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+        "targets": [
+          {
+            "expr": "jvm_memory_used_bytes{area=\"heap\"}",
+            "legendFormat": "Heap Used"
+          },
+          {
+            "expr": "jvm_memory_max_bytes{area=\"heap\"}",
+            "legendFormat": "Heap Max"
+          }
+        ],
+        "yAxes": [
+          { "label": "Bytes", "format": "bytes" }
+        ]
+      },
+      {
+        "id": 11,
+        "title": "API 慢调用 Top10",
+        "type": "table",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+        "targets": [
+          {
+            "expr": "topk(10, rate(report_api_duration_seconds_sum[5m]) / rate(report_api_duration_seconds_count[5m]))",
+            "format": "table",
+            "instant": true
+          }
+        ],
+        "columns": [
+          { "text": "API", "value": "api" },
+          { "text": "平均耗时(ms)", "value": "Value" }
+        ]
+      }
+    ]
+  }
+}

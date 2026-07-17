@@ -1,0 +1,60 @@
+# ============================================================
+# 点点升学 · 报告引擎可观测性环境
+# Prometheus + Grafana + report-engine 监控
+#
+# 启动命令:
+#   docker compose -f docker-compose.observability.yml up -d
+#
+# 访问地址:
+#   Prometheus: http://localhost:9090
+#   Grafana:    http://localhost:3000  (admin/admin)
+#   应用指标:   http://localhost:8082/actuator/prometheus
+# ============================================================
+
+version: "3.8"
+
+services:
+  # Prometheus - 指标收集
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: dd-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+
+  # Grafana - 可视化
+  grafana:
+    image: grafana/grafana:10.2.3
+    container_name: dd-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:3000
+      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-simple-json-datasource
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./report-engine/src/main/resources/grafana-dashboard.json:/var/lib/grafana/dashboards/report-engine.json:ro
+    depends_on:
+      - prometheus
+
+  # report-engine 应用 (需要主docker-compose.dev.yml启动)
+  # 这里仅作为说明，实际通过主compose启动
+
+volumes:
+  prometheus-data:
+  grafana-data:

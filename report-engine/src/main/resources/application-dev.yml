@@ -1,0 +1,99 @@
+# ============================================================
+# 开发环境配置 (spring.profiles.active=dev 时生效)
+# ============================================================
+#   数据库: SIT测试环境 (8.130.162.12)
+#   jdbc:mysql://8.130.162.12:3306/fkw_ava
+#   账号: root / your-db-password
+#   Flyway会自动建表 t_report_* / t_template_* / t_section_*
+#   已有数据: gk_user_info, gk_user_scores 等老系统表可复用
+
+spring:
+  config:
+    activate:
+      on-profile: dev
+
+  flyway:
+    enabled: false
+
+  datasource:
+    url: jdbc:mysql://${DB_HOST:8.130.162.12}:${DB_PORT:3306}/${DB_NAME:fkw_ava}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:your-db-password}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 120000
+      max-lifetime: 240000
+      keepalive-time: 60000
+
+  # 开发模式: 关闭模板缓存, 修改立即生效
+  freemarker:
+    cache: false
+    settings:
+      template_update_delay: 0
+
+  # JPA: 打印SQL语句
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+  # H2内存数据库 (可选, 不想连MySQL时启用)
+  # datasource:
+  #   url: jdbc:h2:mem:diandian;DB_CLOSE_DELAY=-1;MODE=MySQL
+  #   username: sa
+  #   password:
+  #   driver-class-name: org.h2.Driver
+
+# Actuator: 开发时暴露更多端点
+diandian:
+  report:
+    dev-mode: true
+    font-path: "C:/Windows/Fonts/"                          # 开发模式标志
+    variable-validation-enforced: false     # 开发时不强制变量校验(方便快速迭代)
+    minio:
+      enabled: false                        # 开发时不上传MinIO, 返回本地路径
+
+# 日志: DEBUG级别 + 彩色控制台输出
+logging:
+  pattern:
+      console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{traceId}] %-5level %logger{36} - %msg%n"
+  level:
+    root: INFO
+    com.fkw.reportengine: DEBUG
+    com.fkw.reportengine.datasource: DEBUG
+    com.fkw.reportengine.variable: DEBUG
+    org.springframework.web: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
+
+# Actuator: 开发时暴露更多端点
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"  # 开发时暴露所有端点
+  endpoint:
+    health:
+      show-details: always
+    loggers:
+      enabled: true
+
+# 开发工具: 热部署
+spring.devtools:
+  restart:
+    enabled: true
+    additional-paths: src/main/java
+  livereload:
+    enabled: true
+
+# DeepSeek API Key (OpenAI 兼容格式, https://api.deepseek.com)
+agentscope:
+  deepseek:
+    api-key: "sk-REPLACED"
+  openai:
+    api-key: "sk-REPLACED"
+    base-url: "https://api.deepseek.com"

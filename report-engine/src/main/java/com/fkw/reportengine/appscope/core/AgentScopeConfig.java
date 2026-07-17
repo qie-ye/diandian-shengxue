@@ -1,0 +1,72 @@
+package com.fkw.reportengine.appscope.core;
+
+import com.fkw.reportengine.appscope.tools.DataQueryTools;
+import com.fkw.reportengine.appscope.tools.UniversityTools;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.core.tool.Toolkit;
+import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.extensions.model.openai.formatter.DeepSeekFormatter;
+import jakarta.annotation.PostConstruct;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.List;
+
+@Slf4j
+@Configuration
+public class AgentScopeConfig {
+
+    @Value("${agentscope.enabled:true}")
+    boolean enabled;
+    @Value("${agentscope.max-iters:10}")
+    int maxIters;
+    @Value("${agentscope.max-context-tokens:16000}")
+    int maxContextTokens;
+    @Value("${agentscope.deepseek.api-key:}")
+    private String deepseekApiKey;
+
+    @PostConstruct
+    public void init() {
+        if (deepseekApiKey != null && !deepseekApiKey.isEmpty()) {
+            System.setProperty("OPENAI_API_KEY", deepseekApiKey);
+            System.setProperty("OPENAI_BASE_URL", "https://api.deepseek.com");
+            log.info("[AgentScope] DeepSeek API key configured");
+        }
+    }
+
+    public boolean isEnabled() { return enabled; }
+    public int getMaxIters() { return maxIters; }
+    public int getMaxContextTokens() { return maxContextTokens; }
+    public String getDeepseekApiKey() { return deepseekApiKey; }
+
+    @Bean
+    public OpenAIChatModel deepseekModel() {
+        if (deepseekApiKey == null || deepseekApiKey.isEmpty()) {
+            log.warn("[AgentScope] DeepSeek API key not configured, model unavailable");
+            return null;
+        }
+        return OpenAIChatModel.builder()
+                .apiKey(deepseekApiKey)
+                .baseUrl("https://api.deepseek.com/v1")
+                .modelName("deepseek-chat")
+                .stream(false)
+                .formatter(new DeepSeekFormatter())
+                .build();
+    }
+
+    @Bean
+    public Toolkit reportToolkit(DataQueryTools dataQueryTools, UniversityTools universityTools) {
+        Toolkit toolkit = new Toolkit();
+        toolkit.registerTool(dataQueryTools);
+        toolkit.registerTool(universityTools);
+        log.info("[AgentScope] Toolkit registered with DataQueryTools + UniversityTools");
+        return toolkit;
+    }
+
+    @Bean
+    public ObjectMapper objectMapper() {
+        return new ObjectMapper();
+    }
+}

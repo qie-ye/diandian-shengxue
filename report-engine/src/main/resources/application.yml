@@ -1,0 +1,163 @@
+spring:
+  application:
+    name: report-engine
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:monolith}
+  lifecycle:
+    timeout-per-shutdown-phase: 60s     # 优雅停机等待60s
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:diandian}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+        min-idle: 0
+  freemarker:
+    cache: true
+    settings:
+      number_format: computer
+      boolean_format: true,false
+      date_format: yyyy-MM-dd
+      datetime_format: yyyy-MM-dd HH:mm:ss
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration/common
+    validate-on-migrate: false
+
+server:
+  port: ${PORT:8082}
+  shutdown: graceful                    # 优雅停机
+
+# Actuator + Prometheus
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics,loggers
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: always
+      show-components: always
+    prometheus:
+      enabled: true
+    metrics:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      slo:
+        http.server.requests: 50ms,100ms,200ms,500ms,1s,2s,5s
+    enable:
+      jvm: true
+      process: true
+      system: true
+      tomcat: true
+      jdbc: true
+
+# AgentScope 2.0 GA 配置
+agentscope:
+  enabled: true
+  max-iters: 10              # ReAct最大迭代次数 (A3硬上限)
+  max-context-tokens: 16000  # RuntimeContext最大Token数 (A3 Compaction阈值)
+  token:
+    budget-per-user: 50000  # 每用户每日Token预算
+  deepseek:
+    api-key: ${DEEPSEEK_API_KEY:}
+    timeout-sec: 10
+  qwen:
+    api-key: ${DASHSCOPE_API_KEY:}
+    timeout-sec: 8
+
+# 日志格式: [时间] [traceId] 级别 logger - 消息
+logging:
+  pattern:
+    console: "[%d{yyyy-MM-dd HH:mm:ss.SSS}] [%X{traceId}] %-5level %logger{36} - %msg%n"
+  level:
+    root: INFO
+    com.fkw.reportengine: DEBUG
+    org.springframework.web: INFO
+
+---
+# 单体模式配置 (MVP阶段)
+spring:
+  config:
+    activate:
+      on-profile: monolith
+
+fkw:
+  services:
+    data-asset:
+      url: ${DATA_ASSET_URL:http://localhost:8081}
+      timeout: 10000
+      api-version: "1.0"
+      max-retries: 1
+    app-service:
+      url: ${APP_SERVICE_URL:http://localhost:8083}
+      timeout: 3000
+  internal:
+    token: ${INTERNAL_TOKEN:your-internal-token}
+
+agentscope:
+  deepseek:
+    api-key: ${DEEPSEEK_API_KEY:sk-REPLACED}
+
+# 点点升学·报告引擎业务配置
+diandian:
+  report:
+    template-cache-mode: caffeine
+    pdf-thread-pool-size: 8
+    pdf-queue-capacity: 200
+    ai-call-timeout-ms: 10000
+    remote-call-timeout-ms: 5000
+    font-path: /opt/fonts/
+    dev-mode: false
+    variable-validation-enforced: true
+    gray:
+      default-percent: 0
+    cache:
+      l1-ttl-minutes: 10
+      l2-ttl-minutes: 60
+      lock-ttl-seconds: 5
+    minio:
+      enabled: true
+      endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+      access-key: ${MINIO_ACCESS_KEY:minioadmin}
+      secret-key: ${MINIO_SECRET_KEY:minioadmin}
+      bucket: diandian-reports
+      cdn-domain: ""
+      presigned-expiry-hours: 24
+      upload-timeout-seconds: 30
+
+---
+# 微服务模式配置 (拆分后)
+spring:
+  config:
+    activate:
+      on-profile: microservice
+
+fkw:
+  services:
+    data-asset:
+      url: ${DATA_ASSET_URL:http://data-asset:8081}
+      timeout: 10000
+      max-retries: 2
+      circuit-breaker:
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+  internal:
+    token: ${INTERNAL_TOKEN}

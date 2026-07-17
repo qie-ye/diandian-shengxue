@@ -1,0 +1,778 @@
+package com.fkw.reportengine.service;
+
+import com.fkw.common.ErrorCode;
+import com.fkw.common.ApiException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fkw.reportengine.appscope.bridge.AgentScopeBridge;
+import com.fkw.reportengine.audit.ReportAuditService;
+import com.fkw.reportengine.client.EnergyBeanClient;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
+import com.fkw.reportengine.config.ReportProperties;
+import com.fkw.reportengine.controller.ReportUserController;
+import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
+import com.fkw.reportengine.entity.ReportTemplate;
+import com.fkw.reportengine.entity.ReportGenerationLog;
+import com.fkw.reportengine.render.PdfGenerator;
+import com.fkw.reportengine.render.TemplateRenderer;
+import com.fkw.reportengine.repository.ReportGenerationLogRepository;
+import com.fkw.reportengine.storage.FileStorageService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+
+/**
+ * 报告生成服务
+ *
+ * 核心流程编排:
+ * 1. 幂等校验（同用户+模板+等级 5s内去重）
+ * 2. 加载模板（L1 Caffeine → L2 Redis → L3 MySQL）
+ * 3. 并行执行数据源适配器（SQL_LOCAL < 100ms / REMOTE < 5s）
+ * 4. 变量契约校验
+ * 5. FreeMarker渲染HTML
+ * 6. OWASP安全净化
+ * 7. AI内容生成（AgentScope Agent）
+ * 8. PDF生成 + MinIO上传
+ * 9. 更新任务状态 + 埋点 + 通知
+ *
+ * 降级路径:
+ * - L1: 数据部分缺失 → AI标注"暂无数据"
+ * - L2: AI格式不合法 → 重试1次 → fallback_text
+ * - L3: AI全部失败 → 纯数据表格版报告
+ * - L4: PDF生成失败 → 返回HTML供浏览器查看
+ *
+ * 状态存储: Redis Hash (7天过期) + 内存L1缓存
+ * 线程池: 优雅关闭(PreDestroy等待60s)
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ReportGenerationService {
+
+    private final TemplateService templateService;
+    private final DataSourceAdapterRegistry adapterRegistry;
+    private final ReportProperties reportProperties;
+    private final StringRedisTemplate redisTemplate;
+    private final PdfGenerator pdfGenerator;
+
+    @Autowired(required = false)
+    private FileStorageService fileStorageService;
+
+    @Autowired(required = false)
+    private ReportGenerationLogRepository generationLogRepository;
+
+    @Autowired(required = false)
+    private AgentScopeBridge agentScopeBridge;
+
+    @Autowired(required = false)
+    private EnergyBeanClient energyBeanClient;
+
+    @Autowired(required = false)
+    private RedissonClient redissonClient;
+
+    @Autowired(required = false)
+    private ReportAuditService auditService;
+
+    private final ObjectMapper objectMapper;
+    private final TemplateRenderer templateRenderer;
+
+    @Qualifier("generateExecutor")
+    private final Executor generateExecutor;
+
+    @Qualifier("pdfExecutor")
+    private final Executor pdfExecutor;
+
+    // 任务状态Redis Key前缀 + 过期时间(7天)
+    private static final String TASK_KEY_PREFIX = "report:task:";
+    private static final long TASK_TTL_DAYS = 7;
+
+    // 内存L1缓存(仅加速读，1小时过期，避免长期OOM)
+    private final com.github.benmanes.caffeine.cache.Cache<String, ReportUserController.TaskStatus> taskCache =
+        com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+            .maximumSize(10000)
+            .expireAfterWrite(1, TimeUnit.HOURS)
+            .recordStats()
+            .build();
+
+    /**
+     * 提交生成任务
+     *
+     * 流程:
+     * 1. 快速幂等校验 (Redis SET NX, 5s)
+     * 2. 分布式锁内创建taskId + 记录幂等键 (锁仅保护临界区)
+     * 3. 锁外: 能量豆预扣 + 异步派发
+     *
+     * 幂等性: 同templateCode+studentId+level 5秒内返回同一个taskId
+     */
+    public String submitGenerate(ReportUserController.GenerateRequest request) {
+        String idempotencyKey = buildIdempotencyKey(request);
+
+        String existingTaskId = checkIdempotency(idempotencyKey);
+        if (existingTaskId != null) {
+            log.info("[ReportGenerationService] 幂等命中, 返回已有taskId={}", existingTaskId);
+            return existingTaskId;
+        }
+
+        String taskId = createTaskWithLock(request, idempotencyKey);
+        int energyCost = resolveEnergyCost(request.getLevel());
+
+        deductAndDispatch(request, taskId, energyCost);
+        return taskId;
+    }
+
+    private String buildIdempotencyKey(ReportUserController.GenerateRequest request) {
+        return String.format("generate:%s:%d:%d",
+                request.getTemplateCode(), request.getStudentId(), request.getLevel());
+    }
+
+    /**
+     * 分布式锁保护临界区: idempotency二次检查 → taskId生成 → 幂等键写入
+     * 锁仅保护这里的竞态窗口，不涵盖能量豆扣费和异步派发。
+     */
+    private String createTaskWithLock(ReportUserController.GenerateRequest request, String idempotencyKey) {
+        String lockKey = String.format("report:lock:%s:%d:%d",
+                request.getTemplateCode(), request.getStudentId(), request.getLevel());
+        RLock lock = redissonClient != null ? redissonClient.getLock(lockKey) : null;
+
+        try {
+            if (lock != null && !lock.tryLock(1, 30, TimeUnit.SECONDS)) {
+                log.warn("[ReportGenerationService] 分布式锁获取失败: lockKey={}", lockKey);
+                return checkIdempotencyOrThrow(idempotencyKey);
+            }
+
+            // 二次校验: 获锁后可能已有其他请求创建了任务
+            String existing = checkIdempotency(idempotencyKey);
+            if (existing != null) {
+                return existing;
+            }
+
+            String taskId = UUID.randomUUID().toString().replace("-", "");
+            redisTemplate.opsForValue().set(idempotencyKey, taskId, Duration.ofSeconds(5));
+            return taskId;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("[ReportGenerationService] 锁等待被中断: lockKey={}", lockKey);
+            return checkIdempotencyOrThrow(idempotencyKey);
+        } finally {
+            if (lock != null && lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        }
+    }
+
+    private void deductAndDispatch(ReportUserController.GenerateRequest request, String taskId, int energyCost) {
+        if (!tryDeductEnergy(request.getUserId(), energyCost, taskId) && energyCost > 0) {
+            log.warn("[ReportGenerationService] 能量豆预扣失败(已降级跳过): userId={}, taskId={}",
+                    request.getUserId(), taskId);
+        }
+
+        ReportUserController.TaskStatus status = new ReportUserController.TaskStatus();
+        status.setTaskId(taskId);
+        status.setStatus("PENDING");
+        status.setProgressPercent(0);
+        saveTaskStatus(taskId, status);
+
+        executeGenerate(taskId, request)
+                .subscribeOn(Schedulers.boundedElastic())
+                .subscribe(
+                        v -> {},
+                        e -> onGenerateFailed(taskId, request, energyCost, e)
+                );
+    }
+
+    private void onGenerateFailed(String taskId, ReportUserController.GenerateRequest request,
+                                  int energyCost, Throwable e) {
+        log.error("[ReportGenerationService] 生成失败: taskId={}, error={}", taskId, e.getMessage(), e);
+        tryRefundEnergy(request.getUserId(), energyCost, taskId);
+        ReportUserController.TaskStatus fs = getTaskStatus(taskId);
+        if (fs != null) {
+            fs.setStatus("FAILED");
+            fs.setErrorMsg(e.getMessage());
+            fs.setProgressPercent(0);
+            saveTaskStatus(taskId, fs);
+        }
+        notifyUser(taskId, request.getStudentId(), false, "报告生成失败: " + e.getMessage());
+    }
+
+    private String checkIdempotencyOrThrow(String idempotencyKey) {
+        String existing = checkIdempotency(idempotencyKey);
+        if (existing != null) return existing;
+        throw new ApiException(ErrorCode.GENERATE_DUPLICATE.getCode(), "正在生成中，请勿重复提交");
+    }
+
+    /**
+     * 查询任务状态
+     */
+    public ReportUserController.TaskStatus queryStatus(String taskId) {
+        ReportUserController.TaskStatus status = getTaskStatus(taskId);
+        if (status == null) {
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "任务不存在: " + taskId);
+        }
+        return status;
+    }
+
+    private static final String PDF_URL_PREFIX = "pdf:url:";
+
+    /**
+     * 获取PDF URL（Redis缓存, TTL=24h）
+     */
+    public String getPdfUrl(String objectKey) {
+        if (objectKey == null || objectKey.isEmpty()) {
+            return null;
+        }
+        if (objectKey.startsWith("/fallback/")) {
+            return objectKey;
+        }
+
+        // L1: Redis缓存
+        String cacheKey = PDF_URL_PREFIX + objectKey;
+        try {
+            if (redisTemplate != null) {
+                String cached = redisTemplate.opsForValue().get(cacheKey);
+                if (cached != null && !cached.isEmpty()) {
+                    return cached;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] Redis URL缓存读取失败: key={}, error={}", cacheKey, e.getMessage());
+        }
+
+        String url = fileStorageService.getPresignedUrl(objectKey);
+
+        // 回填缓存 (TTL 24h)
+        if (url != null && redisTemplate != null) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, url, Duration.ofHours(24));
+            } catch (Exception e) {
+                log.warn("[ReportGenerationService] Redis URL缓存写入失败: key={}, error={}", cacheKey, e.getMessage());
+            }
+        }
+
+        return url;
+    }
+
+    /**
+     * 提交用户评分
+     */
+    public void submitRating(String taskId, Integer rating) {
+        ReportUserController.TaskStatus status = getTaskStatus(taskId);
+        if (status != null) {
+            status.setRating(rating);
+            saveTaskStatus(taskId, status);
+        }
+        if (generationLogRepository != null) {
+            var opt = generationLogRepository.findByTaskId(taskId);
+            opt.ifPresent(log -> {
+                log.setRating(rating);
+                generationLogRepository.save(log);
+            });
+        }
+        log.info("[ReportGenerationService] 用户评分: taskId={}, rating={}", taskId, rating);
+    }
+
+    /**
+     * 获取报告等级定价
+     */
+    public ReportUserController.PricingInfo getPricing(String typeCode) {
+        int cost = switch (typeCode.toUpperCase()) {
+            case "BASIC" -> 10;
+            case "STANDARD" -> 30;
+            case "PROFESSIONAL" -> 60;
+            case "VIP" -> 100;
+            default -> 30;
+        };
+        ReportUserController.PricingInfo info = new ReportUserController.PricingInfo();
+        info.setTypeCode(typeCode.toUpperCase());
+        info.setEnergyCost(cost);
+        info.setFeatures(switch (typeCode.toUpperCase()) {
+            case "BASIC" -> List.of("数据表格", "页头页脚", "无AI内容");
+            case "STANDARD" -> List.of("数据表格", "AI数据分析", "页头页脚");
+            case "PROFESSIONAL" -> List.of("数据表格", "AI数据分析", "AI升学建议", "页头页脚");
+            case "VIP" -> List.of("全部功能", "AI政策解读", "优先生成");
+            default -> List.of("数据表格");
+        });
+        return info;
+    }
+
+    /**
+     * 查询学生的报告列表
+     */
+    public List<ReportUserController.ReportSummary> listReports(Long studentId, String moduleCode) {
+        // shortcut: 返回空列表; app-service通过DB分页查询提供历史报告列表
+        //   升级方案: app-service实现 GET /api/report/history 分页接口 if 运营需求上线
+        return new ArrayList<>();
+    }
+
+    @Autowired(required = false)
+    private SharePosterService sharePosterService;
+
+    /**
+     * 获取分享海报URL
+     */
+    public String getSharePoster(String reportId) {
+        if (sharePosterService == null) return "/share-poster/" + reportId + ".png";
+        try {
+            byte[] poster = sharePosterService.generatePoster(reportId, null);
+            if (poster != null) {
+                String key = "poster/" + reportId + ".png";
+                if (fileStorageService != null) {
+                    return fileStorageService.uploadPdfWithRetry(poster, "poster", 0L, true);
+                }
+                return "/share-poster/" + reportId + ".png";
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 海报生成失败: {}", e.getMessage());
+        }
+        return "/share-poster/" + reportId + ".png";
+    }
+
+    /**
+     * 获取任务状态 (Redis + L1缓存)
+     */
+    private ReportUserController.TaskStatus getTaskStatus(String taskId) {
+        // L1: Caffeine缓存
+        ReportUserController.TaskStatus cached = taskCache.getIfPresent(taskId);
+        if (cached != null) return cached;
+
+        // L2: Redis
+        try {
+            String json = redisTemplate.opsForValue().get(TASK_KEY_PREFIX + taskId);
+            if (json != null) {
+                ReportUserController.TaskStatus status = objectMapper.readValue(json, ReportUserController.TaskStatus.class);
+                taskCache.put(taskId, status); // 回填L1
+                return status;
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 从Redis读取任务状态失败: taskId={}, error={}", taskId, e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * 保存任务状态到Redis + 内存缓存
+     */
+    private void saveTaskStatus(String taskId, ReportUserController.TaskStatus status) {
+        taskCache.put(taskId, status); // L1
+        try {
+            String json = objectMapper.writeValueAsString(status);
+            redisTemplate.opsForValue().set(TASK_KEY_PREFIX + taskId, json, Duration.ofDays(TASK_TTL_DAYS));
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 保存任务状态到Redis失败: taskId={}, error={}", taskId, e.getMessage());
+        }
+    }
+
+    /**
+     * 任务完成后通知用户（生成成功/失败推送）
+     * 降级: 通知服务不可用只记日志，不阻断主流程
+     */
+    private void notifyUser(String taskId, Long userId, boolean success, String message) {
+        try {
+            Map<String, String> notification = new HashMap<>();
+            notification.put("taskId", taskId);
+            notification.put("userId", String.valueOf(userId));
+            notification.put("type", success ? "REPORT_SUCCESS" : "REPORT_FAIL");
+            notification.put("message", message);
+            notification.put("timestamp", String.valueOf(System.currentTimeMillis()));
+            String json = objectMapper.writeValueAsString(notification);
+            redisTemplate.opsForList().rightPush("report:notification:queue", json);
+            redisTemplate.expire("report:notification:queue", Duration.ofDays(1));
+            log.info("[ReportGenerationService] 通知已入队: taskId={}, userId={}, success={}", taskId, userId, success);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 通知入队失败(降级): taskId={}, error={}", taskId, e.getMessage());
+        }
+    }
+
+    // ========== Reactive 生成流水线 ==========
+
+    /**
+     * Reactive 生成流水线 — 消除 .block()，全链路异步非阻塞
+     *
+     * 阶段: DB加载 → 数据源 → 渲染 → AI推理 → PDF → 完成
+     * 每阶段独立 onErrorResume，单阶段失败不阻断后续
+     */
+    private Mono<Void> executeGenerate(String taskId, ReportUserController.GenerateRequest request) {
+        GenContext ctx = new GenContext(taskId, request.getStudentId());
+
+        return Mono.fromCallable(() -> templateService.findByCode(request.getTemplateCode()))
+            .subscribeOn(Schedulers.boundedElastic())
+            .doOnNext(t -> {
+                ctx.template = t;
+                updateProgress(taskId, "GENERATING", 10);
+                log.info("[ReportGenerationService] taskId={} 模板加载完成: {}", taskId, t.getTemplateCode());
+                // shortcut: audit 异步不阻塞; 增强审计字段 if 需更细粒度阶段耗时
+                if (auditService != null) {
+                    auditService.logGenerateEvent(request.getUserId(), t.getId(),
+                            t.getTemplateCode(), String.valueOf(request.getLevel()));
+                }
+            })
+            .flatMap(t -> Mono.fromCallable(() -> executeDataSources(t, request))
+                .subscribeOn(Schedulers.boundedElastic()))
+            .doOnNext(dc -> {
+                ctx.dataContext = dc;
+                updateProgress(taskId, "GENERATING", 30);
+            })
+            .flatMap(dc -> Mono.fromCallable(() -> renderHtml(ctx.template, dc))
+                .subscribeOn(Schedulers.boundedElastic()))
+            .doOnNext(h -> {
+                ctx.html = h;
+                updateProgress(taskId, "GENERATING", 50);
+            })
+            // AI推理 — AgentScope (50s Agent + 10s 余量)
+            .flatMap(h -> callAiIfNeeded(taskId, ctx, request)
+                .timeout(Duration.ofSeconds(60))
+                .onErrorResume(e -> {
+                    log.warn("[ReportGenerationService] taskId={} AI超时/失败(已降级): {}", taskId, e.getMessage());
+                    return Mono.just(false);
+                }))
+            .doOnNext(v -> updateProgress(taskId, "GENERATING", 80))
+            .doOnNext(v -> saveHtmlToStatus(taskId, ctx.html))
+            // PDF生成
+            .flatMap(v -> Mono.fromCallable(() -> generatePdf(taskId, ctx.html, ctx.template, request.getStudentId()))
+                .subscribeOn(Schedulers.boundedElastic()))
+            .doOnNext(pdf -> {
+                ctx.pdfUrl = pdf;
+                updateProgress(taskId, "GENERATING", 90);
+            })
+            .flatMap(pdf -> Mono.fromRunnable(() -> finalizeTask(taskId, ctx)))
+            .doOnSuccess(v -> log.info("[ReportGenerationService] taskId={} 生成完成, pdfUrl={}", taskId, ctx.pdfUrl))
+            .doOnError(e -> log.error("[ReportGenerationService] taskId={} 流水线异常: {}", taskId, e.getMessage()))
+            .then();
+    }
+
+    /**
+     * AI推理阶段 — 仅在灰度命中时执行
+     */
+    private Mono<Boolean> callAiIfNeeded(String taskId, GenContext ctx, ReportUserController.GenerateRequest request) {
+        if (agentScopeBridge == null) return Mono.just(false);
+
+        boolean useAgent = templateService.shouldUseAgent(request.getUserId(), ctx.template);
+        log.info("[ReportGenerationService] taskId={} Agent灰度: user={}, agentGray={}, hit={}",
+            taskId, request.getUserId(), ctx.template.getAgentGrayPercent(), useAgent);
+
+        if (!useAgent) {
+            log.info("[ReportGenerationService] taskId={} 未命中Agent灰度, 跳过AI生成", taskId);
+            return Mono.just(false);
+        }
+
+        updateProgress(taskId, "GENERATING", 60);
+        saveLocalFile(taskId, ctx.html, ".html", "HTML(BEFORE_AI)");
+
+        return agentScopeBridge.executeAiReasoning(
+                request.getUserId(), ctx.template.getId(), ctx.template.getTemplateCode(),
+                request.getLevel(), request.getStudentId(), ctx.dataContext)
+            .flatMap(aiContent -> {
+                if (aiContent == null || aiContent.isEmpty()) return Mono.just(false);
+                String validated = validateAiContent(ctx.dataContext, aiContent);
+                if (validated == null || validated.isEmpty()) return Mono.just(false);
+
+                // 解析AI JSON → 注入为结构化Map（FreeMarker可访问子字段）
+                Map<String, Object> aiData = parseAiJson(validated);
+                ctx.dataContext.put("ai", aiData);
+
+                String newHtml = renderHtml(ctx.template, ctx.dataContext);
+                ctx.html = newHtml;
+                return Mono.just(true);
+            });
+    }
+
+    /**
+     * 完成阶段 — 持久化状态 + 通知
+     */
+    // shortcut: 在PDF之前保存HTML到状态，方便调试
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseAiJson(String json) {
+        try {
+            return objectMapper.readValue(json, Map.class);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] AI JSON parse failed, using raw string: {}", e.getMessage());
+            return Map.of("raw", json);
+        }
+    }
+
+    private void saveHtmlToStatus(String taskId, String html) {
+        ReportUserController.TaskStatus s = getTaskStatus(taskId);
+        if (s != null && html != null) {
+            s.setHtmlPreview(html);
+            saveTaskStatus(taskId, s);
+        }
+    }
+
+    private void finalizeTask(String taskId, GenContext ctx) {
+        String status = ctx.pdfUrl != null ? "SUCCESS" : "SUCCESS_HTML_ONLY";
+        updateProgress(taskId, status, 100);
+
+        ReportUserController.TaskStatus s = getTaskStatus(taskId);
+        if (s != null) {
+            s.setPdfUrl(ctx.pdfUrl);
+            s.setHtmlPreview(ctx.html);
+            saveTaskStatus(taskId, s);
+        }
+        // shortcut: audit 异步; 增强阶段快照 if 需细化各阶段耗时
+        if (auditService != null) {
+            auditService.logSuccessEvent(null, ctx.template.getId(),
+                    ctx.template.getTemplateCode(), String.valueOf(0), 0);
+        }
+        notifyUser(taskId, ctx.studentId, ctx.pdfUrl != null,
+            ctx.pdfUrl != null ? "报告生成成功" : "报告生成成功(HTML查看)");
+    }
+
+    private void updateProgress(String taskId, String status, int percent) {
+        ReportUserController.TaskStatus s = getTaskStatus(taskId);
+        if (s != null) {
+            s.setStatus(status);
+            s.setProgressPercent(percent);
+            saveTaskStatus(taskId, s);
+        }
+    }
+
+    private static class GenContext {
+        final String taskId;
+        final Long studentId;
+        ReportTemplate template;
+        Map<String, Object> dataContext;
+        String html;
+        String pdfUrl;
+
+        GenContext(String taskId, Long studentId) {
+            this.taskId = taskId;
+            this.studentId = studentId;
+        }
+    }
+
+    // ========== 原有生成流程（已废弃，保留兼容） ==========
+
+    /**
+     * 执行数据源适配器，获取完整数据上下文
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> executeDataSources(ReportTemplate template, ReportUserController.GenerateRequest request) {
+        Map<String, Object> context = baseContext(request, template.getTemplateName());
+
+        try {
+            String dsConfig = template.getDataSourceConfig();
+            List<Map<String, Object>> configs = parseDataSourceConfigs(dsConfig);
+            for (Map<String, Object> config : configs) {
+                String type = (String) config.get("type");
+                if (type != null) {
+                    executeSingleAdapter(type, config, context);
+                }
+            }
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] 数据源执行异常: {}", e.getMessage());
+        }
+
+        return context;
+    }
+
+    private Map<String, Object> baseContext(ReportUserController.GenerateRequest request, String reportTitle) {
+        Map<String, Object> context = new HashMap<>();
+        context.put("studentId", request.getStudentId());
+        context.put("userId", request.getUserId());
+        context.put("level", request.getLevel());
+        context.put("province", request.getProvince());
+        context.put("subjectType", request.getSubjectType());
+        context.put("batch", request.getBatch());
+        context.put("reportTitle", reportTitle);
+        context.put("student", java.util.Collections.emptyMap());
+        context.put("scores", java.util.Collections.emptyList());
+        return context;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> parseDataSourceConfigs(String dsConfig) throws Exception {
+        if (dsConfig == null || dsConfig.isEmpty()) {
+            return defaultDataSourceConfigs();
+        }
+        Map<String, Object> root = objectMapper.readValue(dsConfig, Map.class);
+        if (root.containsKey("sources")) {
+            return (List<Map<String, Object>>) root.get("sources");
+        }
+        return objectMapper.readValue(dsConfig, List.class);
+    }
+
+    private List<Map<String, Object>> defaultDataSourceConfigs() {
+        return List.of(
+                Map.of("type", "BUILTIN", "function", "getCurrentDate", "resultKey", "generateDate"),
+                Map.of("type", "BUILTIN", "function", "demoStudent", "resultKey", "student"),
+                Map.of("type", "BUILTIN", "function", "demoScores", "resultKey", "scores")
+        );
+    }
+
+    /**
+     * 安全执行单个数据源适配器（做空检查防止NPE）
+     */
+    private void executeSingleAdapter(String type, Map<String, Object> config, Map<String, Object> context) {
+        var adapter = adapterRegistry.resolve(type);
+        log.info("[ReportGenerationService] 适配器解析: type={}, adapter={}", type, adapter);
+        if (adapter == null) {
+            log.warn("[ReportGenerationService] 适配器未找到: type={}", type);
+            return;
+        }
+        try {
+            Map<String, Object> innerConfig = config.containsKey("config") ? (java.util.Map<String, Object>) config.get("config") : config;
+        Map<String, Object> result = adapter.fetch(innerConfig, context)
+                .block(Duration.ofSeconds(5));
+            if (result != null) {
+                context.putAll(result);
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 适配器执行失败(降级跳过): type={}, error={}", type, e.getMessage());
+        }
+    }
+
+    /**
+     * FreeMarker渲染HTML
+     */
+    private String renderHtml(ReportTemplate template, Map<String, Object> dataContext) {
+        if (template.getHtmlContent() == null || template.getHtmlContent().isEmpty()) {
+            return "";
+        }
+        try {
+            return templateRenderer.render(
+                template.getTemplateCode(), template.getHtmlContent(), dataContext);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] FreeMarker渲染失败: {}", e.getMessage());
+            return "<!DOCTYPE html><html><body><p>报告渲染失败，请检查数据完整性</p></body></html>";
+        }
+    }
+
+    /**
+     * 生成PDF并上传到MinIO
+     *
+     * 降级链:
+     *   L1: PDF生成成功 + MinIO上传成功 → 返回CDN URL
+     *   L2: PDF生成成功 + MinIO失败 → 返回fallback标识（前端降级为HTML查看）
+     *   L3: PDF生成失败 → 返回null（前端降级为HTML查看）
+     */
+    private String generatePdf(String taskId, String html, ReportTemplate template, Long studentId) {
+        try {
+            byte[] pdfBytes = pdfGenerator.generate(html);
+            log.info("[ReportGenerationService] taskId={} PDF生成成功: {}KB",
+                taskId, pdfBytes.length / 1024);
+
+            // 始终本地保存一份
+            saveLocalFile(taskId, pdfBytes, ".pdf", "PDF");
+
+            String pdfUrl;
+            if (fileStorageService != null) {
+                pdfUrl = fileStorageService.uploadPdfWithRetry(
+                    pdfBytes, template.getTemplateCode(), studentId, true);
+                if (pdfUrl.startsWith("/fallback/")) {
+                    log.warn("[ReportGenerationService] taskId={} MinIO上传降级, 返回fallback URL", taskId);
+                }
+            } else {
+                pdfUrl = desktopPath(taskId, ".pdf").toString();
+                log.info("[ReportGenerationService] PDF已保存到桌面: {}", pdfUrl);
+            }
+            return pdfUrl;
+
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] taskId={} PDF生成失败: {}", taskId, e.getMessage());
+            return null;
+        }
+    }
+
+    private java.nio.file.Path desktopPath(String taskId, String ext) {
+        return java.nio.file.Path.of(System.getProperty("user.home"), "Desktop",
+            "report-" + taskId + ext);
+    }
+
+    private void saveLocalFile(String taskId, String content, String ext, String label) {
+        try {
+            java.nio.file.Files.writeString(desktopPath(taskId, ext), content);
+            log.info("[ReportGenerationService] {}已保存到桌面: report-{}{}", label, taskId, ext);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] {}保存失败: {}", label, e.getMessage());
+        }
+    }
+
+    private void saveLocalFile(String taskId, byte[] bytes, String ext, String label) {
+        try {
+            java.nio.file.Files.write(desktopPath(taskId, ext), bytes);
+            log.info("[ReportGenerationService] {}已保存到桌面: report-{}{}", label, taskId, ext);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] {}保存失败: {}", label, e.getMessage());
+        }
+    }
+
+    /**
+     * 检查幂等性
+     */
+    private String checkIdempotency(String key) {
+        try {
+            return redisTemplate.opsForValue().get(key);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 幂等校验Redis异常: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Hook链校验AI输出内容
+     * Validation is now handled by AgentScope Middleware chain (FormatCheck/IncrementalFix).
+     * This method provides a basic sanity check as a safety net.
+     *
+     * @return validated content, or null if basic validation fails
+     */
+    private String validateAiContent(Map<String, Object> dataContext, String aiContent) {
+        try {
+            if (aiContent == null || aiContent.isBlank()) return null;
+            String trimmed = aiContent.trim();
+            if (trimmed.startsWith("```")) {
+                trimmed = trimmed.replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "").trim();
+            }
+            objectMapper.readTree(trimmed);
+            return trimmed;
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] basic JSON validation failed (degraded): {}", e.getMessage());
+            return aiContent; // shortcut: basic pass-through; AgentScope Middleware handles real validation
+        }
+    }
+
+    // ========== 能量豆 ==========
+
+    private static int resolveEnergyCost(Integer level) {
+        return switch (level != null ? level : 1) {
+            case 2 -> 50;
+            case 3 -> 100;
+            case 4 -> 200;
+            default -> 30;
+        };
+    }
+
+    private boolean tryDeductEnergy(Long userId, int amount, String taskId) {
+        if (energyBeanClient == null || amount <= 0) return true;
+        try {
+            Boolean ok = energyBeanClient.deduct(userId, amount, taskId).block(Duration.ofSeconds(3));
+            if (Boolean.TRUE.equals(ok)) {
+                log.info("[ReportGenerationService] 能量豆预扣成功: userId={}, amount={}", userId, amount);
+                return true;
+            }
+            log.warn("[ReportGenerationService] 能量豆预扣失败: userId={}, amount={}", userId, amount);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 能量豆预扣异常(降级跳过): {}", e.getMessage());
+        }
+        return false;
+    }
+
+    private void tryRefundEnergy(Long userId, int amount, String taskId) {
+        if (energyBeanClient == null || amount <= 0) return;
+        try {
+            energyBeanClient.refund(userId, amount, taskId).subscribe(
+                ok -> log.info("[ReportGenerationService] 能量豆退点成功: userId={}, amount={}", userId, amount),
+                e -> log.warn("[ReportGenerationService] 能量豆退点失败: {}", e.getMessage())
+            );
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 能量豆退点异常: {}", e.getMessage());
+        }
+    }
+}

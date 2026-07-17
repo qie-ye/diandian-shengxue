@@ -1,0 +1,135 @@
+# Prometheus 告警规则 - 报告引擎
+# 
+# 告警级别:
+#   critical: 服务不可用，需立即处理
+#   warning:  服务质量下降，需关注
+#   info:     提示性信息
+
+groups:
+  - name: report-engine
+    rules:
+      # === 服务可用性 ===
+      - alert: ReportEngineDown
+        expr: up{job="report-engine"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "报告引擎服务不可用"
+          description: "report-engine 实例已下线超过1分钟"
+
+      - alert: ReportEngineHighErrorRate
+        expr: |
+          (
+            rate(report_generate_failed[5m])
+            /
+            rate(report_generate_total[5m])
+          ) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "报告生成失败率过高"
+          description: "失败率 {{ $value | humanizePercentage }}，超过10%阈值"
+
+      # === 性能告警 ===
+      - alert: ReportGenerateSlow
+        expr: |
+          histogram_quantile(0.95,
+            rate(report_generate_duration_seconds_bucket[5m])
+          ) > 30
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "报告生成P95耗时超过30秒"
+          description: "P95耗时 {{ $value }}s，性能预算30s"
+
+      - alert: ReportGenerateTooSlow
+        expr: |
+          histogram_quantile(0.99,
+            rate(report_generate_duration_seconds_bucket[5m])
+          ) > 60
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "报告生成P99耗时超过60秒"
+          description: "P99耗时 {{ $value }}s，严重超时"
+
+      - alert: TooManyConcurrentGenerations
+        expr: report_active_generations > 20
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "并发报告生成数过高"
+          description: "当前 {{ $value }} 个报告正在生成，超过20阈值"
+
+      # === AI相关告警 ===
+      - alert: AIHighFailureRate
+        expr: |
+          (
+            rate(report_ai_check_failed[5m])
+            /
+            rate(report_generate_total[5m])
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI校验失败率过高"
+          description: "AI校验失败率 {{ $value | humanizePercentage }}"
+
+      - alert: AITokenUsageSpike
+        expr: rate(report_ai_token_used[5m]) > 10000
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "AI Token消耗突增"
+          description: "Token消耗速率 {{ $value }}/秒"
+
+      # === 数据源告警 ===
+      - alert: RemoteDataSourceFailing
+        expr: rate(report_datasource_remote_fail[5m]) > 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "REMOTE数据源调用频繁失败"
+          description: "data-asset 调用失败率 {{ $value }}/秒"
+
+      # === 缓存告警 ===
+      - alert: LowCacheHitRate
+        expr: |
+          (
+            rate(report_cache_hit[10m])
+            /
+            (
+              rate(report_cache_hit[10m])
+              +
+              rate(report_cache_miss[10m])
+            )
+          ) < 0.8
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "模板缓存命中率低"
+          description: "缓存命中率 {{ $value | humanizePercentage }}，低于80%"
+
+      # === JVM告警 ===
+      - alert: HighHeapUsage
+        expr: |
+          (
+            jvm_memory_used_bytes{area="heap"}
+            /
+            jvm_memory_max_bytes{area="heap"}
+          ) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "JVM堆内存使用率过高"
+          description: "堆内存使用率 {{ $value | humanizePercentage }}"

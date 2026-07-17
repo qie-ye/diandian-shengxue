@@ -1,0 +1,207 @@
+package com.fkw.reportengine.controller;
+
+import com.fkw.common.ApiResponse;
+import com.fkw.reportengine.service.ReportGenerationService;
+import com.fkw.reportengine.service.TemplateService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.*;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import java.util.List;
+
+/**
+ * 报告用户端接口
+ * 
+ * 路径前缀: /api/report/*
+ * 功能: 提交生成、查询状态、获取PDF、用户评分
+ */
+@Slf4j
+@RestController
+@RequestMapping("/api/report")
+@RequiredArgsConstructor
+@Tag(name = "报告生成", description = "用户端提交生成、查询状态、下载PDF")
+public class ReportUserController {
+
+    private final ReportGenerationService reportGenerationService;
+    private final TemplateService templateService;
+
+    /**
+     * 提交报告生成任务
+     * POST /api/report/generate
+     * 
+     * 幂等性: 同一templateCode+studentId+level 5秒内重复提交返回同一个taskId
+     */
+    @Operation(summary = "提交生成任务", description = "提交报告生成请求，5秒内幂等去重")
+    @PostMapping("/generate")
+    public ApiResponse<GenerateResult> generate(@Valid @RequestBody GenerateRequest request) {
+        log.info("[ReportUserController] 提交生成请求: templateCode={}, studentId={}, level={}",
+            request.getTemplateCode(), request.getStudentId(), request.getLevel());
+        
+        String taskId = reportGenerationService.submitGenerate(request);
+        return ApiResponse.success(new GenerateResult(taskId));
+    }
+
+    /**
+     * 查询生成任务状态
+     * GET /api/report/status/{taskId}
+     */
+    @Operation(summary = "查询任务状态", description = "根据taskId查询报告生成进度")
+    @GetMapping("/status/{taskId}")
+    public ApiResponse<TaskStatus> queryStatus(@Parameter(description = "任务ID") @PathVariable String taskId) {
+        return ApiResponse.success(reportGenerationService.queryStatus(taskId));
+    }
+
+    /**
+     * 查询生成进度（精简版）
+     * GET /api/report/task/{taskId}/progress
+     */
+    @Operation(summary = "查询生成进度", description = "返回任务状态+百分比，供前端轮询")
+    @GetMapping("/task/{taskId}/progress")
+    public ApiResponse<TaskProgress> getProgress(@Parameter(description = "任务ID") @PathVariable String taskId) {
+        TaskStatus status = reportGenerationService.queryStatus(taskId);
+        return ApiResponse.success(new TaskProgress(
+            status.getTaskId(), status.getStatus(), status.getProgressPercent()));
+    }
+
+    /**
+     * 获取PDF下载URL
+     * GET /api/report/pdf/{fileId}
+     */
+    @Operation(summary = "获取PDF下载URL", description = "获取报告的MinIO预签名下载链接(24h缓存)")
+    @GetMapping("/pdf/{fileId}")
+    public ApiResponse<String> getPdfUrl(@Parameter(description = "文件ID(objectKey)") @PathVariable String fileId) {
+        String url = reportGenerationService.getPdfUrl(fileId);
+        return ApiResponse.success(url);
+    }
+
+    /**
+     * 用户评分
+     * POST /api/report/rating
+     */
+    @Operation(summary = "提交评分", description = "用户对报告进行1-5星评分")
+    @PostMapping("/rating")
+    public ApiResponse<Void> submitRating(@Valid @RequestBody RatingRequest request) {
+        reportGenerationService.submitRating(request.getTaskId(), request.getRating());
+        return ApiResponse.success();
+    }
+
+    /**
+     * 查询定价
+     * GET /api/report/pricing/{typeCode}
+     */
+    @Operation(summary = "查询定价", description = "根据报告类型查询定价和功能列表")
+    @GetMapping("/pricing/{typeCode}")
+    public ApiResponse<PricingInfo> getPricing(@Parameter(description = "报告类型代码") @PathVariable String typeCode) {
+        return ApiResponse.success(reportGenerationService.getPricing(typeCode));
+    }
+
+    /**
+     * 学生的历史报告列表
+     * GET /api/report/list?studentId=&moduleCode=
+     */
+    @Operation(summary = "历史报告列表", description = "查询学生所有历史报告")
+    @GetMapping("/list")
+    public ApiResponse<List<ReportSummary>> listReports(
+            @Parameter(description = "学生ID") @RequestParam Long studentId,
+            @Parameter(description = "模块代码(可选)") @RequestParam(required = false) String moduleCode) {
+        return ApiResponse.success(reportGenerationService.listReports(studentId, moduleCode));
+    }
+
+    /**
+     * 生成分享海报
+     * GET /api/report/share-poster/{reportId}
+     */
+    @Operation(summary = "生成分享海报", description = "根据报告ID生成分享海报图")
+    @GetMapping("/share-poster/{reportId}")
+    public ApiResponse<String> sharePoster(@Parameter(description = "报告ID(taskId)") @PathVariable String reportId) {
+        return ApiResponse.success(reportGenerationService.getSharePoster(reportId));
+    }
+
+    // ========== 请求/响应DTO ==========
+
+    @Data
+    public static class GenerateRequest {
+        @NotNull
+        private String templateCode;
+        @NotNull
+        private Long studentId;
+        @NotNull
+        private Long userId;
+        /** BASIC=1, STANDARD=2, PROFESSIONAL=3, VIP=4 */
+        @Min(1)
+        private Integer level = 1;
+        private String province;
+        private String subjectType;
+        /** 批次: 本科批/专科批/提前批 */
+        private String batch;
+    }
+
+    @Data
+    public static class GenerateResult {
+        private String taskId;
+        private String message = "报告生成任务已提交";
+
+        public GenerateResult(String taskId) {
+            this.taskId = taskId;
+        }
+    }
+
+    @Data
+    public static class TaskStatus {
+        private String taskId;
+        /** PENDING/GENERATING/SUCCESS/SUCCESS_HTML_ONLY/FAILED */
+        private String status;
+        private String pdfUrl;
+        private String errorMsg;
+        private Integer progressPercent;
+        private Integer rating;
+        /** 开发预览: 生成的HTML源码 */
+        private String htmlPreview;
+    }
+
+    @Data
+    public static class TaskProgress {
+        private String taskId;
+        private String status;
+        private Integer percent;
+
+        public TaskProgress(String taskId, String status, Integer percent) {
+            this.taskId = taskId;
+            this.status = status;
+            this.percent = percent != null ? percent : 0;
+        }
+    }
+
+    @Data
+    public static class RatingRequest {
+        @NotNull
+        private String taskId;
+        @Min(1)
+        private Integer rating;
+    }
+
+    @Data
+    public static class PricingInfo {
+        private String typeCode;
+        private String typeName;
+        private int energyCost;
+        private String aiPercentage;
+        private List<String> features;
+    }
+
+    @Data
+    public static class ReportSummary {
+        private String taskId;
+        private String templateCode;
+        private String status;
+        private String pdfUrl;
+        private String createdAt;
+    }
+}

@@ -1,0 +1,48 @@
+package com.fkw.reportengine.config;
+
+import io.minio.MinioClient;
+import lombok.extern.slf4j.Slf4j;
+import okhttp3.OkHttpClient;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.concurrent.TimeUnit;
+
+/**
+ * MinIO客户端配置
+ *
+ * 条件装配: diandian.report.minio.enabled=true 时生效
+ * 配置OkHttp连接池超时，适配大文件PDF上传
+ */
+@Slf4j
+@Configuration
+@ConditionalOnProperty(prefix = "diandian.report.minio", name = "enabled", havingValue = "true", matchIfMissing = true)
+public class MinioClientConfig {
+
+    @Autowired
+    private ReportProperties reportProperties;
+
+    @Bean
+    public MinioClient minioClient() {
+        ReportProperties.MinioConfig mc = reportProperties.getMinio();
+
+        OkHttpClient httpClient = new OkHttpClient.Builder()
+            .connectTimeout(mc.getUploadTimeoutSeconds(), TimeUnit.SECONDS)
+            .writeTimeout(mc.getUploadTimeoutSeconds(), TimeUnit.SECONDS)
+            .readTimeout(mc.getUploadTimeoutSeconds(), TimeUnit.SECONDS)
+            .build();
+
+        MinioClient client = MinioClient.builder()
+            .endpoint(mc.getEndpoint())
+            .credentials(mc.getAccessKey(), mc.getSecretKey())
+            .httpClient(httpClient)
+            .build();
+
+        log.info("[MinioConfig] MinIO客户端初始化: endpoint={}, bucket={}",
+            mc.getEndpoint(), mc.getBucket());
+
+        return client;
+    }
+}

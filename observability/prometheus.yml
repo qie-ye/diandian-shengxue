@@ -1,0 +1,46 @@
+# Prometheus 配置文件
+# 收集 report-engine 的 /actuator/prometheus 端点数据
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: diandian
+    replica: '{{.ExternalURL}}'
+
+# 告警规则（基础规则）
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# 告警通知（如需要可配置钉钉/邮件）
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+# 数据采集目标
+scrape_configs:
+  # report-engine 应用指标
+  - job_name: 'report-engine'
+    metrics_path: '/actuator/prometheus'
+    scrape_interval: 10s
+    static_configs:
+      - targets: ['host.docker.internal:8082']
+        labels:
+          app: report-engine
+          env: dev
+
+  # Prometheus 自身指标
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # 如果需要监控MySQL
+  # - job_name: 'mysql'
+  #   static_configs:
+  #     - targets: ['mysqld-exporter:9104']
+
+  # 如果需要监控Redis
+  # - job_name: 'redis'
+  #   static_configs:
+  #     - targets: ['redis-exporter:9121']
