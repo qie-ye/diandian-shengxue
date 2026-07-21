@@ -52,8 +52,8 @@ public class ReportGenerationLog {
     @Column(name = "total_cost_ms")
     private Long totalCostMs;
 
-    @Column(name = "error_msg", columnDefinition = "TEXT")
-    private String errorMsg;
+    @Column(name = "data_context_snapshot", columnDefinition = "LONGTEXT", length = Integer.MAX_VALUE)
+    private String dataContextSnapshot;
 
     private Integer rating;
 

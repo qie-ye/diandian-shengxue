@@ -1,0 +1,338 @@
+package com.fkw.reportengine.appscope.orchestrator;
+
+import com.fkw.common.ApiException;
+import com.fkw.common.ErrorCode;
+import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
+import com.fkw.reportengine.appscope.output.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.core.ReActAgent;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.message.Msg;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import reactor.core.publisher.Mono;
+
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * ZyDiagnosisOrchestrator 降级矩阵单测
+ *
+ * 覆盖 15 种降级场景: L1/L2/L3 × {全成, ①挂, ②挂, ③挂, 全挂}
+ * + 事实校验 + 空志愿表快速失败
+ */
+class ZyDiagnosisOrchestratorTest {
+
+    private ReportAgentBuilder agentBuilder;
+    private ObjectMapper objectMapper;
+    private ZyDiagnosisOrchestrator orchestrator;
+
+    private Map<String, Object> mockStudent;
+    private List<Map<String, Object>> mockAspirations;
+
+    @BeforeEach
+    void setUp() {
+        agentBuilder = mock(ReportAgentBuilder.class);
+        objectMapper = new ObjectMapper();
+        orchestrator = new ZyDiagnosisOrchestrator(agentBuilder, objectMapper);
+
+        mockStudent = new LinkedHashMap<>();
+        mockStudent.put("name", "李华");
+        mockStudent.put("totalScore", 600);
+        mockStudent.put("rank", 25000);
+
+        mockAspirations = new ArrayList<>();
+        mockAspirations.add(Map.of("universityName", "深圳大学", "universityCode", "201", "cwbType", "稳", "majors", "计算机科学与技术", "isAdjust", true));
+        mockAspirations.add(Map.of("universityName", "中山大学", "universityCode", "101", "cwbType", "冲", "majors", "计算机类", "isAdjust", true));
+        mockAspirations.add(Map.of("universityName", "华南理工大学", "universityCode", "102", "cwbType", "冲", "majors", "自动化", "isAdjust", true));
+    }
+
+    private Map<String, Object> buildDataContext() {
+        Map<String, Object> ctx = new LinkedHashMap<>();
+        ctx.put("student", mockStudent);
+        ctx.put("aspirations", mockAspirations);
+        ctx.put("province", "广东");
+        ctx.put("batch", "本科批");
+        ctx.put("subjectType", "物理类");
+        return ctx;
+    }
+
+    private ReActAgent mockAgentWithOutput(Object output) {
+        ReActAgent agent = mock(ReActAgent.class);
+        Msg msg = mock(Msg.class);
+        try {
+            when(msg.getTextContent()).thenReturn(objectMapper.writeValueAsString(output));
+        } catch (Exception e) {
+            when(msg.getTextContent()).thenReturn("{}");
+        }
+        doReturn(Mono.just(msg)).when(agent).call(Mockito.<List<Msg>>any(), any(RuntimeContext.class));
+        return agent;
+    }
+
+    private ReActAgent mockAgentWithFailure() {
+        ReActAgent agent = mock(ReActAgent.class);
+        doReturn(Mono.error(new RuntimeException("LLM 调用失败"))).when(agent).call(Mockito.<List<Msg>>any(), any(RuntimeContext.class));
+        return agent;
+    }
+
+    // ============ 空志愿表快速失败 ============
+
+    @Test
+    void shouldFailFastWhenAspirationsEmpty() {
+        Map<String, Object> ctx = buildDataContext();
+        ctx.put("aspirations", Collections.emptyList());
+
+        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批");
+
+        assertThrows(ApiException.class, () -> result.block());
+        try {
+            result.block();
+        } catch (ApiException e) {
+            assertEquals(ErrorCode.ASPIRATION_EMPTY.getCode(), e.getCode());
+        }
+    }
+
+    // ============ L1 (仅 Agent①) ============
+
+    @Test
+    void l1_allSuccess() {
+        ZyRationalityOutput rc = buildRationalityOutput();
+        when(agentBuilder.buildZyRationality(any(), any())).thenReturn(mockAgentWithOutput(rc));
+
+        var result = orchestrator.analyze(1L, 100L, 1, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "rationality"));
+        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("SKIPPED", getMeta(ai, "recommend"));
+        assertEquals("OK", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l1_agent1Fails() {
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
+
+        var result = orchestrator.analyze(1L, 100L, 1, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("FALLBACK", getMeta(ai, "rationality"));
+        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("SKIPPED", getMeta(ai, "recommend"));
+        assertEquals("ALL_FAILED", getMeta(ai, "overall"));
+        assertTrue(ai.containsKey("fallback"));
+    }
+
+    // ============ L2 (Agent①+③) ============
+
+    @Test
+    void l2_allSuccess() {
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "rationality"));
+        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("OK", getMeta(ai, "recommend"));
+        assertEquals("OK", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l2_agent1Fails_agent3Ok() {
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("FALLBACK", getMeta(ai, "rationality"));
+        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("OK", getMeta(ai, "recommend"));
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l2_agent1Ok_agent3Fails() {
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "rationality"));
+        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l2_allFail() {
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("ALL_FAILED", getMeta(ai, "overall"));
+    }
+
+    // ============ L3 (Agent①+②+③) ============
+
+    @Test
+    void l3_allSuccess() {
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(buildEmploymentOutput())).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "rationality"));
+        assertEquals("OK", getMeta(ai, "employment"));
+        assertEquals("OK", getMeta(ai, "recommend"));
+        assertEquals("OK", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l3_agent1Fails() {
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(buildEmploymentOutput())).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("FALLBACK", getMeta(ai, "rationality"));
+        assertEquals("OK", getMeta(ai, "employment"));
+        assertEquals("OK", getMeta(ai, "recommend"));
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l3_agent2Fails() {
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "rationality"));
+        assertEquals("FALLBACK", getMeta(ai, "employment"));
+        assertEquals("OK", getMeta(ai, "recommend"));
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l3_agent3Fails() {
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(buildEmploymentOutput())).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "rationality"));
+        assertEquals("OK", getMeta(ai, "employment"));
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
+    }
+
+    @Test
+    void l3_allFail() {
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("ALL_FAILED", getMeta(ai, "overall"));
+    }
+
+    // ============ 事实校验: 推荐院校不在志愿表 ============
+
+    @Test
+    void shouldFallbackWhenRecommendedUniversityNotInAspirationList() {
+        // 先验证序列化/反序列化是否正确
+        ZyRecommendOutput badRec = new ZyRecommendOutput(
+            List.of(),
+            new ZyRecommendOutput.RecommendedVolunteer("999", "北京大学", "计算机", 0.8, "评论"),
+            new ZyRecommendOutput.ConclusionAdvice("总结", "建议")
+        );
+
+        try {
+            String json = objectMapper.writeValueAsString(badRec);
+            ZyRecommendOutput parsed = objectMapper.readValue(json, ZyRecommendOutput.class);
+            System.out.println("序列化后 universityName: " + parsed.recommendedVolunteer().universityName());
+        } catch (Exception e) {
+            System.err.println("序列化失败: " + e.getMessage());
+        }
+
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(badRec)).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "rationality"));
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        assertTrue(ai.containsKey("fallback"));
+    }
+
+    // ============ 辅助方法 ============
+
+    private ZyRationalityOutput buildRationalityOutput() {
+        return new ZyRationalityOutput(
+            "志愿表整体质量较好",
+            new ZyRationalityOutput.RationalityCheck(
+                "匹配，选科覆盖", "合理，梯度清晰", "安全，保底充分",
+                "已勾选，降低退档风险", "聚焦，方向明确", "分散，地域分布",
+                "详细分析"
+            ),
+            new ZyRationalityOutput.BatchInfo("建议保持梯度"),
+            new ZyRationalityOutput.ScoreRankAnalysis("位次中上", "85%")
+        );
+    }
+
+    private ZyEmploymentOutput buildEmploymentOutput() {
+        return new ZyEmploymentOutput(
+            "就业前景看好",
+            new ZyEmploymentOutput.EmploymentTrend("整体向AI倾斜")
+        );
+    }
+
+    private ZyRecommendOutput buildRecommendOutput() {
+        return new ZyRecommendOutput(
+            List.of(new ZyRecommendOutput.AdmissionTrend("深圳大学",
+                List.of(new ZyRecommendOutput.RankTrend(2024, 22000), new ZyRecommendOutput.RankTrend(2023, 23500)),
+                "呈上升趋势")),
+            new ZyRecommendOutput.RecommendedVolunteer("201", "深圳大学", "计算机科学与技术", 0.72, "性价比高"),
+            new ZyRecommendOutput.ConclusionAdvice("填报策略合理", "保持梯度;增加省外院校")
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseResult(String json) {
+        try {
+            return objectMapper.readValue(json, Map.class);
+        } catch (Exception e) {
+            fail("结果不是合法 JSON: " + e.getMessage());
+            return Collections.emptyMap();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private String getMeta(Map<String, Object> ai, String key) {
+        Object meta = ai.get("meta");
+        if (meta instanceof Map) {
+            return String.valueOf(((Map<String, Object>) meta).get(key));
+        }
+        return null;
+    }
+}

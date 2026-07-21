@@ -4,18 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>点点升学 · 报告模板编辑器</title>
-    <!-- GrapesJS -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/grapesjs@0.21.10/dist/css/grapes.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/grapesjs@0.21.10/dist/grapes.min.js"></script>
-    <!-- GrapesJS Plugins -->
-    <script src="https://cdn.jsdelivr.net/npm/grapesjs-preset-webpage@1.0.2/dist/index.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/grapesjs-blocks-basic@1.0.2/dist/index.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/grapesjs-plugin-forms@2.0.6/dist/index.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/grapesjs-tui-image-editor@1.0.2/dist/index.min.js"></script>
-    <!-- Monaco Editor -->
+    <!-- GrapesJS（本地化，避免 CDN 不稳定） -->
+    <link rel="stylesheet" href="./vendor/grapes.min.css">
+    <script src="./vendor/grapes.min.js"></script>
+    <script src="./vendor/grapesjs-blocks-basic.min.js"></script>
+    <!-- Monaco Editor（仅源码弹窗使用，失败可降级） -->
     <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
-    <!-- Icons -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.3.67/css/materialdesignicons.min.css">
+    <!-- Icons（本地化） -->
+    <link rel="stylesheet" href="./vendor/mdi/materialdesignicons.min.css">
     <!-- Custom CSS -->
     <link rel="stylesheet" href="./editor.css">
 </head>
@@ -53,6 +49,10 @@
             <button class="btn btn-success" id="btnPublish">
                 <i class="mdi mdi-rocket-launch"></i> 发布
             </button>
+            <span class="topbar-sep"></span>
+            <button class="btn btn-help" id="btnHelp" title="使用帮助">
+                <i class="mdi mdi-help-circle"></i> 使用帮助
+            </button>
         </div>
     </div>
 
@@ -64,9 +64,6 @@
                 <div class="tab active" data-tab="blocks">
                     <i class="mdi mdi-shape-plus"></i> 组件
                 </div>
-                <div class="tab" data-tab="sections">
-                    <i class="mdi mdi-book-open-variant"></i> 章节
-                </div>
                 <div class="tab" data-tab="variables">
                     <i class="mdi mdi-variable"></i> 变量
                 </div>
@@ -76,13 +73,13 @@
             </div>
             <div class="tab-content active" id="tab-blocks">
                 <div id="blocks-panel"></div>
-            </div>
-            <div class="tab-content" id="tab-sections">
-                <div class="section-list" id="sectionList">
-                    <!-- Section types loaded from API -->
-                </div>
+                <div class="panel-hint">拖拽组件到画布上</div>
             </div>
             <div class="tab-content" id="tab-variables">
+                <div class="panel-hint">拖拽变量到画布上，自动插入占位符</div>
+                <div class="var-chapter-filter" id="varChapterFilter" style="display:none;">
+                    <span class="chapter-label">当前章节: <strong id="currentSectionName">全部</strong></span>
+                </div>
                 <div class="var-search">
                     <input type="text" id="varSearch" placeholder="搜索变量...">
                 </div>
@@ -103,23 +100,24 @@
         <!-- Right Sidebar: Properties -->
         <div class="sidebar sidebar-right" id="rightSidebar">
             <div class="sidebar-tabs">
-                <div class="tab active" data-tab="styles">
-                    <i class="mdi mdi-palette"></i> 样式
+                <div class="tab active" data-tab="datasource">
+                    <i class="mdi mdi-database"></i> 数据源
                 </div>
                 <div class="tab" data-tab="traits">
                     <i class="mdi mdi-cog"></i> 属性
                 </div>
-                <div class="tab" data-tab="datasource">
-                    <i class="mdi mdi-database"></i> 数据源
+                <div class="tab" data-tab="styles">
+                    <i class="mdi mdi-palette"></i> 样式
                 </div>
             </div>
-            <div class="tab-content active" id="tab-styles">
+            <div class="tab-content" id="tab-styles">
                 <div id="styles-panel"></div>
             </div>
             <div class="tab-content" id="tab-traits">
                 <div id="traits-panel"></div>
             </div>
-            <div class="tab-content" id="tab-datasource">
+            <div class="tab-content active" id="tab-datasource">
+                <div class="panel-hint">选中画布上的内容块后可编辑数据源</div>
                 <div class="datasource-config" id="datasourceConfig">
                     <div class="empty-state">
                         <i class="mdi mdi-database-outline"></i>
@@ -257,6 +255,65 @@
 
     <!-- Toast Notification -->
     <div class="toast-container" id="toastContainer"></div>
+
+    <!-- Help Panel -->
+    <div class="help-panel" id="helpPanel">
+        <div class="help-header">
+            <span class="help-title">使用帮助</span>
+            <button class="help-close" id="helpClose">&times;</button>
+        </div>
+        <div class="help-tabs">
+            <div class="help-tab active" data-htab="quick">快速上手</div>
+            <div class="help-tab" data-htab="blocks">组件说明</div>
+            <div class="help-tab" data-htab="shortcuts">快捷键</div>
+        </div>
+        <div class="help-body">
+            <div class="help-section active" id="hsec-quick">
+                <div class="help-step">
+                    <div class="help-step-num">1</div>
+                    <div class="help-step-text">
+                        <strong>从左侧拖入内容块</strong>
+                        <span>在"组件"面板找到需要的章节（如"学生信息卡"），拖到中间画布上</span>
+                    </div>
+                </div>
+                <div class="help-step">
+                    <div class="help-step-num">2</div>
+                    <div class="help-step-text">
+                        <strong>调整排版顺序</strong>
+                        <span>画布上拖拽可移动位置，点击可选中编辑，Delete 键可删除</span>
+                    </div>
+                </div>
+                <div class="help-step">
+                    <div class="help-step-num">3</div>
+                    <div class="help-step-text">
+                        <strong>配置数据来源</strong>
+                        <span>选中内容块后，在右侧"数据源"面板编辑数据获取方式</span>
+                    </div>
+                </div>
+                <div class="help-step">
+                    <div class="help-step-num">4</div>
+                    <div class="help-step-text">
+                        <strong>保存并发布</strong>
+                        <span>点顶部"保存模板"保存，确认无误后点"发布"即可被调用生成报告</span>
+                    </div>
+                </div>
+            </div>
+            <div class="help-section" id="hsec-blocks">
+                <div class="help-blocks-list" id="helpBlocksList">
+                    <!-- populated by JS -->
+                </div>
+            </div>
+            <div class="help-section" id="hsec-shortcuts">
+                <div class="help-kb-list">
+                    <div class="help-kb-row"><kbd>Ctrl+S</kbd><span>保存模板</span></div>
+                    <div class="help-kb-row"><kbd>Ctrl+Z</kbd><span>撤销</span></div>
+                    <div class="help-kb-row"><kbd>Ctrl+Y</kbd><span>重做</span></div>
+                    <div class="help-kb-row"><kbd>Delete</kbd><span>删除选中组件</span></div>
+                    <div class="help-kb-row"><kbd>Ctrl+P</kbd><span>预览报告</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- Custom Editor Scripts -->
     <script src="./editor-blocks.js"></script>

@@ -4,7 +4,7 @@ INSERT IGNORE INTO t_section_type (type_code, type_name, category, default_promp
 -- Type 1: ai_advice (升学建议)
 ('ai_advice', '升学建议', 'AI',
  '你是一个升学报告撰写助手。严格基于提供的结构化数据撰写，不得猜测或编造任何信息。如果数据不足以得出结论，直接说明"数据不足，无法给出建议"。使用温和鼓励的语气，引用具体分数和排名数据，推荐院校时列出3-5所并按录取概率排序。',
- '{"type":"object","properties":{"content":{"type":"string","description":"建议正文"},"universities":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"tier":{"type":"string","enum":["冲刺","稳妥","保底"]},"probability":{"type":"number","minimum":0,"maximum":1}}},"keyTakeaway":{"type":"string","description":"一句话总结"}},"required":["content","keyTakeaway"]}',
+  '{"type":"object","properties":{"content":{"type":"string","description":"建议正文"},"universities":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"tier":{"type":"string","enum":["sprint","steady","safe"]},"probability":{"type":"number","minimum":0,"maximum":1}}},"keyTakeaway":{"type":"string","description":"一句话总结"}},"required":["content","keyTakeaway"]}}',
  '{"format":"json_schema","fact_check":{"source":"data-asset","fields":["universities[].name"],"mode":"cross-check"},"max_retries":1}',
  'AI升学建议暂不可用。以下为基于历史数据的基础分析，请联系客服获取详细评估。',
  '{"model":"deepseek-chat","temperature":0.3,"max_tokens":2000}',
@@ -14,7 +14,7 @@ INSERT IGNORE INTO t_section_type (type_code, type_name, category, default_promp
 -- Type 2: ai_analysis (学情分析)
 ('ai_analysis', '学情分析', 'AI',
  '你是一个教育数据分析助手。基于输入的考试成绩进行客观分析。只描述数据反映的事实，不做主观推测。使用百分比和排名来量化分析结果，对比年级平均分和同省平均分，指出强弱科目并给出提升方向建议。禁止说"你很优秀"等评论性话语，改为"语文成绩高于年级平均分12%"。',
- '{"type":"object","properties":{"overview":{"type":"string","description":"总评"},"subjects":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"score":{"type":"number"},"vs_grade_avg":{"type":"number"},"level":{"type":"string","enum":["优势","正常","薄弱"]}}}},"trend":{"type":"string","description":"成绩趋势描述"}},"required":["overview"]}',
+ '{"type":"object","properties":{"overview":{"type":"string","description":"总评"},"subjects":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"score":{"type":"number"},"vs_grade_avg":{"type":"number"},"level":{"type":"string","enum":["strong","normal","weak"]}}}},"trend":{"type":"string","description":"成绩趋势描述"}},"required":["overview"]}',
  '{"format":"json_schema","fact_check":{"source":"sql_local","fields":["subjects[].score"],"mode":"tolerance","tolerance":1},"max_retries":1}',
  '学情分析数据加载失败，请刷新页面后重试。',
  '{"model":"deepseek-chat","temperature":0.2,"max_tokens":2000}',
@@ -34,7 +34,7 @@ INSERT IGNORE INTO t_section_type (type_code, type_name, category, default_promp
 -- Type 4: ai_plan (升学规划)
 ('ai_plan', '升学规划', 'AI',
  '你是一个升学规划顾问。基于学生的当前成绩、目标院校和剩余时间，生成个性化备考计划。按月份拆分为阶段性目标（3-5个月份），每月包含核心任务+预期提升分数+具体行动项（2-3条）。最后给出风险提示。语气鼓励但不浮夸，用具体数字说话。',
- '{"type":"object","properties":{"goal":{"type":"string","description":"升学总目标"},"months":{"type":"array","items":{"type":"object","properties":{"month":{"type":"string"},"task":{"type":"string"},"target_score":{"type":"number"},"actions":{"type":"array","items":{"type":"string"}}}}}},"riskWarning":{"type":"string"}},"required":["goal"]}',
+  '{"type":"object","properties":{"goal":{"type":"string","description":"升学总目标"},"months":{"type":"array","items":{"type":"object","properties":{"month":{"type":"string"},"task":{"type":"string"},"target_score":{"type":"number"},"actions":{"type":"array","items":{"type":"string"}}}}},"riskWarning":{"type":"string"}},"required":["goal"]}',
  '{"format":"json_schema","max_retries":1}',
  '升学规划生成失败，请联系客服获取人工规划。',
  '{"model":"deepseek-chat","temperature":0.4,"max_tokens":2500}',

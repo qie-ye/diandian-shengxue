@@ -1,0 +1,303 @@
+package com.fkw.reportengine.appscope.orchestrator;
+
+import com.fkw.common.ErrorCode;
+import com.fkw.common.ApiException;
+import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
+import com.fkw.reportengine.appscope.core.RuntimeContextFactory;
+import com.fkw.reportengine.appscope.output.ZyRationalityOutput;
+import com.fkw.reportengine.appscope.output.ZyEmploymentOutput;
+import com.fkw.reportengine.appscope.output.ZyRecommendOutput;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.core.ReActAgent;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.UserMessage;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.time.Duration;
+import java.util.*;
+
+/**
+ * 志愿分析报告三Agent编排器
+ *
+ * 时序: 1(合理性) -> 3(推荐)      2(就业, 独立并行)
+ * 降级: 每组独立 45s 超时 -> onErrorResume(fallbackMarker)
+ * 等级: L1=1, L2=1+3, L3=1+2+3
+ */
+@Slf4j
+@Component
+public class ZyDiagnosisOrchestrator {
+
+    private final ReportAgentBuilder agentBuilder;
+    private final ObjectMapper objectMapper;
+    private static final Duration AGENT_TIMEOUT = Duration.ofSeconds(45);
+    private static final String FALLBACK_RATIONALITY = "志愿合理性分析暂不可用。";
+    private static final String FALLBACK_EMPLOYMENT  = "就业市场分析暂不可用。";
+    private static final String FALLBACK_RECOMMEND   = "录取趋势与总结暂不可用。";
+
+    public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder, ObjectMapper objectMapper) {
+        this.agentBuilder = agentBuilder;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * @return 序列化后的完整 ai map JSON 字符串 (含 meta + fallback + 12字段)
+     */
+    public Mono<String> analyze(Long userId, Long studentId, int level,
+                                 Map<String, Object> dataContext, String province, String batch) {
+        log.info("[ZyDiagnosis] 开始分析: userId={}, studentId={}, level={}", userId, studentId, level);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> aspList;
+        Object raw = dataContext.get("aspirations");
+        if (raw instanceof List) {
+            aspList = (List<Map<String, Object>>) raw;
+        } else {
+            aspList = Collections.emptyList();
+        }
+        if (aspList.isEmpty()) {
+            return Mono.error(new ApiException(
+                    ErrorCode.ASPIRATION_EMPTY.getCode(), "志愿表为空，请先填报志愿再生成分析报告"));
+        }
+
+        Map<String, Object> ai = new LinkedHashMap<>();
+        Map<String, String> meta = new LinkedHashMap<>();
+        Map<String, String> fallback = new LinkedHashMap<>();
+
+        String sessionPrefix = "zy_" + studentId + "_" + System.currentTimeMillis() + "_";
+
+        boolean needRationality = level >= 1;
+        boolean needRecommend   = level >= 2;
+        boolean needEmployment  = level >= 3;
+
+        @SuppressWarnings({"rawtypes","unchecked"})
+        Mono a1 = Mono.fromRunnable(() -> {
+            if (!needRationality) { meta.put("rationality", "SKIPPED"); return; }
+            try {
+                ReActAgent agent = agentBuilder.buildZyRationality(province, batch);
+                String prompt = buildRationalityPrompt(dataContext, aspList);
+                Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r1");
+                ZyRationalityOutput out = parseOutput(result, ZyRationalityOutput.class);
+                ai.put("overallEvaluation", out.overallEvaluation());
+                ai.put("rationalityCheck", out.rationalityCheck());
+                ai.put("batchInfo", out.batchInfo());
+                ai.put("scoreRankAnalysis", out.scoreRankAnalysis());
+                meta.put("rationality", "OK");
+                log.info("[ZyDiagnosis] 1合理性诊断完成");
+            } catch (Exception e) {
+                log.warn("[ZyDiagnosis] 1合理性诊断降级: {}", e.getMessage());
+                meta.put("rationality", "FALLBACK");
+                fallback.put("rationality", FALLBACK_RATIONALITY);
+            }
+        }).subscribeOn(Schedulers.boundedElastic());
+
+        @SuppressWarnings({"rawtypes","unchecked"})
+        Mono a2 = Mono.fromRunnable(() -> {
+            if (!needEmployment) { meta.put("employment", "SKIPPED"); return; }
+            try {
+                ReActAgent agent = agentBuilder.buildZyEmployment();
+                String prompt = buildEmploymentPrompt(dataContext);
+                Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "e2");
+                ZyEmploymentOutput out = parseOutput(result, ZyEmploymentOutput.class);
+                ai.put("majorEmploymentAnalysis", out.majorEmploymentAnalysis());
+                ai.put("employmentTrend", out.employmentTrend());
+                meta.put("employment", "OK");
+                log.info("[ZyDiagnosis] 2就业市场完成");
+            } catch (Exception e) {
+                log.warn("[ZyDiagnosis] 2就业市场降级: {}", e.getMessage());
+                meta.put("employment", "FALLBACK");
+                fallback.put("employment", FALLBACK_EMPLOYMENT);
+            }
+        }).subscribeOn(Schedulers.boundedElastic());
+
+        @SuppressWarnings({"rawtypes","unchecked"})
+        Mono a3 = Mono.fromRunnable(() -> {
+            if (!needRecommend) { meta.put("recommend", "SKIPPED"); return; }
+            try {
+                ReActAgent agent = agentBuilder.buildZyRecommend(province);
+                String prompt = buildRecommendPrompt(dataContext, aspList, ai, meta);
+                Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r3");
+                ZyRecommendOutput out = parseOutput(result, ZyRecommendOutput.class);
+                if (!validateRecommendation(out.recommendedVolunteer(), aspList)) {
+                    throw new RuntimeException("推荐院校不在志愿表中");
+                }
+                ai.put("admissionTrendList", out.admissionTrendList());
+                ai.put("recommendedVolunteer", out.recommendedVolunteer());
+                ai.put("conclusionAdvice", out.conclusionAdvice());
+                meta.put("recommend", "OK");
+                log.info("[ZyDiagnosis] 3推荐总结完成");
+            } catch (Exception e) {
+                log.warn("[ZyDiagnosis] 3推荐总结降级: {}", e.getMessage());
+                meta.put("recommend", "FALLBACK");
+                fallback.put("recommend", FALLBACK_RECOMMEND);
+                ai.remove("admissionTrendList");
+                ai.remove("recommendedVolunteer");
+                ai.remove("conclusionAdvice");
+            }
+        }).subscribeOn(Schedulers.boundedElastic());
+
+        return Mono.when(a1, a2).then(a3)
+            .then(Mono.fromCallable(() -> buildFinalAiMap(dataContext, ai, meta, fallback)));
+    }
+
+    private Msg invokeAgent(ReActAgent agent, String prompt, Long userId, String sessionId) {
+        return agent.call(List.of(new UserMessage(prompt)),
+                RuntimeContextFactory.create(String.valueOf(userId), sessionId))
+            .timeout(AGENT_TIMEOUT)
+            .onErrorResume(e -> {
+                log.warn("[ZyDiagnosis] Agent调用超时/失败: sessionId={}, error={}", sessionId, e.getMessage());
+                return null;
+            })
+            .block();
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T parseOutput(Msg result, Class<T> clazz) throws Exception {
+        if (result == null || result.getTextContent() == null) {
+            throw new RuntimeException("Agent返回空");
+        }
+        String content = result.getTextContent().trim();
+        try {
+            return objectMapper.readValue(content, clazz);
+        } catch (Exception e) {
+            log.warn("[ZyDiagnosis] JSON解析失败, 尝试提取: {}", e.getMessage());
+            int start = content.indexOf("{");
+            int end = content.lastIndexOf("}") + 1;
+            if (start >= 0 && end > start) {
+                return objectMapper.readValue(content.substring(start, end), clazz);
+            }
+            throw e;
+        }
+    }
+
+    private boolean validateRecommendation(ZyRecommendOutput.RecommendedVolunteer rec,
+                                            List<Map<String, Object>> aspList) {
+        if (rec == null || rec.universityName() == null) return true;
+        return aspList.stream()
+            .anyMatch(a -> rec.universityName().equals(a.get("universityName")));
+    }
+
+    private String buildRationalityPrompt(Map<String, Object> ctx, List<Map<String, Object>> aspList) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("## 考生信息\n```json\n").append(toJson(ctx.get("student"))).append("\n```\n");
+        sb.append("## 志愿表(全量)\n").append(serializeAspirations(aspList));
+        // 新增: requiredSubjects 注入 (卡2 subjectMatch 判断依据)
+        Object reqSubjects = ctx.get("requiredSubjects");
+        if (reqSubjects != null) {
+            sb.append("\n## 专业选科要求\n```json\n").append(toJson(reqSubjects)).append("\n```\n");
+        }
+        sb.append("\n## 省份\n").append(ctx.getOrDefault("province",""));
+        sb.append("\n## 批次\n").append(ctx.getOrDefault("batch",""));
+        sb.append("\n## 选科大类\n").append(ctx.getOrDefault("subjectType",""));
+        sb.append("\n请生成合理性诊断JSON。");
+        return sb.toString();
+    }
+
+    private String buildEmploymentPrompt(Map<String, Object> ctx) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("## 专业列表\n```json\n").append(toJson(ctx.getOrDefault("majorList", "数据缺失"))).append("\n```\n");
+        // 新增: 薪酬数据注入 (数据服务提供, AI 只做文本分析引用)
+        Object salaryData = ctx.get("salaryTrendList");
+        if (salaryData != null) {
+            sb.append("\n## 薪酬趋势数据(引用)\n```json\n").append(toJson(salaryData)).append("\n```\n");
+        }
+        Object empData = ctx.get("employmentByMajor");
+        if (empData != null) {
+            sb.append("\n## 就业指标数据(引用)\n```json\n").append(toJson(empData)).append("\n```\n");
+        }
+        sb.append("\n请生成就业市场分析JSON。");
+        return sb.toString();
+    }
+
+    private String buildRecommendPrompt(Map<String, Object> ctx, List<Map<String, Object>> aspList,
+                                         Map<String, Object> ai, Map<String, String> meta) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("## 考生信息\n```json\n").append(toJson(ctx.get("student"))).append("\n```\n");
+        sb.append("## 志愿表(全量)\n").append(serializeAspirations(aspList));
+        // 新增: 录取趋势数据注入 (数据服务提供)
+        Object admissionData = ctx.get("admissionTrendList");
+        if (admissionData != null) {
+            sb.append("\n## 院校录取趋势数据(引用)\n```json\n").append(toJson(admissionData)).append("\n```\n");
+        }
+        if ("OK".equals(meta.get("rationality"))) {
+            Object rc = ai.get("rationalityCheck");
+            sb.append("\n## 合理性结论摘要\n");
+            if (rc != null) {
+                String s = toJson(rc);
+                sb.append(s, 0, Math.min(200, s.length()));
+            }
+            sb.append("\n");
+        } else {
+            sb.append("\n## 注意\n合理性结论缺失，总结中不得断言填报合理性。\n");
+        }
+        sb.append("\n请生成推荐与总结JSON。必要时使用 query_university_info 查询院校录取位次。");
+        return sb.toString();
+    }
+
+    private String serializeAspirations(List<Map<String, Object>> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            Map<String, Object> a = list.get(i);
+            sb.append(i + 1).append("|")
+              .append(a.getOrDefault("universityName","")).append("|")
+              .append(a.getOrDefault("universityCode","")).append("|")
+              .append(a.getOrDefault("cwbType","")).append("|")
+              .append(a.getOrDefault("majors","")).append("|")
+              .append(a.getOrDefault("isAdjust","")).append("\n");
+        }
+        return sb.toString();
+    }
+
+    private String toJson(Object obj) {
+        try { return objectMapper.writeValueAsString(obj); } catch (Exception e) { return String.valueOf(obj); }
+    }
+
+    private String buildFinalAiMap(Map<String, Object> dataContext, Map<String, Object> ai, Map<String, String> meta, Map<String, String> fallback) {
+        boolean allOk = meta.values().stream().allMatch(v -> "OK".equals(v) || "SKIPPED".equals(v));
+        boolean allFailed = meta.values().stream().filter(v -> !"SKIPPED".equals(v)).allMatch("FALLBACK"::equals);
+        meta.put("overall", allFailed ? "ALL_FAILED" : allOk ? "OK" : "PARTIAL");
+
+        // 生成 3 张图表 PNG → base64 (D23 自包含, XChart 服务端渲染)
+        generateCharts(dataContext, ai, meta);
+
+        ai.put("meta", meta);
+        ai.put("fallback", fallback);
+        try {
+            return objectMapper.writeValueAsString(ai);
+        } catch (Exception e) {
+            log.error("[ZyDiagnosis] 最终JSON序列化失败: {}", e.getMessage());
+            return "{}";
+        }
+    }
+
+    private void generateCharts(Map<String, Object> dataContext, Map<String, Object> ai, Map<String, String> meta) {
+        try {
+            if ("OK".equals(meta.get("employment"))) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> salaryList = (List<Map<String, Object>>) dataContext.get("salaryTrendList");
+                if (salaryList != null && !salaryList.isEmpty()) {
+                    String chart = com.fkw.reportengine.render.ChartRenderer.renderSalaryTrend(salaryList);
+                    if (chart != null) ai.put("chart_salary_png", chart);
+                }
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> empByMajor = (List<Map<String, Object>>) dataContext.get("employmentByMajor");
+                if (empByMajor != null && !empByMajor.isEmpty()) {
+                    String chart = com.fkw.reportengine.render.ChartRenderer.renderEmploymentTrend(empByMajor);
+                    if (chart != null) ai.put("chart_employment_png", chart);
+                }
+            }
+            if ("OK".equals(meta.get("recommend"))) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> admissionList = (List<Map<String, Object>>) dataContext.get("admissionTrendList");
+                if (admissionList != null && !admissionList.isEmpty()) {
+                    String chart = com.fkw.reportengine.render.ChartRenderer.renderAdmissionTrend(admissionList);
+                    if (chart != null) ai.put("chart_admission_png", chart);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[ZyDiagnosis] 图表生成失败(非致命): {}", e.getMessage());
+        }
+    }
+}

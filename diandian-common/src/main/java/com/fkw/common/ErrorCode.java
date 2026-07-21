@@ -43,6 +43,7 @@ public enum ErrorCode {
 
     // ========== PDF相关 103xx ==========
     PDF_GENERATE_FAILED(10301, "PDF生成失败"),
+    ASPIRATION_EMPTY(10902, "志愿表为空，请先填报志愿再生成分析报告"),
     PDF_GENERATE_TIMEOUT(10302, "PDF生成超时"),
     PDF_FONT_MISSING(10303, "PDF字体缺失"),
 

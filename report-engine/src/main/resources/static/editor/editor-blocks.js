@@ -19,6 +19,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-header',
         label: '报告页头',
+        hint: '报告顶部：机构名/标题',
         category: '基础结构',
         typeCode: 'static_header',
         categoryType: 'static',
@@ -31,22 +32,22 @@ const SECTION_BLOCKS = [
                 {
                     tagName: 'div',
                     classes: ['header-logo'],
-                    text: '点点升学'
+                    components: '点点升学'
                 },
                 {
                     tagName: 'h1',
                     classes: ['header-title'],
-                    text: '${reportTitle!"升学评估报告"}'
+                    components: '${reportTitle!"升学评估报告"}'
                 },
                 {
                     tagName: 'div',
                     classes: ['header-meta'],
                     components: [
-                        { tagName: 'span', text: '${student.name!""}' },
-                        { tagName: 'span', text: ' | ' },
-                        { tagName: 'span', text: '${student.schoolName!""}' },
-                        { tagName: 'span', text: ' | ' },
-                        { tagName: 'span', text: '${.now?string("yyyy年MM月dd日")}' }
+                        { tagName: 'span', components: '${student.name!""}' },
+                        { tagName: 'span', components: ' | ' },
+                        { tagName: 'span', components: '${student.schoolName!""}' },
+                        { tagName: 'span', components: ' | ' },
+                        { tagName: 'span', components: '${.now?string("yyyy年MM月dd日")}' }
                     ]
                 }
             ],
@@ -59,9 +60,9 @@ const SECTION_BLOCKS = [
         },
         freemarker: `<div class="report-header" style="text-align:center;padding:30px 20px;border-bottom:3px solid #c9a96e;margin-bottom:20px;">
   <div style="font-size:14px;color:#c9a96e;font-weight:600;margin-bottom:10px;">点点升学</div>
-  <h1 style="font-size:24px;color:#1a1a2e;margin:10px 0;">${r'${reportTitle!"升学评估报告"}'}</h1>
+  <h1 style="font-size:24px;color:#1a1a2e;margin:10px 0;">\${reportTitle!"升学评估报告"}</h1>
   <div style="font-size:13px;color:#64748b;">
-    ${r'${student.name!""}'} | ${r'${student.schoolName!""}'} | ${r'${.now?string("yyyy年MM月dd日")}'}
+    \${student.name!""} | \${student.schoolName!""} | \${.now?string("yyyy年MM月dd日")}
   </div>
 </div>`,
         dataSource: { type: 'BUILTIN', function: 'getCurrentDate', resultKey: 'generateDate' }
@@ -69,6 +70,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-footer',
         label: '报告页脚',
+        hint: '底部：版权/页码',
         category: '基础结构',
         typeCode: 'static_footer',
         categoryType: 'static',
@@ -80,11 +82,11 @@ const SECTION_BLOCKS = [
             components: [
                 {
                     tagName: 'p',
-                    text: '本报告由点点升学智能生成 | 仅供参考，请以官方发布为准'
+                    components: '本报告由点点升学智能生成 | 仅供参考，请以官方发布为准'
                 },
                 {
                     tagName: 'p',
-                    text: '数据来源：各省教育考试院、高校招生办公开数据'
+                    components: '数据来源：各省教育考试院、高校招生办公开数据'
                 }
             ],
             style: {
@@ -105,6 +107,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-student-info',
         label: '学生信息卡',
+        hint: '姓名/学校/年级等',
         category: '数据展示',
         typeCode: 'data_table',
         categoryType: 'data',
@@ -114,17 +117,17 @@ const SECTION_BLOCKS = [
             classes: ['section', 'student-info-card'],
             attributes: { 'data-section-type': 'data_table', 'data-table-type': 'student' },
             components: [
-                { tagName: 'h2', text: '学生基本信息', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
+                { tagName: 'h2', components: '学生基本信息', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
                 {
                     tagName: 'div',
                     style: { 'display': 'grid', 'grid-template-columns': '1fr 1fr', 'gap': '10px' },
                     components: [
-                        { tagName: 'div', components: [{ tagName: 'span', text: '姓名: ', style: { 'color': '#64748b' } }, { tagName: 'span', text: '${student.name!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', text: '学校: ', style: { 'color': '#64748b' } }, { tagName: 'span', text: '${student.schoolName!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', text: '省份: ', style: { 'color': '#64748b' } }, { tagName: 'span', text: '${student.province!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', text: '选科: ', style: { 'color': '#64748b' } }, { tagName: 'span', text: '${student.subjectCombination!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', text: '总分: ', style: { 'color': '#64748b' } }, { tagName: 'span', text: '${student.totalScore!"-"}', style: { 'font-weight': '500', 'color': '#c9a96e' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', text: '位次: ', style: { 'color': '#64748b' } }, { tagName: 'span', text: '${student.rank!"-"}', style: { 'font-weight': '500', 'color': '#c9a96e' } }] }
+                        { tagName: 'div', components: [{ tagName: 'span', components: '姓名: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.name!"-"}', style: { 'font-weight': '500' } }] },
+                        { tagName: 'div', components: [{ tagName: 'span', components: '学校: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.schoolName!"-"}', style: { 'font-weight': '500' } }] },
+                        { tagName: 'div', components: [{ tagName: 'span', components: '省份: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.province!"-"}', style: { 'font-weight': '500' } }] },
+                        { tagName: 'div', components: [{ tagName: 'span', components: '选科: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.subjectCombination!"-"}', style: { 'font-weight': '500' } }] },
+                        { tagName: 'div', components: [{ tagName: 'span', components: '总分: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.totalScore!"-"}', style: { 'font-weight': '500', 'color': '#c9a96e' } }] },
+                        { tagName: 'div', components: [{ tagName: 'span', components: '位次: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.rank!"-"}', style: { 'font-weight': '500', 'color': '#c9a96e' } }] }
                     ]
                 }
             ]
@@ -132,12 +135,12 @@ const SECTION_BLOCKS = [
         freemarker: `<div class="section student-info-card" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
   <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">学生基本信息</h2>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-    <div><span style="color:#64748b;">姓名:</span> <strong>${r'${student.name!"-"}'}</strong></div>
-    <div><span style="color:#64748b;">学校:</span> <strong>${r'${student.schoolName!"-"}'}</strong></div>
-    <div><span style="color:#64748b;">省份:</span> <strong>${r'${student.province!"-"}'}</strong></div>
-    <div><span style="color:#64748b;">选科:</span> <strong>${r'${student.subjectCombination!"-"}'}</strong></div>
-    <div><span style="color:#64748b;">总分:</span> <strong style="color:#c9a96e;">${r'${student.totalScore!"-"}'}</strong></div>
-    <div><span style="color:#64748b;">位次:</span> <strong style="color:#c9a96e;">${r'${student.rank!"-"}'}</strong></div>
+    <div><span style="color:#64748b;">姓名:</span> <strong>\${student.name!"-"}</strong></div>
+    <div><span style="color:#64748b;">学校:</span> <strong>\${student.schoolName!"-"}</strong></div>
+    <div><span style="color:#64748b;">省份:</span> <strong>\${student.province!"-"}</strong></div>
+    <div><span style="color:#64748b;">选科:</span> <strong>\${student.subjectCombination!"-"}</strong></div>
+    <div><span style="color:#64748b;">总分:</span> <strong style="color:#c9a96e;">\${student.totalScore!"-"}</strong></div>
+    <div><span style="color:#64748b;">位次:</span> <strong style="color:#c9a96e;">\${student.rank!"-"}</strong></div>
   </div>
 </div>`,
         dataSource: { type: 'BUILTIN', function: 'demoStudent', resultKey: 'student' }
@@ -145,6 +148,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-score-table',
         label: '成绩表格',
+        hint: '各科分数一览',
         category: '数据展示',
         typeCode: 'data_table',
         categoryType: 'data',
@@ -154,7 +158,7 @@ const SECTION_BLOCKS = [
             classes: ['section', 'score-table'],
             attributes: { 'data-section-type': 'data_table', 'data-table-type': 'scores' },
             components: [
-                { tagName: 'h2', text: '成绩记录', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
+                { tagName: 'h2', components: '成绩记录', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
                 {
                     tagName: 'table',
                     style: { 'width': '100%', 'border-collapse': 'collapse', 'font-size': '13px' },
@@ -165,10 +169,10 @@ const SECTION_BLOCKS = [
                                 tagName: 'tr',
                                 style: { 'background': '#e2e8f0' },
                                 components: [
-                                    { tagName: 'th', text: '考试类型', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', text: '日期', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', text: '总分', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', text: '校排名', style: { 'padding': '8px 10px', 'text-align': 'left' } }
+                                    { tagName: 'th', components: '考试类型', style: { 'padding': '8px 10px', 'text-align': 'left' } },
+                                    { tagName: 'th', components: '日期', style: { 'padding': '8px 10px', 'text-align': 'left' } },
+                                    { tagName: 'th', components: '总分', style: { 'padding': '8px 10px', 'text-align': 'left' } },
+                                    { tagName: 'th', components: '校排名', style: { 'padding': '8px 10px', 'text-align': 'left' } }
                                 ]
                             }]
                         },
@@ -178,10 +182,10 @@ const SECTION_BLOCKS = [
                                 tagName: 'tr',
                                 style: { 'border-bottom': '1px solid #e2e8f0' },
                                 components: [
-                                    { tagName: 'td', text: '<#list scores as s>${s.examType}<br/></#list>', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', text: '...', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', text: '...', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', text: '...', style: { 'padding': '8px 10px' } }
+                                    { tagName: 'td', components: '<#list scores as s>${s.examType}<br/></#list>', style: { 'padding': '8px 10px' } },
+                                    { tagName: 'td', components: '...', style: { 'padding': '8px 10px' } },
+                                    { tagName: 'td', components: '...', style: { 'padding': '8px 10px' } },
+                                    { tagName: 'td', components: '...', style: { 'padding': '8px 10px' } }
                                 ]
                             }]
                         }
@@ -201,10 +205,10 @@ const SECTION_BLOCKS = [
     <tbody>
       <#list scores as s>
       <tr style="border-bottom:1px solid #e2e8f0;">
-        <td style="padding:8px 10px;">${r'${s.examType!"-"}'}</td>
-        <td style="padding:8px 10px;">${r'${s.examDate!"-"}'}</td>
-        <td style="padding:8px 10px;font-weight:600;color:#c9a96e;">${r'${s.totalScore!"-"}'}</td>
-        <td style="padding:8px 10px;">${r'${s.schoolRank!"-"}'}</td>
+        <td style="padding:8px 10px;">\${s.examType!"-"}</td>
+        <td style="padding:8px 10px;">\${s.examDate!"-"}</td>
+        <td style="padding:8px 10px;font-weight:600;color:#c9a96e;">\${s.totalScore!"-"}</td>
+        <td style="padding:8px 10px;">\${s.schoolRank!"-"}</td>
       </tr>
       </#list>
     </tbody>
@@ -215,6 +219,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-ai-advice',
         label: 'AI 升学建议',
+        hint: 'AI 生成的建议文字',
         category: 'AI生成',
         typeCode: 'ai_advice',
         categoryType: 'ai',
@@ -224,13 +229,13 @@ const SECTION_BLOCKS = [
             classes: ['section', 'ai-advice'],
             attributes: { 'data-section-type': 'ai_advice' },
             components: [
-                { tagName: 'h2', text: '🎯 升学建议', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
+                { tagName: 'h2', components: '🎯 升学建议', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
                 {
                     tagName: 'div',
                     style: { 'padding': '15px', 'background': '#fef9ef', 'border-radius': '8px', 'border': '1px solid #fde68a' },
                     components: [
-                        { tagName: 'div', classes: ['ai-summary'], text: '${aiAdvice.summary!"AI建议生成中..."}', style: { 'font-size': '14px', 'font-weight': '500', 'margin-bottom': '12px', 'color': '#92400e' } },
-                        { tagName: 'div', classes: ['ai-recommendations'], text: '<#list aiAdvice.recommendations as r><p>${r.category}: ${r.content}</p></#list>', style: { 'font-size': '13px', 'line-height': '1.8' } }
+                        { tagName: 'div', classes: ['ai-summary'], components: '${aiAdvice.summary!"AI建议生成中..."}', style: { 'font-size': '14px', 'font-weight': '500', 'margin-bottom': '12px', 'color': '#92400e' } },
+                        { tagName: 'div', classes: ['ai-recommendations'], components: '<#list aiAdvice.recommendations as r><p>${r.category}: ${r.content}</p></#list>', style: { 'font-size': '13px', 'line-height': '1.8' } }
                     ]
                 }
             ]
@@ -238,13 +243,13 @@ const SECTION_BLOCKS = [
         freemarker: `<div class="section ai-advice" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
   <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#127919; 升学建议</h2>
   <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;">
-    <div style="font-size:14px;font-weight:500;margin-bottom:12px;color:#92400e;">${r'${aiAdvice.summary!"AI建议生成中..."}'}</div>
+    <div style="font-size:14px;font-weight:500;margin-bottom:12px;color:#92400e;">\${aiAdvice.summary!"AI建议生成中..."}</div>
     <#if aiAdvice.recommendations??>
     <#list aiAdvice.recommendations as r>
     <div style="margin:8px 0;padding:8px;background:white;border-radius:6px;">
-      <strong style="color:#b45309;">${r'${r.category!""}'}</strong>
-      <p style="margin:4px 0;font-size:13px;line-height:1.6;">${r'${r.content!""}'}</p>
-      <span style="font-size:11px;color:#92400e;">置信度: ${r'${r.confidence!"medium"}'}</span>
+      <strong style="color:#b45309;">\${r.category!""}</strong>
+      <p style="margin:4px 0;font-size:13px;line-height:1.6;">\${r.content!""}</p>
+      <span style="font-size:11px;color:#92400e;">置信度: \${r.confidence!"medium"}</span>
     </div>
     </#list>
     </#if>
@@ -255,6 +260,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-ai-analysis',
         label: 'AI 数据分析',
+        hint: 'AI 生成的分析文字',
         category: 'AI生成',
         typeCode: 'ai_analysis',
         categoryType: 'ai',
@@ -264,18 +270,18 @@ const SECTION_BLOCKS = [
             classes: ['section', 'ai-analysis'],
             attributes: { 'data-section-type': 'ai_analysis' },
             components: [
-                { tagName: 'h2', text: '📊 数据分析', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
+                { tagName: 'h2', components: '📊 数据分析', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
                 {
                     tagName: 'div',
                     style: { 'padding': '15px', 'background': '#fef9ef', 'border-radius': '8px', 'border': '1px solid #fde68a', 'line-height': '1.8' },
                     components: [
-                        { tagName: 'p', text: '${aiAnalysis.trendAnalysis!"数据分析生成中..."}', style: { 'font-size': '13px', 'margin-bottom': '10px' } },
+                        { tagName: 'p', components: '${aiAnalysis.trendAnalysis!"数据分析生成中..."}', style: { 'font-size': '13px', 'margin-bottom': '10px' } },
                         {
                             tagName: 'div',
                             style: { 'display': 'grid', 'grid-template-columns': '1fr 1fr', 'gap': '10px', 'margin-top': '10px' },
                             components: [
-                                { tagName: 'div', components: [{ tagName: 'span', text: '优势学科: ', style: { 'color': '#64748b', 'font-size': '12px' } }, { tagName: 'span', text: '${aiAnalysis.strengthSubjects?join(", ")!"-"}', style: { 'font-weight': '500', 'color': '#10b981' } }] },
-                                { tagName: 'div', components: [{ tagName: 'span', text: '薄弱学科: ', style: { 'color': '#64748b', 'font-size': '12px' } }, { tagName: 'span', text: '${aiAnalysis.weakSubjects?join(", ")!"-"}', style: { 'font-weight': '500', 'color': '#ef4444' } }] }
+                                { tagName: 'div', components: [{ tagName: 'span', components: '优势学科: ', style: { 'color': '#64748b', 'font-size': '12px' } }, { tagName: 'span', components: '${aiAnalysis.strengthSubjects?join(", ")!"-"}', style: { 'font-weight': '500', 'color': '#10b981' } }] },
+                                { tagName: 'div', components: [{ tagName: 'span', components: '薄弱学科: ', style: { 'color': '#64748b', 'font-size': '12px' } }, { tagName: 'span', components: '${aiAnalysis.weakSubjects?join(", ")!"-"}', style: { 'font-weight': '500', 'color': '#ef4444' } }] }
                             ]
                         }
                     ]
@@ -285,10 +291,10 @@ const SECTION_BLOCKS = [
         freemarker: `<div class="section ai-analysis" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
   <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#128202; 数据分析</h2>
   <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;line-height:1.8;">
-    <p style="font-size:13px;margin-bottom:10px;">${r'${aiAnalysis.trendAnalysis!"数据分析生成中..."}'}</p>
+    <p style="font-size:13px;margin-bottom:10px;">\${aiAnalysis.trendAnalysis!"数据分析生成中..."}</p>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
-      <div><span style="color:#64748b;font-size:12px;">优势学科:</span> <strong style="color:#10b981;">${r'${aiAnalysis.strengthSubjects?join(", ")!"-"}'}</strong></div>
-      <div><span style="color:#64748b;font-size:12px;">薄弱学科:</span> <strong style="color:#ef4444;">${r'${aiAnalysis.weakSubjects?join(", ")!"-"}'}</strong></div>
+      <div><span style="color:#64748b;font-size:12px;">优势学科:</span> <strong style="color:#10b981;">\${aiAnalysis.strengthSubjects?join(", ")!"-"}</strong></div>
+      <div><span style="color:#64748b;font-size:12px;">薄弱学科:</span> <strong style="color:#ef4444;">\${aiAnalysis.weakSubjects?join(", ")!"-"}</strong></div>
     </div>
   </div>
 </div>`,
@@ -297,6 +303,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-recommend-list',
         label: '推荐院校表',
+        hint: '推荐院校清单',
         category: '数据展示',
         typeCode: 'data_table',
         categoryType: 'data',
@@ -306,7 +313,7 @@ const SECTION_BLOCKS = [
             classes: ['section', 'recommend-list'],
             attributes: { 'data-section-type': 'data_table', 'data-table-type': 'recommend' },
             components: [
-                { tagName: 'h2', text: '🎓 推荐院校', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
+                { tagName: 'h2', components: '🎓 推荐院校', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
                 {
                     tagName: 'table',
                     style: { 'width': '100%', 'border-collapse': 'collapse', 'font-size': '13px' },
@@ -317,10 +324,10 @@ const SECTION_BLOCKS = [
                                 tagName: 'tr',
                                 style: { 'background': '#e2e8f0' },
                                 components: [
-                                    { tagName: 'th', text: '院校', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', text: '匹配度', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', text: '档位', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', text: '2025录取分', style: { 'padding': '8px 10px', 'text-align': 'left' } }
+                                    { tagName: 'th', components: '院校', style: { 'padding': '8px 10px', 'text-align': 'left' } },
+                                    { tagName: 'th', components: '匹配度', style: { 'padding': '8px 10px', 'text-align': 'left' } },
+                                    { tagName: 'th', components: '档位', style: { 'padding': '8px 10px', 'text-align': 'left' } },
+                                    { tagName: 'th', components: '2025录取分', style: { 'padding': '8px 10px', 'text-align': 'left' } }
                                 ]
                             }]
                         },
@@ -330,10 +337,10 @@ const SECTION_BLOCKS = [
                                 tagName: 'tr',
                                 style: { 'border-bottom': '1px solid #e2e8f0' },
                                 components: [
-                                    { tagName: 'td', text: '示例院校', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', text: '85%', style: { 'padding': '8px 10px', 'color': '#10b981' } },
-                                    { tagName: 'td', text: '冲', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', text: '612', style: { 'padding': '8px 10px' } }
+                                    { tagName: 'td', components: '示例院校', style: { 'padding': '8px 10px' } },
+                                    { tagName: 'td', components: '85%', style: { 'padding': '8px 10px', 'color': '#10b981' } },
+                                    { tagName: 'td', components: '冲', style: { 'padding': '8px 10px' } },
+                                    { tagName: 'td', components: '612', style: { 'padding': '8px 10px' } }
                                 ]
                             }]
                         }
@@ -353,16 +360,16 @@ const SECTION_BLOCKS = [
     <tbody>
       <#list recommendList as r>
       <tr style="border-bottom:1px solid #e2e8f0;">
-        <td style="padding:8px 10px;font-weight:500;">${r'${r.uniName!"-"}'}</td>
-        <td style="padding:8px 10px;color:#10b981;">${r'${r.probability!"-"}'}</td>
+        <td style="padding:8px 10px;font-weight:500;">\${r.uniName!"-"}</td>
+        <td style="padding:8px 10px;color:#10b981;">\${r.probability!"-"}</td>
         <td style="padding:8px 10px;">
           <span style="padding:2px 8px;border-radius:10px;font-size:11px;background:">
             <#if r.tier == "冲">#fde68a;color:#92400e;
             <#elseif r.tier == "稳">#dbeafe;color:#1e40af;
             <#else>#dcfce7;color:#166534;</#if>
-            ${r'${r.tier!"-"}'}</span>
+            \${r.tier!"-"}</span>
         </td>
-        <td style="padding:8px 10px;">${r'${r.admissionScore!"-"}'}</td>
+        <td style="padding:8px 10px;">\${r.admissionScore!"-"}</td>
       </tr>
       </#list>
     </tbody>
@@ -373,6 +380,7 @@ const SECTION_BLOCKS = [
     {
         id: 'dd-ai-policy',
         label: 'AI 政策解读',
+        hint: 'AI 生成的政策解读',
         category: 'AI生成',
         typeCode: 'ai_policy',
         categoryType: 'ai',
@@ -382,12 +390,12 @@ const SECTION_BLOCKS = [
             classes: ['section', 'ai-policy'],
             attributes: { 'data-section-type': 'ai_policy' },
             components: [
-                { tagName: 'h2', text: '📋 政策解读', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
+                { tagName: 'h2', components: '📋 政策解读', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
                 {
                     tagName: 'div',
                     style: { 'padding': '15px', 'background': '#fef9ef', 'border-radius': '8px', 'border': '1px solid #fde68a' },
                     components: [
-                        { tagName: 'p', text: '${aiPolicy.summary!"政策解读生成中..."}', style: { 'font-size': '13px', 'line-height': '1.8' } }
+                        { tagName: 'p', components: '${aiPolicy.summary!"政策解读生成中..."}', style: { 'font-size': '13px', 'line-height': '1.8' } }
                     ]
                 }
             ]
@@ -395,13 +403,13 @@ const SECTION_BLOCKS = [
         freemarker: `<div class="section ai-policy" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
   <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#128203; 政策解读</h2>
   <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;">
-    <p style="font-size:13px;line-height:1.8;">${r'${aiPolicy.summary!"政策解读生成中..."}'}</p>
+    <p style="font-size:13px;line-height:1.8;">\${aiPolicy.summary!"政策解读生成中..."}</p>
     <#if aiPolicy.policyChanges??>
     <#list aiPolicy.policyChanges as p>
     <div style="margin:10px 0;padding:10px;background:white;border-radius:6px;border-left:3px solid #c9a96e;">
-      <strong style="color:#1a1a2e;">${r'${p.title!""}'}</strong>
-      <p style="margin:4px 0;font-size:12px;color:#64748b;">${r'${p.impact!""}'}</p>
-      <p style="margin:4px 0;font-size:12px;color:#92400e;">建议: ${r'${p.suggestion!""}'}</p>
+      <strong style="color:#1a1a2e;">\${p.title!""}</strong>
+      <p style="margin:4px 0;font-size:12px;color:#64748b;">\${p.impact!""}</p>
+      <p style="margin:4px 0;font-size:12px;color:#92400e;">建议: \${p.suggestion!""}</p>
     </div>
     </#list>
     </#if>
@@ -416,6 +424,7 @@ const BASIC_BLOCKS = [
     {
         id: 'container',
         label: '容器',
+        hint: '装内容的虚线框',
         category: '布局',
         media: '<svg viewBox="0 0 24 24" width="28" height="28"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="#64748b" stroke-width="1.5"/><rect x="6" y="7" width="12" height="3" rx="1" fill="#e2e8f0"/><rect x="6" y="12" width="8" height="2" rx="1" fill="#e2e8f0"/></svg>',
         content: {
@@ -427,6 +436,7 @@ const BASIC_BLOCKS = [
     {
         id: 'grid-2',
         label: '两列网格',
+        hint: '左右两栏并排',
         category: '布局',
         media: '<svg viewBox="0 0 24 24" width="28" height="28"><rect x="2" y="4" width="9" height="16" rx="1" fill="#e2e8f0"/><rect x="13" y="4" width="9" height="16" rx="1" fill="#e2e8f0"/></svg>',
         content: {
@@ -441,6 +451,7 @@ const BASIC_BLOCKS = [
     {
         id: 'text',
         label: '文本',
+        hint: '一段文字',
         category: '基础',
         media: '<svg viewBox="0 0 24 24" width="28" height="28"><text x="6" y="17" font-size="14" fill="#64748b" font-family="serif">T</text><line x1="6" y1="19" x2="18" y2="19" stroke="#e2e8f0" stroke-width="2"/></svg>',
         content: { type: 'text', content: '在此输入文本...', style: { 'font-size': '14px', 'line-height': '1.6' } }
@@ -448,6 +459,7 @@ const BASIC_BLOCKS = [
     {
         id: 'heading',
         label: '标题',
+        hint: '大号加粗标题',
         category: '基础',
         media: '<svg viewBox="0 0 24 24" width="28" height="28"><text x="5" y="18" font-size="16" fill="#1a1a2e" font-weight="bold" font-family="serif">H1</text></svg>',
         content: { type: 'text', tagName: 'h2', content: '标题文本', style: { 'font-size': '18px', 'color': '#1a1a2e', 'margin-bottom': '10px' } }
@@ -455,6 +467,7 @@ const BASIC_BLOCKS = [
     {
         id: 'image',
         label: '图片',
+        hint: '插入一张图',
         category: '基础',
         media: '<svg viewBox="0 0 24 24" width="28" height="28"><rect x="3" y="5" width="18" height="14" rx="2" fill="#e2e8f0"/><circle cx="9" cy="10" r="2" fill="#94a3b8"/><path d="M3 15l5-5 4 4 6-6 3 3v5H3z" fill="#cbd5e1"/></svg>',
         content: { type: 'image', style: { 'max-width': '100%' }, attributes: { src: 'https://via.placeholder.com/600x200/f8fafc/c9a96e?text=%E5%9B%BE%E7%89%87%E5%8D%A0%E4%BD%8D%E7%AC%A6' } }
@@ -462,6 +475,7 @@ const BASIC_BLOCKS = [
     {
         id: 'divider',
         label: '分隔线',
+        hint: '上下内容间的横线',
         category: '基础',
         media: '<svg viewBox="0 0 24 24" width="28" height="28"><line x1="4" y1="12" x2="20" y2="12" stroke="#d1d5db" stroke-width="2" stroke-linecap="round"/></svg>',
         content: { tagName: 'hr', style: { 'border': 'none', 'border-top': '1px solid #e2e8f0', 'margin': '15px 0' } }

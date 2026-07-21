@@ -107,6 +107,93 @@ public class ReportAgentBuilder {
         return buildAgent(bt.agentName, bt.sysPrompt(sectionType) + skillForProvince(province));
     }
 
+    // ========== 志愿分析专用 Agent 构建方法 ==========
+
+    public ReActAgent buildZyRationality(String province, String batch) {
+        String batchSuffix = batch != null ? "\n## 当前批次\n" + batch : "";
+        return buildAgentZy("zy-rationality", """
+                你是一个高考志愿填报合理性分析专家。严格基于提供的考生信息、志愿表和选科要求数据进行分析。
+
+                ## 你要生成的JSON字段
+                1. overallEvaluation: 整体评价(200字左右，客观描述志愿表质量)
+                2. rationalityCheck: 6项合理性检查。每项格式严格为"关键词，详细说明"（逗号前是关键词，逗号后是说明文字）。正面关键词表:
+                   - subjectMatch: "匹配"/"不匹配"(基于数据上下文requiredSubjects，比对考生选科与专业要求)
+                   - tierReasonable: "合理"/"不合理"(冲稳保梯度)
+                   - lackSafeVolunteer: "安全"/"存在风险"(保底志愿充分性)
+                   - noAdjustmentSelected: "已勾选"/"未勾选"(基于数据中isAdjust字段直接输出)
+                   - majorFocused: "聚焦"/"分散"(专业方向集中度)
+                   - tooConcentratedRegion: "地域集中"/"分散"(院校地域分布)
+                   + detail: 详细分析说明(不可为空)
+                3. batchInfo: {suggestion}(建议文本)
+                4. scoreRankAnalysis: {levelEvaluation, defeatedRate}
+
+                ## 铁律
+                1. 数据上下文中的数值原样引用，禁止修改
+                2. 数据缺失标注"暂无数据"
+                3. 推断标注"基于通用常识，仅供参考"
+                4. 严禁在JSON外输出markdown标记或解释文字
+                """ + batchSuffix + skillForProvince(province), 1);
+    }
+
+    public ReActAgent buildZyEmployment() {
+        return buildAgentZy("zy-employment", """
+                你是一个高校专业就业分析助手。基于提供的专业列表和就业数据，撰写就业分析文本。
+
+                ## 你要生成的JSON字段
+                1. majorEmploymentAnalysis: 按专业方向分段分析（300字左右，分段）
+                2. employmentTrend.overallTrend: 整体就业趋势描述（100字以内）
+
+                ## 铁律
+                1. 数据上下文中的薪酬/就业率/需求增长数据原样引用，禁止修改
+                2. 数据不足时该字段输出"暂无可用数据"
+                3. 严禁在JSON外输出markdown标记或解释文字
+                """, 1);
+    }
+
+    public ReActAgent buildZyRecommend(String province) {
+        return buildAgentZy("zy-recommend", """
+                你是一个高考志愿推荐与总结助手。基于考生成绩位次、志愿表、录取趋势数据和合理性分析摘要，给出录取趋势分析、最有机会投档的志愿推荐和整体总结。近三年录取位次数据已由数据服务提供（见数据上下文admissionTrendList），直接引用即可。
+
+                ## 你要生成的JSON字段
+                1. admissionTrendList: 3 所学校，每校 {universityName, rankTrends(引用数据上下文), analysis}
+                2. recommendedVolunteer: 推荐志愿 {volunteerCode, universityName, majorName, admissionRate, comment}
+                3. conclusionAdvice: 总结建议 {overallSummary, suggestions}
+
+                ## 铁律
+                1. recommendedVolunteer.universityName只能从志愿表选取
+                2. rankTrends 必须引用数据上下文 admissionTrendList 中对应院校的数据，禁止编造
+                3. admissionRate 为 0-1 小数
+                4. 合理性结论缺失时禁止断言填报合理性
+                5. 严禁在JSON外输出markdown标记
+                """ + skillForProvince(province), 4, true);
+    }
+
+    /**
+     * 志愿分析专用 Agent 构建 — 可控 maxRetries + 可选无工具
+     */
+    private ReActAgent buildAgentZy(String name, String sysPrompt, int maxIters, boolean withToolkit) {
+        if (model == null) {
+            log.warn("[ReportAgentBuilder] cannot build agent: model=null");
+            return null;
+        }
+        var builder = ReActAgent.builder()
+                .name(name)
+                .sysPrompt(sysPrompt)
+                .model(model)
+                .maxIters(maxIters)
+                .maxRetries(1);
+        if (withToolkit) {
+            builder.toolkit(toolkit);
+        }
+        ReActAgent agent = builder.build();
+        log.info("[ReportAgentBuilder] ZyAgent created: name={}, maxIters={}, toolkit={}", name, maxIters, withToolkit);
+        return agent;
+    }
+
+    private ReActAgent buildAgentZy(String name, String sysPrompt, int maxIters) {
+        return buildAgentZy(name, sysPrompt, maxIters, false);
+    }
+
     private BatchType classify(String batch) {
         if (batch == null) return BatchType.GENERAL;
         if (batch.contains("军检")) return BatchType.MILITARY_EARLY;

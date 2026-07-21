@@ -122,15 +122,188 @@ public class TemplateAdminController {
     @PostMapping("/preview")
     public ApiResponse<String> preview(@RequestBody PreviewRequest request) {
         ReportTemplate template = templateService.findById(request.getTemplateId());
-        Map<String, Object> data = request.getPreviewData() != null ? request.getPreviewData() : Map.of();
+        Map<String, Object> data = request.getPreviewData() != null
+                ? request.getPreviewData()
+                : buildDefaultPreviewData(template.getTemplateCode());
         try {
             String rendered = templateRenderer.render(
                 template.getTemplateCode(), template.getHtmlContent(), data);
             return ApiResponse.success(rendered);
         } catch (Exception e) {
-            log.warn("预览渲染失败: {}", e.getMessage());
-            return ApiResponse.success(template.getHtmlContent());
+            log.warn("预览渲染失败: {}", e.getMessage(), e);
+            return ApiResponse.success("RENDER_ERROR: " + e.getMessage() + "\n\n" + template.getHtmlContent());
         }
+    }
+
+    /**
+     * 默认预览数据 — 让模板在无真实数据时也能渲染出基本结构
+     */
+    private Map<String, Object> buildDefaultPreviewData(String templateCode) {
+        Map<String, Object> data = new java.util.HashMap<>();
+        data.put("reportTitle", "预览报告");
+        data.put("studentId", 1L);
+        data.put("userId", 1L);
+        data.put("level", 1);
+        data.put("province", "广东");
+        data.put("batch", "本科批");
+        data.put("subjectType", "物理类");
+
+        Map<String, Object> student = new java.util.LinkedHashMap<>();
+        student.put("studentId", 1L);
+        student.put("name", "预览学生");
+        student.put("province", "广东");
+        student.put("totalScore", 600);
+        student.put("rank", 25000);
+        student.put("subjectCombination", "物理+化学+生物");
+        student.put("schoolName", "预览中学");
+        data.put("student", student);
+
+        data.put("scores", java.util.List.of());
+        data.put("aspirations", java.util.List.of());
+        data.put("salaryTrendList", java.util.List.of());
+        data.put("employmentByMajor", java.util.List.of());
+        data.put("admissionTrendList", java.util.List.of());
+        data.put("industryDistributionList", java.util.List.of());
+        data.put("suitablePositions", java.util.List.of());
+        data.put("requiredSubjects", java.util.List.of());
+        data.put("majorList", java.util.List.of());
+
+        // E1 专用: AI 输出 mock (meta OK 状态, 让 12 卡片全部渲染)
+        if ("zhiyuan_E1".equals(templateCode) || "zhiyuan_E2".equals(templateCode)) {
+            data.put("ai", buildMockAiOutput());
+            data.put("batchRule", java.util.Map.of(
+                "province", "广东", "batch", "本科批",
+                "admissionRule", "院校专业组平行志愿投档模式",
+                "volunteerCount", 45, "adjustmentRule", "服从调剂"));
+            data.put("totalCandidates", java.util.Map.of(
+                "province", "广东", "subjectType", "物理类",
+                "totalCandidates", 350000, "year", 2024));
+
+            // 图表数据 (3 专业薪酬趋势)
+            data.put("salaryTrendList", java.util.List.of(
+                java.util.Map.of("majorName", "计算机类", "entryLevelSalary", "8000元/月",
+                    "salaryAfter2Year", "12000元/月", "salaryAfter5Years", "20000元/月",
+                    "dataSource", "2024年全国高校毕业生薪酬指数报告"),
+                java.util.Map.of("majorName", "电子信息类", "entryLevelSalary", "7000元/月",
+                    "salaryAfter2Year", "10000元/月", "salaryAfter5Years", "15000元/月",
+                    "dataSource", "2024年全国高校毕业生薪酬指数报告"),
+                java.util.Map.of("majorName", "临床医学", "entryLevelSalary", "10000元/月",
+                    "salaryAfter2Year", "18000元/月", "salaryAfter5Years", "25000元/月",
+                    "dataSource", "2024年全国高校毕业生薪酬指数报告")));
+
+            data.put("employmentByMajor", java.util.List.of(
+                java.util.Map.of("majorName", "计算机类", "employmentRate", 95, "demandGrowth", 45),
+                java.util.Map.of("majorName", "电子信息类", "employmentRate", 92, "demandGrowth", 30),
+                java.util.Map.of("majorName", "临床医学", "employmentRate", 98, "demandGrowth", 15)));
+
+            data.put("admissionTrendList", java.util.List.of(
+                java.util.Map.of("universityName", "中山大学", "rankTrends", java.util.List.of(
+                    java.util.Map.of("year", 2024, "rank", 18000),
+                    java.util.Map.of("year", 2023, "rank", 19000),
+                    java.util.Map.of("year", 2022, "rank", 20000)),
+                    "analysis", "近三年录取位次持续上升，竞争加剧"),
+                java.util.Map.of("universityName", "华南理工大学", "rankTrends", java.util.List.of(
+                    java.util.Map.of("year", 2024, "rank", 21000),
+                    java.util.Map.of("year", 2023, "rank", 22000),
+                    java.util.Map.of("year", 2022, "rank", 23000)),
+                    "analysis", "近三年录取位次稳定"),
+                java.util.Map.of("universityName", "深圳大学", "rankTrends", java.util.List.of(
+                    java.util.Map.of("year", 2024, "rank", 22000),
+                    java.util.Map.of("year", 2023, "rank", 23500),
+                    java.util.Map.of("year", 2022, "rank", 24000)),
+                    "analysis", "近三年录取位次小幅上升")));
+
+            data.put("industryDistributionList", java.util.List.of(
+                java.util.Map.of("industryName", "互联网/IT", "proportion", 35),
+                java.util.Map.of("industryName", "金融科技", "proportion", 20),
+                java.util.Map.of("industryName", "智能制造", "proportion", 15)));
+
+            data.put("suitablePositions", java.util.List.of(
+                java.util.Map.of("positionName", "软件工程师", "feature", "需求量大"),
+                java.util.Map.of("positionName", "AI算法工程师", "feature", "薪资领先"),
+                java.util.Map.of("positionName", "数据分析师", "feature", "跨行业适用"),
+                java.util.Map.of("positionName", "嵌入式工程师", "feature", "稳定性强")));
+
+            data.put("requiredSubjects", java.util.List.of(
+                java.util.Map.of("majorName", "计算机科学与技术", "requiredSubjects", "物理", "subjectType", "物理类"),
+                java.util.Map.of("majorName", "临床医学", "requiredSubjects", "物理+化学", "subjectType", "物理类")));
+
+            data.put("majorList", java.util.List.of("计算机科学与技术", "软件工程", "人工智能", "电子信息工程", "临床医学"));
+
+            // 志愿表 (fallback 用)
+            data.put("aspirations", java.util.List.of(
+                java.util.Map.of("universityName", "中山大学", "universityCode", "101", "cwbType", "冲", "majors", "计算机类,软件工程", "isAdjust", true),
+                java.util.Map.of("universityName", "华南理工大学", "universityCode", "102", "cwbType", "冲", "majors", "自动化,电子信息类", "isAdjust", true),
+                java.util.Map.of("universityName", "深圳大学", "universityCode", "201", "cwbType", "稳", "majors", "计算机科学与技术", "isAdjust", true)));
+        }
+
+        return data;
+    }
+
+    /**
+     * E1 预览用 mock AI 输出 — 12 卡片全部 OK 状态
+     */
+    private Map<String, Object> buildMockAiOutput() {
+        Map<String, Object> ai = new java.util.LinkedHashMap<>();
+        ai.put("overallEvaluation", "该生志愿表整体结构清晰，冲稳保梯度基本合理，专业方向聚焦。");
+
+        Map<String, Object> rc = new java.util.LinkedHashMap<>();
+        rc.put("subjectMatch", "匹配，选科覆盖目标专业选考要求");
+        rc.put("tierReasonable", "合理，冲稳保梯度清晰");
+        rc.put("lackSafeVolunteer", "安全，保底志愿覆盖充分");
+        rc.put("noAdjustmentSelected", "已勾选，降低退档风险");
+        rc.put("majorFocused", "聚焦，专业方向明确");
+        rc.put("tooConcentratedRegion", "分散，院校地域分布合理");
+        rc.put("detail", "志愿表整体质量较好，建议保持现有结构。");
+        ai.put("rationalityCheck", rc);
+
+        ai.put("batchInfo", java.util.Map.of("suggestion", "建议保持冲稳保梯度，充分利用平行志愿名额。"));
+
+        ai.put("scoreRankAnalysis", java.util.Map.of(
+            "levelEvaluation", "该生在全省物理类考生中处于中上水平，可冲击省内985/211院校。",
+            "defeatedRate", "85%"));
+
+        ai.put("majorEmploymentAnalysis", "计算机类专业就业前景持续看好，数字化转型加速，IT行业对技术人才需求旺盛。\n\n电子信息类专业在智能制造、新能源领域有广阔发展空间。\n\n临床医学属于长线投资型专业，职业稳定性极高。");
+
+        ai.put("employmentTrend", java.util.Map.of("overallTrend", "整体呈现向AI及大模型方向倾斜的趋势"));
+
+        ai.put("admissionTrendList", java.util.List.of(
+            java.util.Map.of("universityName", "中山大学", "rankTrends", java.util.List.of(
+                java.util.Map.of("year", 2024, "rank", 18000),
+                java.util.Map.of("year", 2023, "rank", 19000),
+                java.util.Map.of("year", 2022, "rank", 20000)),
+                "analysis", "近三年录取位次持续上升，竞争加剧"),
+            java.util.Map.of("universityName", "华南理工大学", "rankTrends", java.util.List.of(
+                java.util.Map.of("year", 2024, "rank", 21000),
+                java.util.Map.of("year", 2023, "rank", 22000),
+                java.util.Map.of("year", 2022, "rank", 23000)),
+                "analysis", "近三年录取位次稳定"),
+            java.util.Map.of("universityName", "深圳大学", "rankTrends", java.util.List.of(
+                java.util.Map.of("year", 2024, "rank", 22000),
+                java.util.Map.of("year", 2023, "rank", 23500),
+                java.util.Map.of("year", 2022, "rank", 24000)),
+                "analysis", "近三年录取位次小幅上升")));
+
+        ai.put("recommendedVolunteer", java.util.Map.of(
+            "volunteerCode", "201", "universityName", "深圳大学",
+            "majorName", "计算机科学与技术", "admissionRate", 0.72,
+            "comment", "深圳大学计算机学科发展迅速，录取概率较高，是性价比较高的选择。"));
+
+        ai.put("conclusionAdvice", java.util.Map.of(
+            "overallSummary", "综合来看，志愿表填报策略合理，冲稳保梯度清晰，专业方向明确。",
+            "suggestions", "保持现有冲稳保梯度结构;适当增加1-2所省外院校分散地域风险;重点关注招生计划变动"));
+
+        // Meta 状态 (全部 OK, 让 12 卡片全部渲染)
+        Map<String, String> meta = new java.util.LinkedHashMap<>();
+        meta.put("rationality", "OK");
+        meta.put("employment", "OK");
+        meta.put("recommend", "OK");
+        meta.put("overall", "OK");
+        ai.put("meta", meta);
+
+        ai.put("fallback", new java.util.LinkedHashMap<>());
+
+        return ai;
     }
 
     /**
@@ -257,6 +430,18 @@ public class TemplateAdminController {
     public ApiResponse<List<VariableContractService.SectionVariableReport>> analyzeSectionVariables(@Parameter(description = "模板ID") @PathVariable Long id) {
         List<VariableContractService.SectionVariableReport> reports = variableContractService.analyzeSections(id);
         return ApiResponse.success(reports);
+    }
+
+    /**
+     * 变量目录（阶段三：后端动态数据）
+     * GET /api/admin/template/{id}/variable-catalog
+     */
+    @Operation(summary = "变量目录", description = "返回中文变量目录供编辑器动态拉取，失败时前端降级到静态数据")
+    @GetMapping("/{id}/variable-catalog")
+    public ApiResponse<VariableContractService.VariableCatalogResponse> variableCatalog(
+            @Parameter(description = "模板ID") @PathVariable Long id) {
+        VariableContractService.VariableCatalogResponse catalog = variableContractService.resolveCatalog(id);
+        return ApiResponse.success(catalog);
     }
 
     // ========== 编辑器辅助 ==========

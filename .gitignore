@@ -1,0 +1,22 @@
+target/
+.idea/
+*.iml
+*.log
+*.tmp
+.env
+.opencode/
+# 仓库只保留 README.md
+CHANGELOG.md
+CODE_REVIEW_REPORT.md
+FULL_TEST_REPORT.md
+PROJECT_STATUS.md
+TEST_REPORT.md
+*验收报告*.md
+*文档*.md
+.superpowers/
+tasks/
+*.md
+!README.md
+*.png
+demo-report.html
+e2e-report.html

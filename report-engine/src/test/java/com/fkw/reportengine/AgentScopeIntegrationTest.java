@@ -49,7 +49,7 @@ class AgentScopeIntegrationTest {
         toolkit.registerTool(new DataQueryTools(null));
 
         builder = new ReportAgentBuilder(5, model, toolkit);
-        bridge = new AgentScopeBridge(builder);
+        bridge = new AgentScopeBridge(builder, null);
     }
 
     @Test

@@ -27,6 +27,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -516,6 +517,8 @@ public class ReportGenerationService {
             s.setHtmlPreview(ctx.html);
             saveTaskStatus(taskId, s);
         }
+        // P1: 数据快照 — 保存生成时输入的完整 dataContext 用于审计和结果复现
+        snapshotDataContext(taskId, ctx);
         // shortcut: audit 异步; 增强阶段快照 if 需细化各阶段耗时
         if (auditService != null) {
             auditService.logSuccessEvent(null, ctx.template.getId(),
@@ -523,6 +526,32 @@ public class ReportGenerationService {
         }
         notifyUser(taskId, ctx.studentId, ctx.pdfUrl != null,
             ctx.pdfUrl != null ? "报告生成成功" : "报告生成成功(HTML查看)");
+    }
+
+    private void snapshotDataContext(String taskId, GenContext ctx) {
+        try {
+            Optional<ReportGenerationLog> existing = generationLogRepository.findByTaskId(taskId);
+            ReportGenerationLog genLog = existing.orElseGet(() -> {
+                ReportGenerationLog newLog = new ReportGenerationLog();
+                newLog.setTaskId(taskId);
+                newLog.setTemplateCode(ctx.template.getTemplateCode());
+                newLog.setStudentId(ctx.studentId);
+                newLog.setUserId(ctx.dataContext != null
+                        ? (Long) ctx.dataContext.getOrDefault("userId", 0L) : 0L);
+                newLog.setLevel(ctx.dataContext != null
+                        ? (Integer) ctx.dataContext.getOrDefault("level", 1) : 1);
+                newLog.setStatus(ReportGenerationLog.GenerationStatus.SUCCESS);
+                newLog.setCreatedAt(LocalDateTime.now());
+                return newLog;
+            });
+            genLog.setDataContextSnapshot(objectMapper.writeValueAsString(ctx.dataContext));
+            genLog.setUpdatedAt(LocalDateTime.now());
+            generationLogRepository.save(genLog);
+            log.info("[ReportGenerationService] taskId={} 数据快照已保存, size={} chars",
+                    taskId, genLog.getDataContextSnapshot() != null ? genLog.getDataContextSnapshot().length() : 0);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] taskId={} 数据快照保存失败(非致命): {}", taskId, e.getMessage());
+        }
     }
 
     private void updateProgress(String taskId, String status, int percent) {

@@ -233,6 +233,150 @@ public class VariableContractService {
             .build();
     }
 
+    // ========== 变量目录（阶段三：后端动态数据） ==========
+
+    /**
+     * 构建中文变量目录，供编辑器动态拉取
+     * 描述来源：BUILTIN → VariableTypeInferencer 常量 + 中文映射；SQL_LOCAL → 静态元数据；AGENT → 静态元数据
+     *
+     * @param templateId 模板ID（预留，未来可按模板定制）
+     * @return 分类变量目录
+     */
+    public VariableCatalogResponse resolveCatalog(Long templateId) {
+        List<VariableCategory> categories = new ArrayList<>();
+
+        categories.add(VariableCategory.builder()
+            .name("学生信息")
+            .icon("mdi-account-school")
+            .variables(List.of(
+                var("student.name", "String", "学生姓名", "张三"),
+                var("student.schoolName", "String", "学校名称", "长沙市第一中学"),
+                var("student.province", "String", "省份", "广东"),
+                var("student.grade", "Number", "年级", "高三"),
+                var("student.subjectCombination", "String", "选科组合", "物理+化学+生物"),
+                var("student.totalScore", "Number", "总分", "675"),
+                var("student.rank", "Number", "位次排名", "8500"),
+                var("student.phone", "String", "手机号", "13800138000"),
+                var("student.idCard", "String", "身份证号", "430***********0012"),
+                var("student.gender", "String", "性别", "男"),
+                var("student.wenli", "String", "文/理科", "物理类"),
+                var("student.graduationYear", "Number", "毕业年份", "2026")
+            ))
+            .build());
+
+        categories.add(VariableCategory.builder()
+            .name("成绩数据")
+            .icon("mdi-chart-line")
+            .variables(List.of(
+                var("scores", "List", "成绩列表", "[{...}]"),
+                var("scores[].examType", "String", "考试类型", "一模"),
+                var("scores[].examDate", "String", "考试日期", "2026-03-15"),
+                var("scores[].totalScore", "Number", "总分", "650"),
+                var("scores[].schoolRank", "Number", "校排名", "120"),
+                var("scores[].provinceRank", "Number", "省排名", "9200"),
+                var("scores[].yuwen", "Number", "语文", "120"),
+                var("scores[].shuxue", "Number", "数学", "135"),
+                var("scores[].yingyu", "Number", "英语", "130"),
+                var("scores[].wuli", "Number", "物理", "88"),
+                var("scores[].huaxue", "Number", "化学", "85"),
+                var("scores[].shengwu", "Number", "生物", "90"),
+                var("scores[].lishi", "Number", "历史", "75"),
+                var("scores[].dili", "Number", "地理", "80"),
+                var("scores[].zhengzhi", "Number", "政治", "82")
+            ))
+            .build());
+
+        categories.add(VariableCategory.builder()
+            .name("志愿信息")
+            .icon("mdi-format-list-checkbox")
+            .variables(List.of(
+                var("aspirationList", "List", "志愿列表", "[{...}]"),
+                var("aspirationList[].universityName", "String", "院校名称", "中山大学"),
+                var("aspirationList[].majorName", "String", "专业名称", "计算机科学与技术"),
+                var("aspirationList[].batch", "String", "批次", "本科批"),
+                var("aspirationList[].priority", "Number", "优先级", "1"),
+                var("aspirationList[].isAdjustable", "Boolean", "是否服从调剂", "是")
+            ))
+            .build());
+
+        categories.add(VariableCategory.builder()
+            .name("推荐结果")
+            .icon("mdi-star-box")
+            .variables(List.of(
+                var("recommendList", "List", "推荐院校列表", "[{...}]"),
+                var("recommendList[].uniName", "String", "院校名称", "华中科技大学"),
+                var("recommendList[].probability", "String", "匹配度/概率", "85%"),
+                var("recommendList[].tier", "String", "档位(冲/稳/保)", "稳"),
+                var("recommendList[].admissionScore", "Number", "录取分数", "665"),
+                var("recommendList[].planNum", "Number", "计划招生数", "120"),
+                var("recommendList[].lastYearScore", "Number", "去年录取分", "660"),
+                var("recommendList[].province", "String", "院校所在省份", "湖北")
+            ))
+            .build());
+
+        categories.add(VariableCategory.builder()
+            .name("报告元数据")
+            .icon("mdi-file-document")
+            .variables(List.of(
+                var("reportTitle", "String", "报告标题", "升学评估报告"),
+                var("reportType", "String", "报告类型", "志愿填报"),
+                var("generateDate", "String", "生成日期", "2026-07-20"),
+                var("reportLevel", "String", "报告级别", "标准版"),
+                var("userLevel", "Number", "用户付费等级", "2")
+            ))
+            .build());
+
+        categories.add(VariableCategory.builder()
+            .name("AI生成内容")
+            .icon("mdi-robot")
+            .variables(List.of(
+                var("aiAdvice.summary", "String", "AI建议摘要", "根据您的成绩..."),
+                var("aiAdvice.recommendations", "List", "AI建议列表", "[{...}]"),
+                var("aiAdvice.riskWarnings", "List", "风险提示", "[\"注意批次截止时间\"]"),
+                var("aiAnalysis.trendAnalysis", "String", "趋势分析", "成绩呈上升趋势..."),
+                var("aiAnalysis.strengthSubjects", "List", "优势学科", "[\"数学\",\"物理\"]"),
+                var("aiAnalysis.weakSubjects", "List", "薄弱学科", "[\"英语\",\"语文\"]"),
+                var("aiAnalysis.predictedScore", "Object", "预测分数", "{total:680}"),
+                var("aiPolicy.summary", "String", "政策摘要", "2026年本省实行..."),
+                var("aiPolicy.policyChanges", "List", "政策变化列表", "[{...}]")
+            ))
+            .build());
+
+        log.info("[VariableContractService] 变量目录构建完成: templateId={}, categories={}",
+            templateId, categories.size());
+
+        return VariableCatalogResponse.builder()
+            .categories(categories)
+            .build();
+    }
+
+    private CatalogVariable var(String code, String type, String label, String exampleValue) {
+        return CatalogVariable.builder()
+            .code(code)
+            .label(label)
+            .type(type)
+            .syntax(buildSyntax(code, type))
+            .exampleValue(exampleValue)
+            .build();
+    }
+
+    private String buildSyntax(String code, String type) {
+        if ("List".equals(type) && !code.contains("[]")) {
+            return "<#list " + code + " as item>\n  ${item}\n</#list>";
+        }
+        if (code.contains("[]")) {
+            String field = code.substring(code.lastIndexOf('.') + 1);
+            return "${item." + field + "!\"-\"}";
+        }
+        if ("Number".equals(type)) {
+            return "${" + code + "!0}";
+        }
+        if ("Boolean".equals(type)) {
+            return "${" + code + "!false}";
+        }
+        return "${" + code + "!\"\"}";
+    }
+
     // ========== DTO ==========
 
     @Data
@@ -301,5 +445,37 @@ public class VariableContractService {
         private int variableCount;
         private List<VariableContract> variables;
         private String validationStatus;
+    }
+
+    // ========== 变量目录 DTO（阶段三） ==========
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class VariableCatalogResponse {
+        private List<VariableCategory> categories;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class VariableCategory {
+        private String name;
+        private String icon;
+        private List<CatalogVariable> variables;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CatalogVariable {
+        private String code;
+        private String label;
+        private String type;
+        private String syntax;
+        private String exampleValue;
     }
 }

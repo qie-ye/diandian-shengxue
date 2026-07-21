@@ -19,6 +19,9 @@ public class PdfGenerator {
 
     private final TemplateRenderer templateRenderer;
     private File fontFile;
+    private File fontRegular;
+    private File fontBold;
+    private File fontMedium;
 
     public PdfGenerator(TemplateRenderer templateRenderer) {
         this.templateRenderer = templateRenderer;
@@ -26,21 +29,33 @@ public class PdfGenerator {
 
     @PostConstruct
     public void init() {
-        try {
-            ClassPathResource resource = new ClassPathResource("fonts/simsun.ttc");
-            if (resource.exists()) {
-                try (InputStream in = resource.getInputStream()) {
-                    fontFile = File.createTempFile("simsun", ".ttc");
-                    fontFile.deleteOnExit();
-                    Files.copy(in, fontFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    log.info("[PdfGenerator] 字体已注册: {}", fontFile.getAbsolutePath());
-                }
-                return;
-            }
-        } catch (Exception e) {
-            log.warn("[PdfGenerator] classpath字体加载失败: {}", e.getMessage());
+        fontRegular = loadFont("fonts/SourceHanSansSC-Regular.otf");
+        fontBold    = loadFont("fonts/SourceHanSansSC-Bold.otf");
+        fontMedium  = loadFont("fonts/SourceHanSansSC-Medium.otf");
+        if (fontRegular == null) {
+            fontRegular = loadFont("fonts/simsun.ttc");
+            log.warn("[PdfGenerator] 思源黑体不可用, 降级为SimSun");
         }
-        log.warn("[PdfGenerator] 未找到中文字体, PDF中文可能渲染异常");
+        if (fontRegular != null) {
+            fontFile = fontRegular;
+        }
+    }
+
+    private File loadFont(String classpath) {
+        try {
+            ClassPathResource r = new ClassPathResource(classpath);
+            if (!r.exists()) return null;
+            File f = File.createTempFile(classpath.replace("/","_"), ".tmp");
+            f.deleteOnExit();
+            try (InputStream in = r.getInputStream()) {
+                Files.copy(in, f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            log.info("[PdfGenerator] 字体已注册: {}", classpath);
+            return f;
+        } catch (Exception e) {
+            log.warn("[PdfGenerator] 字体{}加载失败: {}", classpath, e.getMessage());
+            return null;
+        }
     }
 
     public byte[] generate(String html) {
@@ -50,11 +65,17 @@ public class PdfGenerator {
             PdfRendererBuilder builder = new PdfRendererBuilder();
             builder.withHtmlContent(html, ".");
             builder.useFastMode();
-            if (fontFile != null && fontFile.exists()) {
-                log.info("[PdfGenerator] 使用字体: {}", fontFile.getAbsolutePath());
+            if (fontRegular != null) {
+                builder.useFont(fontRegular, "Source Han Sans SC");
+                log.info("[PdfGenerator] 使用思源黑体");
+                if (fontBold != null) {
+                    builder.useFont(fontBold, "Source Han Sans SC");
+                }
+            } else if (fontFile != null && fontFile.exists()) {
+                log.info("[PdfGenerator] 降级为SimSun: {}", fontFile.getAbsolutePath());
                 builder.useFont(fontFile, "SimSun");
             } else {
-                log.warn("[PdfGenerator] 字体文件不可用: fontFile={}", fontFile);
+                log.warn("[PdfGenerator] 无可用中文字体");
             }
             builder.toStream(outputStream);
             builder.run();

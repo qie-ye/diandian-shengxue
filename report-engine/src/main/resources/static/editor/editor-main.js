@@ -91,11 +91,11 @@ function initEditor() {
                     open: false,
                     buildProps: ['padding', 'margin']
                 }
-            ]
+            ],
+            appendTo: '#styles-panel'
         },
         layerManager: { appendTo: '#layers-panel' },
         traitManager: { appendTo: '#traits-panel' },
-        styleManager: { appendTo: '#styles-panel' },
         blockManager: {
             appendTo: '#blocks-panel',
             blocks: []
@@ -103,11 +103,122 @@ function initEditor() {
         panels: { defaults: [] },
         plugins: ['gjs-blocks-basic'],
         pluginsOpts: {
-            'gjs-blocks-basic': { flexGrid: true, stylePrefix: 'gjs-' }
+            'gjs-blocks-basic': { flexGrid: true, stylePrefix: 'gjs-', blocks: [] }
         }
     });
 
     state.editor = editor;
+
+    // 中文化 GrapesJS 内置 UI 标签
+    editor.I18n.addMessages({
+        zh: {
+            styleManager: {
+                properties: {
+                    'font-family': '字体',
+                    'font-size': '字号',
+                    'font-weight': '字重',
+                    'color': '文字颜色',
+                    'text-align': '对齐方式',
+                    'line-height': '行高',
+                    'letter-spacing': '字间距',
+                    'background-color': '背景色',
+                    'background-image': '背景图',
+                    'background-size': '背景尺寸',
+                    'background-repeat': '背景重复',
+                    'border': '边框',
+                    'border-width': '边框宽度',
+                    'border-style': '边框样式',
+                    'border-color': '边框颜色',
+                    'border-radius': '圆角',
+                    'box-shadow': '阴影',
+                    'padding': '内边距',
+                    'padding-top': '上内边距',
+                    'padding-right': '右内边距',
+                    'padding-bottom': '下内边距',
+                    'padding-left': '左内边距',
+                    'margin': '外边距',
+                    'margin-top': '上外边距',
+                    'margin-right': '右外边距',
+                    'margin-bottom': '下外边距',
+                    'margin-left': '左外边距',
+                    'width': '宽度',
+                    'height': '高度',
+                    'max-width': '最大宽度',
+                    'min-height': '最小高度',
+                    'display': '显示方式',
+                    'position': '定位',
+                    'top': '顶部',
+                    'right': '右侧',
+                    'bottom': '底部',
+                    'left': '左侧',
+                    'float': '浮动',
+                    'clear': '清除浮动',
+                    'overflow': '溢出',
+                    'opacity': '透明度',
+                    'z-index': '层级',
+                    'cursor': '光标',
+                    'transition': '过渡',
+                    'transform': '变换',
+                    'text-decoration': '文字装饰',
+                    'text-transform': '文字转换',
+                    'white-space': '空白处理',
+                    'word-break': '断词',
+                    'vertical-align': '垂直对齐'
+                },
+                sectors: {
+                    general: '常规',
+                    layout: '布局',
+                    typography: '版式',
+                    decorations: '装饰',
+                    extra: '扩展',
+                    flex: '盒子模型',
+                    dimension: '尺寸'
+                }
+            },
+            traitManager: {
+                empty: '请先选择一个组件',
+                label: '组件设置'
+            },
+            selectorManager: {
+                label: '类名',
+                emptyState: '- 状态 -'
+            },
+            panels: {
+                buttons: {
+                    titles: {
+                        preview: '预览',
+                        fullscreen: '全屏',
+                        'sw-visibility': '查看组件',
+                        'export-template': '查看代码',
+                        'open-sm': '样式管理器',
+                        'open-tm': '设置',
+                        'open-layers': '图层管理器',
+                        'open-blocks': '区块'
+                    }
+                }
+            },
+            deviceManager: {
+                device: '设备',
+                devices: {
+                    desktop: '桌面',
+                    tablet: '平板',
+                    mobilePortrait: '手机'
+                }
+            },
+            domComponents: {
+                names: {
+                    text: '文字',
+                    image: '图片',
+                    video: '视频',
+                    link: '链接',
+                    map: '地图',
+                    table: '表格',
+                    row: '行',
+                    cell: '单元格'
+                }
+            }
+        }
+    });
 
     // 设置默认设备为A4
     editor.DeviceManager.select('A4纸张');
@@ -118,9 +229,40 @@ function initEditor() {
     // 注册组件行为
     registerComponentBehaviors(editor);
 
-    // 监听选中变化 → 更新数据源面板
+    // 监听选中变化 → 更新数据源面板 + 变量筛选
     editor.on('component:selected', (component) => {
         updateDataSourcePanel(component);
+        filterVariablesBySection(component);
+    });
+
+    // 取消选中时也刷新数据源面板（显示总览）
+    editor.on('component:deselected', () => {
+        updateDataSourcePanel();
+    });
+
+    // 拦截变量拖放 → 插入 dd-var-tag 组件（画布显示中文标签，导出还原 FreeMarker）
+    // 使用 canvas:dragdata 在插入前替换内容，避免 canvas:drop 的重复/目标错误问题
+    editor.on('canvas:dragdata', (dataTransfer, result) => {
+        var varName = dataTransfer && dataTransfer.getData ? dataTransfer.getData('variable') : null;
+        if (!varName) return;
+        var varDef = null;
+        VARIABLE_CATEGORIES.forEach(function(cat) {
+            cat.variables.forEach(function(v) { if (v.name === varName) varDef = v; });
+        });
+        var varType = varDef ? varDef.type : 'String';
+        var syntax = getVariableSyntax(varName, varType);
+        var label = VAR_LABEL_MAP[varName] || varName;
+        result.content = {
+            tagName: 'span',
+            type: 'dd-var-tag',
+            classes: ['dd-var-tag'],
+            content: label,
+            attributes: {
+                'data-dd-var': varName,
+                'data-dd-freemarker': syntax,
+                'title': label + ' (${' + varName + '})\n原始语法: ' + syntax
+            }
+        };
     });
 
     // 监听修改 → 更新保存状态
@@ -129,19 +271,35 @@ function initEditor() {
         updateSaveStatus('unsaved');
     });
 
-    // 初始化Section和Variables面板
-    initSectionsPanel();
+    // 初始化Variables面板
     initVariablesPanel();
 
     console.log('[Editor] GrapesJS initialized');
+
+    // 初始化数据源面板（显示总览）
+    updateDataSourcePanel();
 }
+
+// ============ 块hint映射表（label -> hint） ============
+var BLOCK_HINTS = {};
 
 // ============ 注册自定义块 ============
 function registerCustomBlocks(editor) {
     const bm = editor.BlockManager;
 
+    // GrapesJS 内置块的中文说明（gjs-blocks-basic 插件自带的英文块）
+    BLOCK_HINTS['1 Column'] = '一列布局';
+    BLOCK_HINTS['2 Columns'] = '两列并排';
+    BLOCK_HINTS['3 Columns'] = '三列并排';
+    BLOCK_HINTS['Text'] = '文本框';
+    BLOCK_HINTS['Link'] = '超链接';
+    BLOCK_HINTS['Image'] = '图片';
+    BLOCK_HINTS['Video'] = '视频';
+    BLOCK_HINTS['Map'] = '地图';
+
     // 添加基础布局块
     BASIC_BLOCKS.forEach(block => {
+        BLOCK_HINTS[block.label] = block.hint || '';
         bm.add(block.id, {
             label: block.label,
             category: block.category,
@@ -151,17 +309,52 @@ function registerCustomBlocks(editor) {
         });
     });
 
-    // 添加升学规划专用Section块
+    // 添加升学规划专用Section块（画布变量占位符化）
     SECTION_BLOCKS.forEach(block => {
+        BLOCK_HINTS[block.label] = block.hint || '';
+        const content = transformVarPlaceholders(JSON.parse(JSON.stringify(block.content)));
         bm.add(block.id, {
             label: block.label,
             category: block.category,
             media: block.icon,
-            content: block.content,
+            content: content,
             activate: true
         });
     });
 }
+
+// 注入单个面板中的所有块 hint
+function injectAllHints(panel) {
+    var blocks = panel.querySelectorAll('.gjs-block');
+    for (var i = 0; i < blocks.length; i++) {
+        if (blocks[i].querySelector('.gjs-block-hint')) continue;
+        var labelEl = blocks[i].querySelector('.gjs-block-label');
+        if (!labelEl) continue;
+        var labelText = (labelEl.textContent || '').trim();
+        var hint = BLOCK_HINTS[labelText];
+        if (hint) {
+            var hintEl = document.createElement('div');
+            hintEl.className = 'gjs-block-hint';
+            hintEl.textContent = hint;
+            blocks[i].appendChild(hintEl);
+        }
+    }
+}
+
+// 渲染后将hint注入到块DOM中（MutationObserver 持久注入 + 首次即时注入）
+function injectBlockHints() {
+    var panel = document.getElementById('blocks-panel');
+    if (!panel) { setTimeout(injectBlockHints, 300); return; }
+
+    var observer = new MutationObserver(function() {
+        injectAllHints(panel);
+    });
+    observer.observe(panel, { childList: true, subtree: true });
+
+    // 首次注入已渲染的块
+    injectAllHints(panel);
+}
+injectBlockHints._retries = 0;
 
 // ============ 组件行为注册 ============
 function registerComponentBehaviors(editor) {
@@ -213,72 +406,128 @@ function registerComponentBehaviors(editor) {
             }
         }
     });
+
+    // 变量占位符组件：画布显示中文标签，导出时还原为FreeMarker语法
+    editor.DomComponents.addType('dd-var-tag', {
+        isComponent: function(el) {
+            if (el.nodeType !== 1) return false;
+            if (el.classList && el.classList.contains('dd-var-tag')) return true;
+            if (el.hasAttribute && el.hasAttribute('data-dd-var')) return true;
+            return false;
+        },
+        model: {
+            defaults: { textable: 0, droppable: false, classes: ['dd-var-tag'] },
+            toHTML: function() {
+                var fm = this.getAttributes()['data-dd-freemarker'];
+                var varName = this.getAttributes()['data-dd-var'];
+                if (!fm) { return this._defaultToHTML(); }
+                var tag = this.get('tagName') || 'span';
+                var styleObj = this.get('style') || {};
+                var styleParts = [];
+                for (var k in styleObj) {
+                    if (styleObj.hasOwnProperty(k)) {
+                        styleParts.push(k.replace(/([A-Z])/g, '-$1').toLowerCase() + ':' + styleObj[k]);
+                    }
+                }
+                var styleStr = styleParts.join(';');
+                var classes = this.get('classes') || [];
+                var cls = classes.filter(function(c) { return c !== 'dd-var-tag'; }).join(' ');
+                // 保留 data 属性以便导出后重新导入时仍能识别为 dd-var-tag
+                var escapedFm = fm.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                return '<' + tag + ' class="dd-var-tag' + (cls ? ' ' + cls : '') + '"' +
+                    ' data-dd-var="' + (varName || '') + '"' +
+                    ' data-dd-freemarker="' + escapedFm + '"' +
+                    (styleStr ? ' style="' + styleStr + '"' : '') + '>' + fm + '</' + tag + '>';
+            },
+            _defaultToHTML: function() {
+                var comps = this.components();
+                var inner = comps.map(function(c) { return c.toHTML(); }).join('');
+                return '<' + (this.get('tagName') || 'span') + '>' + inner + '</' + (this.get('tagName') || 'span') + '>';
+            }
+        }
+    });
 }
 
-// ============ Section面板初始化 ============
-function initSectionsPanel() {
-    const list = document.getElementById('sectionList');
-    const sections = [
-        { code: 'static_header', name: '报告页头', type: 'static', desc: 'Logo + 标题 + 学生信息', icon: 'mdi-page-layout-header' },
-        { code: 'static_footer', name: '报告页脚', type: 'static', desc: '免责声明 + 生成时间', icon: 'mdi-page-layout-footer' },
-        { code: 'data_table', name: '数据表格', type: 'data', desc: '成绩/院校等数据展示', icon: 'mdi-table' },
-        { code: 'ai_advice', name: 'AI升学建议', type: 'ai', desc: '基于数据的升学建议', icon: 'mdi-lightbulb' },
-        { code: 'ai_analysis', name: 'AI数据分析', type: 'ai', desc: '成绩趋势分析', icon: 'mdi-chart-bar' },
-        { code: 'ai_policy', name: 'AI政策解读', type: 'ai', desc: '当年政策变化分析', icon: 'mdi-book-open' }
-    ];
+// ============ 变量目录动态加载（阶段三） ============
+async function loadVariableCatalog(templateId) {
+    try {
+        var resp = await fetch(state.apiBase + '/api/admin/template/' + (templateId || 0) + '/variable-catalog');
+        var result = await resp.json();
+        if (result.code === 0 && result.data && result.data.categories) {
+            // 将后端 CatalogVariable 格式转换为前端 VARIABLE_CATEGORIES 格式
+            VARIABLE_CATEGORIES = result.data.categories.map(function(cat) {
+                return {
+                    name: cat.name,
+                    icon: cat.icon,
+                    variables: cat.variables.map(function(v) {
+                        return { name: v.code, type: v.type, desc: v.label, exampleValue: v.exampleValue };
+                    })
+                };
+            });
+            rebuildVarLabelMap();
+            console.log('[Editor] Variable catalog loaded from API');
+        } else {
+            console.warn('[Editor] Variable catalog API returned unexpected format, using static data');
+        }
+    } catch (e) {
+        console.warn('[Editor] Failed to load variable catalog from API, using static data:', e.message);
+    }
+}
 
-    list.innerHTML = sections.map(s => `
-        <div class="section-item ${s.type}" draggable="true" data-section="${s.code}">
-            <div class="icon"><i class="mdi ${s.icon}"></i></div>
-            <div class="info">
-                <div class="name">${s.name}</div>
-                <div class="desc">${s.desc}</div>
-            </div>
-            <span class="tag">${s.type.toUpperCase()}</span>
-        </div>
-    `).join('');
+// ============ 变量面板初始化 ============
+// 记录各分类的折叠状态（跨搜索/筛选保持）
+var collapsedVarCats = {};
 
-    // 拖拽事件
-    list.querySelectorAll('.section-item').forEach(item => {
-        item.addEventListener('dragstart', (e) => {
-            e.dataTransfer.setData('section-type', item.dataset.section);
-            item.style.opacity = '0.5';
-        });
-        item.addEventListener('dragend', () => {
-            item.style.opacity = '1';
+// 渲染单个变量分类（带折叠按钮）
+function renderVarCategory(cat, filtered) {
+    if (filtered.length === 0) return '';
+    var isCollapsed = collapsedVarCats[cat.name] ? ' collapsed' : '';
+    var items = filtered.map(function(v) {
+        return '<div class="var-item" draggable="true" data-var="' + v.name + '" data-type="' + v.type + '"' +
+            ' title="' + v.desc + ' · ' + v.type + ' · 示例: ' + (v.exampleValue || '-') + '">' +
+            '<span class="var-label">' + v.desc + '</span>' +
+            '<span class="var-code">${' + v.name + '}</span>' +
+            '<span class="var-type">' + v.type + '</span>' +
+            '</div>';
+    }).join('');
+    return '<div class="var-category' + isCollapsed + '">' +
+        '<div class="var-category-title" data-cat="' + cat.name + '">' +
+            '<i class="mdi mdi-chevron-down var-cat-chevron"></i>' +
+            '<i class="mdi ' + cat.icon + '"></i> ' + cat.name + ' (' + filtered.length + ')' +
+        '</div>' +
+        '<div class="var-category-items">' + items + '</div>' +
+        '</div>';
+}
+
+// 绑定分类标题的折叠/展开点击事件
+function attachVarCatToggle(container) {
+    container.querySelectorAll('.var-category-title').forEach(function(title) {
+        title.addEventListener('click', function() {
+            var catName = title.dataset.cat;
+            var category = title.parentElement;
+            var nowCollapsed = !category.classList.contains('collapsed');
+            category.classList.toggle('collapsed', nowCollapsed);
+            collapsedVarCats[catName] = nowCollapsed;
         });
     });
 }
 
-// ============ 变量面板初始化 ============
 function initVariablesPanel() {
     const container = document.getElementById('varCategories');
 
     function renderVars(filter = '') {
-        container.innerHTML = VARIABLE_CATEGORIES.map(cat => {
-            const vars = cat.variables.filter(v =>
-                v.name.toLowerCase().includes(filter.toLowerCase()) ||
-                v.desc.toLowerCase().includes(filter.toLowerCase())
-            );
-            if (vars.length === 0) return '';
-
-            return `
-                <div class="var-category">
-                    <div class="var-category-title">
-                        <i class="mdi ${cat.icon}"></i> ${cat.name}
-                    </div>
-                    ${vars.map(v => `
-                        <div class="var-item" draggable="true" data-var="${v.name}" data-type="${v.type}">
-                            <span class="var-name">\${${v.name}}</span>
-                            <span class="var-type">${v.type}</span>
-                        </div>
-                    `).join('')}
-                </div>
-            `;
+        container.innerHTML = VARIABLE_CATEGORIES.map(function(cat) {
+            var filtered = cat.variables.filter(function(v) {
+                var f = filter.toLowerCase();
+                return v.name.toLowerCase().indexOf(f) >= 0 || v.desc.indexOf(f) >= 0;
+            });
+            return renderVarCategory(cat, filtered);
         }).join('');
 
+        attachVarCatToggle(container);
+
         // 注册拖拽事件
-        container.querySelectorAll('.var-item').forEach(item => {
+        container.querySelectorAll('.var-item').forEach(function(item) {
             item.addEventListener('dragstart', (e) => {
                 const varName = item.dataset.var;
                 const varType = item.dataset.type;
@@ -293,13 +542,91 @@ function initVariablesPanel() {
         });
     }
 
+    // 暴露给外部调用（修复闭包作用域问题）
+    initVariablesPanel._renderVars = renderVars;
+
     // 搜索过滤
-    document.getElementById('varSearch').addEventListener('input', (e) => {
-        renderVars(e.target.value);
+    document.getElementById('varSearch').addEventListener('input', function(e) {
+        if (currentSectionVars) {
+            filterVariablesBySection(state.editor.getSelected());
+        } else {
+            renderVars(e.target.value);
+        }
     });
 
     renderVars();
 }
+
+var currentSectionVars = null;
+
+function extractVarsFromBlock(block) {
+    if (!block || !block.freemarker) return [];
+    var pattern = /\$\{([a-zA-Z_][\w.]*)/g;
+    var vars = new Set();
+    var m;
+    while ((m = pattern.exec(block.freemarker)) !== null) {
+        var name = m[1].split('!')[0].split('?')[0].trim();
+        if (!/^(\.now|item)\b/.test(name)) vars.add(name);
+    }
+    return Array.from(vars);
+}
+
+function filterVariablesBySection(component) {
+    var filterEl = document.getElementById('varChapterFilter');
+    var nameEl = document.getElementById('currentSectionName');
+    if (!filterEl || !nameEl) return;
+
+    var sectionType = component && component.getAttributes ? component.getAttributes()['data-section-type'] : null;
+    if (!sectionType) {
+        filterEl.style.display = 'none';
+        currentSectionVars = null;
+        initVariablesPanel.renderAllVars();
+        return;
+    }
+
+    var block = SECTION_BLOCKS.find(function(b) { return b.typeCode === sectionType; });
+    if (!block) {
+        filterEl.style.display = 'none';
+        currentSectionVars = null;
+        initVariablesPanel.renderAllVars();
+        return;
+    }
+
+    var vars = extractVarsFromBlock(block);
+    currentSectionVars = vars;
+    filterEl.style.display = 'block';
+    nameEl.textContent = block.label || sectionType;
+
+    var container = document.getElementById('varCategories');
+    var filter = document.getElementById('varSearch').value;
+    container.innerHTML = VARIABLE_CATEGORIES.map(function(cat) {
+        var filtered = cat.variables.filter(function(v) {
+            return vars.indexOf(v.name) >= 0;
+        });
+        if (filter.length) {
+            filtered = filtered.filter(function(v) {
+                var f = filter.toLowerCase();
+                return v.name.toLowerCase().indexOf(f) >= 0 || v.desc.indexOf(f) >= 0;
+            });
+        }
+        return renderVarCategory(cat, filtered);
+    }).join('');
+
+    attachVarCatToggle(container);
+
+    if (!container.innerHTML.trim()) {
+        container.innerHTML = '<div style="padding:20px;text-align:center;color:#94a3b8;">此章节未使用已知变量</div>';
+    }
+}
+
+// Expose for search reset
+initVariablesPanel.renderAllVars = function() {
+    currentSectionVars = null;
+    document.getElementById('varChapterFilter').style.display = 'none';
+    if (initVariablesPanel._renderVars) {
+        initVariablesPanel._renderVars(document.getElementById('varSearch').value);
+    }
+};
 
 // ============ 数据源配置面板 ============
 function updateDataSourcePanel(component) {
@@ -307,11 +634,46 @@ function updateDataSourcePanel(component) {
     const sectionType = component?.getAttributes()?.['data-section-type'];
 
     if (!sectionType) {
-        panel.innerHTML = `
-            <div class="empty-state">
-                <i class="mdi mdi-database-outline"></i>
-                <p>选择一个 Section 组件来配置数据源</p>
-            </div>`;
+        var typeLabels = { BUILTIN: '内置函数', SQL_LOCAL: '本地SQL', REMOTE: 'HTTP远程', AI: 'AI大模型' };
+        var typeColors = { BUILTIN: '#2563eb', SQL_LOCAL: '#16a34a', REMOTE: '#7c3aed', AI: '#d97706' };
+        var cards = SECTION_BLOCKS.map(function(b) {
+            var ds = b.dataSource;
+            var typeLabel = ds ? (typeLabels[ds.type] || ds.type) : '无数据源';
+            var typeColor = ds ? (typeColors[ds.type] || '#94a3b8') : '#94a3b8';
+            var detail = ds
+                ? (ds.model || ds.function || ds.dataView || '')
+                : '静态内容';
+            var resultKey = ds ? ds.resultKey || '' : '';
+            return '<div class="ds-card" data-section="' + b.typeCode + '" title="点击配置 ' + b.label + '">' +
+                '<div class="ds-card-icon">' + (b.icon || '') + '</div>' +
+                '<div class="ds-card-body">' +
+                    '<div class="ds-card-name">' + b.label + '</div>' +
+                    '<div class="ds-card-detail">' + detail + '</div>' +
+                '</div>' +
+                '<div class="ds-card-meta">' +
+                    '<span class="ds-card-type" style="color:' + typeColor + '">' + typeLabel + '</span>' +
+                    (resultKey ? '<span class="ds-card-key">' + resultKey + '</span>' : '') +
+                '</div>' +
+            '</div>';
+        }).join('');
+        panel.innerHTML = '<div class="ds-overview">' +
+            '<div class="ds-overview-title">数据源总览</div>' +
+            '<div class="ds-overview-list">' + cards + '</div>' +
+            '<div class="ds-overview-tip">点击卡片编辑对应章节的数据源</div>' +
+        '</div>';
+
+        // 点击卡片 → 选中画布上对应组件 → 切换到编辑模式
+        panel.querySelectorAll('.ds-card').forEach(function(card) {
+            card.addEventListener('click', function() {
+                var typeCode = card.dataset.section;
+                var comps = state.editor.getWrapper().find('[data-section-type="' + typeCode + '"]');
+                if (comps.length > 0) {
+                    state.editor.select(comps[0]);
+                } else {
+                    showToast('请先将「' + (card.querySelector('.ds-card-name')?.textContent || typeCode) + '」拖入画布', 'warning');
+                }
+            });
+        });
         return;
     }
 
@@ -490,6 +852,43 @@ function initMonaco(callback) {
             }
         });
 
+        // 注册变量自动补全
+        monaco.languages.registerCompletionItemProvider('freemarker', {
+            triggerCharacters: ['$'],
+            provideCompletionItems: function(model, position) {
+                var textUntilPos = model.getValueInRange({
+                    startLineNumber: position.lineNumber, startColumn: 1,
+                    endLineNumber: position.lineNumber, endColumn: position.column
+                });
+                var suggestions = [];
+                var allVars = [];
+                VARIABLE_CATEGORIES.forEach(function(cat) {
+                    cat.variables.forEach(function(v) { allVars.push(v); });
+                });
+                allVars.forEach(function(v) {
+                    if (v.type === 'List' && !v.name.includes('[]')) {
+                        suggestions.push({
+                            label: v.desc + '  <#list>',
+                            kind: monaco.languages.CompletionItemKind.Snippet,
+                            detail: v.type + ' · ' + v.name,
+                            documentation: { value: '**' + v.desc + '**\n\n`' + v.type + '` · 示例: ' + (v.exampleValue || '-') + '\n\n插入 `<#list>` 循环模板' },
+                            insertText: '<#list ' + v.name + ' as item>\n  ${1}\n</#list>',
+                            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
+                        });
+                    } else {
+                        suggestions.push({
+                            label: v.desc + '    ${' + v.name + '}',
+                            kind: monaco.languages.CompletionItemKind.Variable,
+                            detail: v.type,
+                            documentation: { value: '**' + v.desc + '**\n\n类型: `' + v.type + '`\n\n示例: ' + (v.exampleValue || '-') },
+                            insertText: '${' + v.name + '}'
+                        });
+                    }
+                });
+                return { suggestions: suggestions };
+            }
+        });
+
         monacoReady = true;
         if (callback) callback();
     });
@@ -657,10 +1056,14 @@ async function loadTemplate() {
             state.currentTemplate = {
                 templateCode: tmpl.templateCode,
                 templateName: tmpl.templateName,
-                category: tmpl.category
+                category: tmpl.category,
+                id: tmpl.id
             };
             document.getElementById('currentTemplateName').textContent = tmpl.templateName;
             showToast('模板加载成功', 'success');
+            loadVariableCatalog(tmpl.id).then(function() {
+                if (initVariablesPanel.renderAllVars) initVariablesPanel.renderAllVars();
+            });
         } else {
             showToast('模板不存在', 'warning');
         }
@@ -806,23 +1209,39 @@ document.addEventListener('keydown', (e) => {
 
 // ============ 初始化入口 ============
 document.addEventListener('DOMContentLoaded', () => {
-    initMonaco(() => {
-        console.log('[Editor] Monaco Editor ready');
-    });
+    // Monaco 失败时降级（只影响源码编辑弹窗），不阻塞编辑器主体
+    try {
+        initMonaco(() => {
+            console.log('[Editor] Monaco Editor ready');
+        });
+    } catch (e) {
+        console.warn('[Editor] Monaco 加载失败，源码编辑功能不可用:', e.message);
+    }
     initEditor();
+    injectBlockHints();
+    loadVariableCatalog().then(() => {
+        if (initVariablesPanel.renderAllVars) {
+            initVariablesPanel.renderAllVars();
+        }
+    });
 
     // 加载默认模板内容
     setTimeout(() => {
         state.editor.setComponents(`
-            <div style="max-width: 700px; margin: 0 auto; padding: 20px; background: white; min-height: 1000px;">
-                <div style="text-align: center; padding: 30px 20px; border-bottom: 3px solid #c9a96e; margin-bottom: 20px;">
-                    <div style="font-size: 14px; color: #c9a96e; font-weight: 600; margin-bottom: 10px;">&#x70B9;&#x70B9;&#x5347;&#x5B66;</div>
-                    <h1 style="font-size: 24px; color: #1a1a2e; margin: 10px 0;">&#x5347;&#x5B66;&#x8BC4;&#x4F30;&#x62A5;&#x544A;</h1>
-                    <div style="font-size: 13px; color: #64748b;">&#x5F20;&#x540C;&#x5B66; | &#x957F;&#x6C99;&#x4E00;&#x4E2D; | 2026&#x5E74;07&#x6708;10&#x65E5;</div>
-                </div>
-                <div style="text-align: center; color: #94a3b8; padding: 100px 0;">
-                    <i class="mdi mdi-shape-plus" style="font-size: 48px; display: block; margin-bottom: 20px;"></i>
-                    <p>&#x4ECE;&#x5DE6;&#x4FA7;&#x7EC4;&#x4EF6;&#x9762;&#x677F;&#x62D6;&#x62FD;&#x7EC4;&#x4EF6;&#x5230;&#x6B64;&#x5904;</p>
+            <div style="max-width:700px;margin:0 auto;padding:40px 20px;background:white;min-height:1000px;">
+                <div style="text-align:center;padding:80px 0;">
+                    <div style="font-size:48px;margin-bottom:20px;color:#c9a96e;">&#x1F4CB;</div>
+                    <h2 style="font-size:20px;color:#1a1a2e;margin-bottom:12px;">&#x4ECE;&#x8FD9;&#x91CC;&#x5F00;&#x59CB;&#x521B;&#x5EFA;&#x62A5;&#x544A;&#x6A21;&#x677F;</h2>
+                    <div style="font-size:13px;color:#64748b;line-height:2;margin-bottom:24px;">
+                        &#x2460; &#x4ECE;&#x5DE6;&#x4FA7;&#x62D6;&#x5165;&#x5185;&#x5BB9;&#x5757;&#xFF08;&#x62A5;&#x544A;&#x9875;&#x5934;&#x3001;&#x5B66;&#x751F;&#x4FE1;&#x606F;&#x5361;&#x3001;&#x6210;&#x7EE9;&#x8868;&#x683C;&#x2026;&#xFF09;<br/>
+                        &#x2461; &#x62D6;&#x62FD;&#x8C03;&#x6574;&#x987A;&#x5E8F;&#xFF0C;&#x70B9;&#x51FB;&#x53EF;&#x7F16;&#x8F91;<br/>
+                        &#x2462; &#x5728;&#x53F3;&#x4FA7;&#x300C;&#x6570;&#x636E;&#x6E90;&#x300D;&#x914D;&#x7F6E;&#x6570;&#x636E;&#x6765;&#x6E90;<br/>
+                        &#x2463; &#x4FDD;&#x5B58;&#x5E76;&#x53D1;&#x5E03;
+                    </div>
+                    <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+                        <div style="background:var(--accent,#c9a96e);color:white;padding:10px 24px;border-radius:8px;font-size:14px;font-weight:500;">&#x2190; &#x4ECE;&#x5DE6;&#x4FA7;&#x62D6;&#x5165;&#x7B2C;&#x4E00;&#x4E2A;&#x5757;</div>
+                        <div style="background:#f1f5f9;color:#64748b;padding:10px 24px;border-radius:8px;font-size:13px;">&#x70B9;&#x53F3;&#x4E0A;&#x89D2; ? &#x67E5;&#x770B;&#x4F7F;&#x7528;&#x5E2E;&#x52A9;</div>
+                    </div>
                 </div>
             </div>
         `);
@@ -830,3 +1249,43 @@ document.addEventListener('DOMContentLoaded', () => {
 
     showToast('编辑器已就绪，按 Ctrl+S 保存，Ctrl+P 预览', 'success');
 });
+
+// ============ 帮助面板 ============
+(function() {
+    var panel = document.getElementById('helpPanel');
+    var btnHelp = document.getElementById('btnHelp');
+    var btnClose = document.getElementById('helpClose');
+    if (!panel || !btnHelp || !btnClose) return;
+
+    btnHelp.addEventListener('click', function() {
+        panel.classList.toggle('open');
+        if (panel.classList.contains('open')) populateHelpBlocks();
+    });
+    btnClose.addEventListener('click', function() { panel.classList.remove('open'); });
+
+    // 帮助面板内 tab 切换
+    panel.querySelectorAll('.help-tab').forEach(function(tab) {
+        tab.addEventListener('click', function() {
+            panel.querySelectorAll('.help-tab').forEach(function(t) { t.classList.remove('active'); });
+            panel.querySelectorAll('.help-section').forEach(function(s) { s.classList.remove('active'); });
+            tab.classList.add('active');
+            var sec = document.getElementById('hsec-' + tab.dataset.htab);
+            if (sec) sec.classList.add('active');
+        });
+    });
+
+    // 填充组件说明列表
+    function populateHelpBlocks() {
+        var list = document.getElementById('helpBlocksList');
+        if (!list || list.children.length > 0) return;
+        var allBlocks = (typeof SECTION_BLOCKS !== 'undefined' ? SECTION_BLOCKS : []).concat(
+            typeof BASIC_BLOCKS !== 'undefined' ? BASIC_BLOCKS : []
+        );
+        list.innerHTML = allBlocks.map(function(b) {
+            return '<div class="help-block-item">' +
+                '<div class="hb-name">' + b.label + '</div>' +
+                (b.hint ? '<div class="hb-hint">' + b.hint + '</div>' : '') +
+            '</div>';
+        }).join('');
+    }
+})();

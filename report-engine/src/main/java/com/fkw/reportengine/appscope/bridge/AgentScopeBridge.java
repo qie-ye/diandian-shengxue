@@ -2,12 +2,13 @@ package com.fkw.reportengine.appscope.bridge;
 
 import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
 import com.fkw.reportengine.appscope.core.RuntimeContextFactory;
+import com.fkw.reportengine.appscope.orchestrator.ZyDiagnosisOrchestrator;
 import com.fkw.reportengine.appscope.output.ReportOutput;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -33,10 +34,16 @@ import java.util.Map;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class AgentScopeBridge {
 
     private final ReportAgentBuilder agentBuilder;
+    private final ZyDiagnosisOrchestrator zyOrchestrator;
+
+    @Autowired
+    public AgentScopeBridge(ReportAgentBuilder agentBuilder, ZyDiagnosisOrchestrator zyOrchestrator) {
+        this.agentBuilder = agentBuilder;
+        this.zyOrchestrator = zyOrchestrator;
+    }
 
     /**
      * 按 sectionType + province 调度对应Agent生成内容
@@ -84,6 +91,13 @@ public class AgentScopeBridge {
     public Mono<String> executeAiReasoning(
             Long userId, Long templateId, String templateCode,
             Integer level, Long studentId, Map<String, Object> dataContext) {
+
+        // D24: 志愿分析模板走新编排器
+        if (templateCode != null && templateCode.startsWith("zhiyuan_")) {
+            String province = (String) dataContext.getOrDefault("province", null);
+            return zyOrchestrator.analyze(userId, studentId, level != null ? level : 1,
+                    dataContext, province, (String) dataContext.getOrDefault("batch", null));
+        }
 
         String province = (String) dataContext.getOrDefault("province", null);
         return generateSectionContent("ai_analysis", userId, studentId, dataContext, province);
