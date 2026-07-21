@@ -102,6 +102,17 @@ var VARIABLE_CATEGORIES = [
 /**
  * 获取变量的FreeMarker语法
  */
+// 根据变量名查询类型（默认 String）
+function getVarType(varName) {
+    for (var i = 0; i < VARIABLE_CATEGORIES.length; i++) {
+        var vars = VARIABLE_CATEGORIES[i].variables;
+        for (var j = 0; j < vars.length; j++) {
+            if (vars[j].name === varName) return vars[j].type;
+        }
+    }
+    return 'String';
+}
+
 function getVariableSyntax(varName, varType) {
     // 列表类型 - 生成循环
     if (varType === 'List' && !varName.includes('[]')) {
@@ -193,8 +204,8 @@ function transformVarPlaceholders(node) {
                     classes: [...(node.classes || []), 'dd-var-tag'],
                     attributes: Object.assign({}, node.attributes, {
                         'data-dd-var': result.varName,
-                        'data-dd-freemarker': node[textProp],
-                        'title': label + ' (${' + result.varName + '})\n原始语法: ' + node[textProp]
+                        'data-dd-type': getVarType(result.varName),
+                        'title': label + ' · ' + result.varName
                     })
                 });
             }

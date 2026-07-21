@@ -259,8 +259,8 @@ function initEditor() {
             content: label,
             attributes: {
                 'data-dd-var': varName,
-                'data-dd-freemarker': syntax,
-                'title': label + ' (${' + varName + '})\n原始语法: ' + syntax
+                'data-dd-type': varType,
+                'title': label + ' · ' + varName
             }
         };
     });
@@ -418,9 +418,11 @@ function registerComponentBehaviors(editor) {
         model: {
             defaults: { textable: 0, droppable: false, classes: ['dd-var-tag'] },
             toHTML: function() {
-                var fm = this.getAttributes()['data-dd-freemarker'];
                 var varName = this.getAttributes()['data-dd-var'];
-                if (!fm) { return this._defaultToHTML(); }
+                var varType = this.getAttributes()['data-dd-type'] || 'String';
+                if (!varName) { return this._defaultToHTML(); }
+                // 由 data-dd-var + data-dd-type 重新生成 FreeMarker（属性里不存 FreeMarker，避免后端渲染时被解析）
+                var fm = getVariableSyntax(varName, varType);
                 var tag = this.get('tagName') || 'span';
                 var styleObj = this.get('style') || {};
                 var styleParts = [];
@@ -431,18 +433,31 @@ function registerComponentBehaviors(editor) {
                 }
                 var styleStr = styleParts.join(';');
                 var classes = this.get('classes') || [];
-                var cls = classes.filter(function(c) { return c !== 'dd-var-tag'; }).join(' ');
-                // 保留 data 属性以便导出后重新导入时仍能识别为 dd-var-tag
-                var escapedFm = fm.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                var classNames = [];
+                if (Array.isArray(classes)) { classNames = classes; }
+                else if (classes.models) { classNames = classes.models.map(function(m) { return (m.get('name') || '').replace(/^\./, ''); }); }
+                var cls = classNames.filter(function(c) { return c && c !== 'dd-var-tag'; }).join(' ');
                 return '<' + tag + ' class="dd-var-tag' + (cls ? ' ' + cls : '') + '"' +
-                    ' data-dd-var="' + (varName || '') + '"' +
-                    ' data-dd-freemarker="' + escapedFm + '"' +
+                    ' data-dd-var="' + varName + '"' +
+                    ' data-dd-type="' + varType + '"' +
                     (styleStr ? ' style="' + styleStr + '"' : '') + '>' + fm + '</' + tag + '>';
             },
             _defaultToHTML: function() {
                 var comps = this.components();
                 var inner = comps.map(function(c) { return c.toHTML(); }).join('');
                 return '<' + (this.get('tagName') || 'span') + '>' + inner + '</' + (this.get('tagName') || 'span') + '>';
+            }
+        },
+        view: {
+            // 画布上始终显示中文标签（加载模板后 model 里是 FreeMarker，仅改 DOM 显示，不影响导出）
+            onRender: function() {
+                var model = this.model;
+                var varName = model.getAttributes()['data-dd-var'];
+                if (!varName) return;
+                var label = (typeof VAR_LABEL_MAP !== 'undefined' && VAR_LABEL_MAP[varName]) || varName;
+                if (label && this.el.textContent !== label) {
+                    this.el.textContent = label;
+                }
             }
         }
     });

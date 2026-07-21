@@ -182,10 +182,7 @@ const SECTION_BLOCKS = [
                                 tagName: 'tr',
                                 style: { 'border-bottom': '1px solid #e2e8f0' },
                                 components: [
-                                    { tagName: 'td', components: '<#list scores as s>${s.examType}<br/></#list>', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', components: '...', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', components: '...', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', components: '...', style: { 'padding': '8px 10px' } }
+                                    { tagName: 'td', attributes: { 'colspan': '4' }, components: '<span style="color:#94a3b8;font-size:12px;">成绩列表（生成报告时按学生成绩自动填充）</span>', style: { 'padding': '8px 10px', 'text-align': 'center' } }
                                 ]
                             }]
                         }
@@ -235,7 +232,7 @@ const SECTION_BLOCKS = [
                     style: { 'padding': '15px', 'background': '#fef9ef', 'border-radius': '8px', 'border': '1px solid #fde68a' },
                     components: [
                         { tagName: 'div', classes: ['ai-summary'], components: '${aiAdvice.summary!"AI建议生成中..."}', style: { 'font-size': '14px', 'font-weight': '500', 'margin-bottom': '12px', 'color': '#92400e' } },
-                        { tagName: 'div', classes: ['ai-recommendations'], components: '<#list aiAdvice.recommendations as r><p>${r.category}: ${r.content}</p></#list>', style: { 'font-size': '13px', 'line-height': '1.8' } }
+                        { tagName: 'div', classes: ['ai-recommendations'], components: '<span style="color:#94a3b8;font-size:12px;">AI 建议列表（生成报告时自动填充）</span>', style: { 'font-size': '13px', 'line-height': '1.8' } }
                     ]
                 }
             ]
