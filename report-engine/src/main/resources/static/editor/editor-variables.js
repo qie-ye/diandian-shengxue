@@ -116,7 +116,7 @@ function getVarType(varName) {
 function getVariableSyntax(varName, varType) {
     // 列表类型 - 生成循环
     if (varType === 'List' && !varName.includes('[]')) {
-        return `<#list ${varName} as item>\n  ${itemSyntax(varName)}\n</#list>`;
+        return `[#list ${varName} as item]\n  ${itemSyntax(varName)}\n[/#list]`;
     }
     // 数组元素访问
     if (varName.includes('[]')) {
@@ -192,8 +192,8 @@ function transformVarPlaceholders(node) {
     // 文本节点含 ${...}（支持 text 和 components 两种属性）
     var textProp = node.text !== undefined ? 'text' : (node.components !== undefined && typeof node.components === 'string' ? 'components' : null);
     if (textProp && /\$\{/.test(node[textProp])) {
-        // 整段是指令块 (<#list / <#if)，不替换
-        if (/^(<#|<\/#)/.test(node[textProp].trim())) return node;
+        // 整段是指令块 (<#list / <#if / [#list] / [#if])，不替换
+        if (/^(<#|<\/#|\[#|\[\/#)/.test(node[textProp].trim())) return node;
         const result = classifyVariable(node[textProp]);
         if (result.type === 'variable') {
             const label = VAR_LABEL_MAP[result.varName];

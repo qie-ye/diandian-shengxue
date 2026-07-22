@@ -755,97 +755,13 @@ function applyDataSource() {
 let monacoReady = false;
 
 function initMonaco(callback) {
-    require.config({ paths: { 'vs': 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
+    require.config({ paths: { 'vs': './vendor/monaco/vs' } });
 
     require(['vs/editor/editor.main'], () => {
-        // 注册FreeMarker语言
-        monaco.languages.register({ id: 'freemarker' });
-        monaco.languages.setLanguageConfiguration('freemarker', {
-            brackets: [
-                ['<#', '>'], ['</#', '>'], ['${', '}'], ['[', ']'], ['(', ')']
-            ],
-            autoClosingPairs: [
-                { open: '<#', close: '>' },
-                { open: '${', close: '}' },
-                { open: '"', close: '"' },
-                { open: "'", close: "'" }
-            ]
-        });
+        // 使用 Monaco 内置 FreeMarker 语言包（方括号+${}，官方维护，两种语法都支持）
+        var FTL = 'freemarker2.tag-bracket.interpolation-dollar';
 
-        monaco.languages.setMonarchTokensProvider('freemarker', {
-            defaultToken: '',
-            tokenPostfix: '.ftl',
-            brackets: [
-                { token: 'delimiter.tag', open: '<#', close: '>' },
-                { token: 'delimiter.tag', open: '</#', close: '>' },
-                { token: 'delimiter.interpolation', open: '${', close: '}' }
-            ],
-            keywords: [
-                'if', 'else', 'elseif', 'list', 'as', 'break', 'continue',
-                'switch', 'case', 'default', 'macro', 'nested', 'return',
-                'include', 'import', 'assign', 'local', 'global',
-                'attempt', 'recover', 'compress', 'noautoesc',
-                'function', 'visit', 'recurse', 'fallback'
-            ],
-            builtins: [
-                'now', 'date', 'time', 'datetime', 'string', 'number',
-                'html', 'js_string', 'json_string', 'upper_case', 'lower_case',
-                'capitalize', 'trim', 'contains', 'matches', 'replace',
-                'split', 'join', 'size', 'length', 'index_of', 'last_index_of'
-            ],
-            operators: [
-                'gt', 'gte', 'lt', 'lte', 'eq', 'ne', 'and', 'or', 'not', 'is'
-            ],
-            tokenizer: {
-                root: [
-                    [/<#[\s\w]+/, { token: 'keyword.tag', next: '@ftlTag' }],
-                    [/<\/#[\s\w]+/, { token: 'keyword.tag', next: '@ftlTag' }],
-                    [/\$\{/, { token: 'delimiter.interpolation', next: '@interpolation' }],
-                    [/<!--/, 'comment', '@comment'],
-                    [/<[\w-]+/, { token: 'delimiter.html', next: '@htmlTag' }],
-                    [/<\/[\w-]+/, { token: 'delimiter.html' }],
-                    { include: '@whitespace' }
-                ],
-                ftlTag: [
-                    [/>/, 'delimiter.tag', '@pop'],
-                    [/"[^"]*"/, 'string'],
-                    [/'[^']*'/, 'string'],
-                    [/\b(?:if|else|elseif|list|as|macro|assign|include|import|function|attempt|recover|compress|switch|case|break|continue|nested|return|local|global|noautoesc)\b/, 'keyword'],
-                    [/\b(?:gt|gte|lt|lte|eq|ne|and|or|not|is)\b/, 'operator'],
-                    [/\b(?:now|date|time|datetime|string|number|html|upper_case|lower_case|capitalize|trim|contains|matches|replace|split|join|size|length)\b/, 'predefined'],
-                    [/\$\{[^}]+\}/, 'expression'],
-                    [/\w+/, 'identifier']
-                ],
-                interpolation: [
-                    [/\}/, 'delimiter.interpolation', '@pop'],
-                    [/\b(?:string|number|html|date|time|datetime|capitalize|upper_case|lower_case|trim|contains)\b/, 'predefined'],
-                    [/\b(?:gt|gte|lt|lte|eq|ne)\b/, 'operator'],
-                    [/!/, 'operator'],
-                    [/\?/, 'operator'],
-                    [/\w+(?:\.\w+)*/, 'variable'],
-                    { include: '@whitespace' }
-                ],
-                htmlTag: [
-                    [/\s+/, ''],
-                    [/\w+/, 'attribute.name'],
-                    [/=/, 'delimiter'],
-                    [/"[^"]*"/, 'string'],
-                    [/'[^']*'/, 'string'],
-                    [/>/, 'delimiter.html', '@pop'],
-                    [/\$\{[^}]+\}/, 'expression']
-                ],
-                comment: [
-                    [/-->/, 'comment', '@pop'],
-                    [/[^-]+/, 'comment'],
-                    [/./, 'comment']
-                ],
-                whitespace: [
-                    [/\s+/, '']
-                ]
-            }
-        });
-
-        // 注册FreeMarker主题
+        // 注册FreeMarker主题（复用自定义主题规则）
         monaco.editor.defineTheme('freemarkerTheme', {
             base: 'vs',
             inherit: true,
@@ -868,7 +784,7 @@ function initMonaco(callback) {
         });
 
         // 注册变量自动补全
-        monaco.languages.registerCompletionItemProvider('freemarker', {
+        monaco.languages.registerCompletionItemProvider(FTL, {
             triggerCharacters: ['$'],
             provideCompletionItems: function(model, position) {
                 var textUntilPos = model.getValueInRange({
@@ -883,11 +799,11 @@ function initMonaco(callback) {
                 allVars.forEach(function(v) {
                     if (v.type === 'List' && !v.name.includes('[]')) {
                         suggestions.push({
-                            label: v.desc + '  <#list>',
+                            label: v.desc + '  [#list]',
                             kind: monaco.languages.CompletionItemKind.Snippet,
                             detail: v.type + ' · ' + v.name,
-                            documentation: { value: '**' + v.desc + '**\n\n`' + v.type + '` · 示例: ' + (v.exampleValue || '-') + '\n\n插入 `<#list>` 循环模板' },
-                            insertText: '<#list ' + v.name + ' as item>\n  ${1}\n</#list>',
+                            documentation: { value: '**' + v.desc + '**\n\n`' + v.type + '` · 示例: ' + (v.exampleValue || '-') + '\n\n插入 `[#list]` 循环模板' },
+                            insertText: '[#list ' + v.name + ' as item]\n  ${1}\n[/#list]',
                             insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
                         });
                     } else {
@@ -937,7 +853,7 @@ ${html}
     if (!state.monacoEditor) {
         state.monacoEditor = monaco.editor.create(document.getElementById('monacoEditor'), {
             value: fullHtml,
-            language: 'freemarker',
+            language: FTL,
             theme: 'freemarkerTheme',
             automaticLayout: true,
             minimap: { enabled: false },
@@ -1056,60 +972,117 @@ async function doSave(config) {
     }
 }
 
+// ============ 打开模板对话框 ============
 async function loadTemplate() {
-    // 简化实现：弹出prompt输入模板代码
-    const code = prompt('请输入模板代码 (如: demo_test):');
-    if (!code) return;
+    const modal = document.getElementById('openModal');
+    const list = document.getElementById('openTemplateList');
+    const search = document.getElementById('openSearch');
+    modal.classList.add('active');
+    search.value = '';
+    list.innerHTML = '<div style="text-align:center;color:var(--text-light);padding:20px;">加载中...</div>';
 
+    // 拉取模板列表（只取最近 50 条）
+    let templates = [];
     try {
-        const resp = await fetch(`${state.apiBase}/api/admin/template/list?templateCode=${code}`);
+        const resp = await fetch(`${state.apiBase}/api/admin/template/list?size=50`);
         const result = await resp.json();
+        if (result.code === 0 && result.data?.content) {
+            templates = result.data.content;
+        }
+    } catch (e) {
+        list.innerHTML = '<div class="open-empty">加载失败: ' + e.message + '</div>';
+        return;
+    }
 
-        if (result.code === 0 && result.data?.content?.length > 0) {
-            const tmpl = result.data.content[0];
+    function renderList(items) {
+        if (items.length === 0) {
+            list.innerHTML = '<div class="open-empty">没有模板，请先保存一个模板</div>';
+            return;
+        }
+        var catMap = { EVALUATION: '升学评估', VOLUNTEER: '志愿填报', DIAGNOSIS: '学情诊断', SUBJECT: '选科规划', MULTI: '综合报告' };
+        list.innerHTML = items.map(function(t) {
+            var catName = catMap[t.category] || t.category || '';
+            var statusCls = t.status === 1 ? 'published' : 'draft';
+            var statusText = t.status === 1 ? '已发布' : '草稿';
+            return '<div class="open-item" data-id="' + t.id + '">' +
+                '<div class="open-item-icon"><i class="mdi mdi-file-document"></i></div>' +
+                '<div class="open-item-body">' +
+                    '<div class="open-item-name">' + t.templateName + '</div>' +
+                    '<div class="open-item-meta">' +
+                        '<span class="open-item-code">' + t.templateCode + '</span>' +
+                        (catName ? '<span class="open-item-category">' + catName + '</span>' : '') +
+                        '<span class="open-item-status ' + statusCls + '">' + statusText + '</span>' +
+                    '</div>' +
+                '</div>' +
+                '</div>';
+        }).join('');
+
+        // 点击列表项 → 加载模板
+        list.querySelectorAll('.open-item').forEach(function(item) {
+            item.addEventListener('click', function() { openTemplate(item.dataset.id); });
+        });
+    }
+
+    renderList(templates);
+
+    // 搜索过滤（客户端过滤，50 条以内）
+    search.addEventListener('input', function() {
+        var q = search.value.toLowerCase();
+        var filtered = templates.filter(function(t) {
+            return t.templateName.toLowerCase().indexOf(q) >= 0 || t.templateCode.toLowerCase().indexOf(q) >= 0;
+        });
+        renderList(filtered);
+    });
+}
+
+async function openTemplate(id) {
+    // 脏检查确认
+    if (state.isModified) {
+        if (!confirm('画布有未保存修改。加载模板将丢弃当前修改，是否继续？')) return;
+    }
+    try {
+        const resp = await fetch(`${state.apiBase}/api/admin/template/${id}`);
+        const result = await resp.json();
+        if (result.code === 0 && result.data) {
+            const tmpl = result.data;
             state.editor.setComponents(tmpl.htmlContent);
-            state.currentTemplate = {
-                templateCode: tmpl.templateCode,
-                templateName: tmpl.templateName,
-                category: tmpl.category,
-                id: tmpl.id
-            };
+            state.currentTemplate = { templateCode: tmpl.templateCode, templateName: tmpl.templateName, category: tmpl.category, id: tmpl.id };
             document.getElementById('currentTemplateName').textContent = tmpl.templateName;
+            state.isModified = false;
+            updateSaveStatus('saved');
+            document.getElementById('openModal').classList.remove('active');
             showToast('模板加载成功', 'success');
             loadVariableCatalog(tmpl.id).then(function() {
                 if (initVariablesPanel.renderAllVars) initVariablesPanel.renderAllVars();
             });
         } else {
-            showToast('模板不存在', 'warning');
+            showToast('模板加载失败: ' + (result.message || '未知错误'), 'error');
         }
     } catch (e) {
         showToast('加载失败: ' + e.message, 'error');
     }
 }
 
-function previewTemplate() {
+async function previewTemplate() {
     const html = state.editor.getHtml();
-    const css = state.editor.getCss();
 
-    const fullHtml = `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<style>
-body { font-family: 'SimSun', serif; padding: 20px; color: #1e293b; background: white; }
-${css}
-</style>
-</head>
-<body>
-${html}
-</body>
-</html>`;
+    // 调后端无状态预览（无需先保存），用 mock 数据渲染 FreeMarker
+    try {
+        const resp = await fetch(`${state.apiBase}/api/admin/template/preview`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ htmlContent: html })
+        });
+        const result = await resp.json();
+        const rendered = (result.code === 0 && result.data) ? result.data : html;
 
-    const modal = document.getElementById('previewModal');
-    modal.classList.add('active');
-
-    const frame = document.getElementById('previewFrame');
-    frame.srcdoc = fullHtml;
+        const modal = document.getElementById('previewModal');
+        modal.classList.add('active');
+        const frame = document.getElementById('previewFrame');
+        frame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>body{font-family:'SimSun',serif;padding:20px;color:#1e293b;background:white;}</style></head><body>${rendered}</body></html>`;
+    } catch (e) {
+        showToast('预览渲染失败: ' + e.message, 'error');
+    }
 }
 
 // ============ 发布 ============
@@ -1190,6 +1163,7 @@ document.getElementById('btnConfirmSave').addEventListener('click', () => {
 });
 
 document.getElementById('btnLoadTemplate').addEventListener('click', loadTemplate);
+document.getElementById('closeOpenModal').addEventListener('click', () => document.getElementById('openModal').classList.remove('active'));
 
 document.getElementById('btnPreview').addEventListener('click', previewTemplate);
 document.getElementById('closePreviewModal').addEventListener('click', () => document.getElementById('previewModal').classList.remove('active'));

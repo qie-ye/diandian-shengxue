@@ -733,6 +733,26 @@ body {
     padding: 5px 8px !important;
 }
 
+/* ========== Open Template List ========== */
+.open-list { max-height: 360px; overflow-y: auto; }
+.open-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; border-radius: 6px; cursor: pointer;
+    border: 1px solid transparent; transition: all 0.15s;
+}
+.open-item:hover { background: #fef9ef; border-color: var(--accent); }
+.open-item-icon { font-size: 20px; color: var(--accent); flex-shrink: 0; }
+.open-item-body { flex: 1; min-width: 0; }
+.open-item-name { font-size: 13px; font-weight: 500; color: var(--text); }
+.open-item-meta { display: flex; gap: 8px; margin-top: 2px; }
+.open-item-code { font-size: 11px; color: var(--text-light); font-family: monospace; }
+.open-item-category { font-size: 10px; padding: 1px 6px; border-radius: 3px; background: #f1f5f9; color: var(--text-light); }
+.open-item-status { font-size: 10px; padding: 1px 6px; border-radius: 3px; }
+.open-item-status.published { background: #dcfce7; color: #166534; }
+.open-item-status.draft { background: #fef3c7; color: #92400e; }
+.open-item-time { font-size: 10px; color: var(--text-light); text-align: right; flex-shrink: 0; }
+.open-empty { text-align: center; color: var(--text-light); padding: 30px; font-size: 13px; }
+
 /* ========== Help Panel ========== */
 .btn-help {
     background: #e0f2fe !important;

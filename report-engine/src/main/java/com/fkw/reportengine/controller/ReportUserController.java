@@ -6,6 +6,7 @@ import com.fkw.reportengine.service.TemplateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 
 /**
@@ -124,6 +126,31 @@ public class ReportUserController {
         return ApiResponse.success(reportGenerationService.getSharePoster(reportId));
     }
 
+    @Operation(summary = "批量生成", description = "批量提交多个学生的报告生成任务")
+    @PostMapping("/generate-batch")
+    public ApiResponse<List<BatchGenerateResult>> generateBatch(@Valid @RequestBody BatchGenerateRequest request) {
+        List<BatchGenerateResult> results = new java.util.ArrayList<>();
+        for (Long studentId : request.getStudentIds()) {
+            GenerateRequest req = new GenerateRequest();
+            req.setTemplateCode(request.getTemplateCode());
+            req.setStudentId(studentId);
+            req.setUserId(request.getUserId());
+            req.setLevel(request.getLevel() != null ? request.getLevel() : 1);
+            req.setProvince(request.getProvince());
+            req.setSubjectType(request.getSubjectType());
+            req.setBatch(request.getBatch());
+            try {
+                String taskId = reportGenerationService.submitGenerate(req);
+                results.add(new BatchGenerateResult(studentId, taskId, null));
+            } catch (Exception e) {
+                log.warn("[ReportUserController] 批量生成失败: studentId={}, error={}",
+                    studentId, e.getMessage());
+                results.add(new BatchGenerateResult(studentId, null, e.getMessage()));
+            }
+        }
+        return ApiResponse.success(results);
+    }
+
     // ========== 请求/响应DTO ==========
 
     @Data
@@ -203,5 +230,29 @@ public class ReportUserController {
         private String status;
         private String pdfUrl;
         private String createdAt;
+    }
+
+    @Data
+    public static class BatchGenerateRequest {
+        @NotNull
+        private String templateCode;
+        @NotNull
+        @Size(min = 1, max = 100)
+        private List<Long> studentIds;
+        @NotNull
+        private Long userId;
+        @Min(1)
+        private Integer level = 1;
+        private String province;
+        private String subjectType;
+        private String batch;
+    }
+
+    @Data
+    @AllArgsConstructor
+    public static class BatchGenerateResult {
+        private Long studentId;
+        private String taskId;
+        private String error;
     }
 }

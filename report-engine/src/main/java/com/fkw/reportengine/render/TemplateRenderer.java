@@ -63,7 +63,11 @@ public class TemplateRenderer {
         
         // 数值格式（避免千分位逗号）
         freemarkerConfig.setNumberFormat("computer");
-        
+
+        // 标签语法自动检测（官方推荐 2.3.x 也使用）：
+        // 按模板第一个指令标签决定 <#...> 或 [#...]，新旧模板可共存
+        freemarkerConfig.setTagSyntax(Configuration.AUTO_DETECT_TAG_SYNTAX);
+
         log.info("[TemplateRenderer] FreeMarker初始化完成, devMode={}", devMode);
     }
 

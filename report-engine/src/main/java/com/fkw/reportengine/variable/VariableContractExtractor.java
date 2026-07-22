@@ -35,21 +35,21 @@ public class VariableContractExtractor {
         "\\$\\{([^}]+?)\\}"
     );
 
-    /** 提取 <#list ... as ...> 循环定义 */
+    /** 提取 <#list ... as ...> 循环定义（兼容方括号语法 [#list]） */
     private static final Pattern LIST_PATTERN = Pattern.compile(
-        "<#list\\s+(\\w+(?:\\.\\w+)?)\\s+as\\s+(\\w+)",
+        "[<\\[]#list\\s+(\\w+(?:\\.\\w+)?)\\s+as\\s+(\\w+)",
         Pattern.CASE_INSENSITIVE
     );
 
-    /** 提取 <#if xxx??> 存在检查 */
+    /** 提取 <#if xxx??> 存在检查（兼容方括号语法 [#if]） */
     private static final Pattern IF_EXISTS_PATTERN = Pattern.compile(
-        "<#if\\s+(\\w+(?:\\.\\w+)?)\\?\\?",
+        "[<\\[]#if\\s+(\\w+(?:\\.\\w+)?)\\?\\?",
         Pattern.CASE_INSENSITIVE
     );
 
-    /** 提取 <#assign xxx = ...> 赋值 */
+    /** 提取 <#assign xxx = ...> 赋值（兼容方括号语法 [#assign]） */
     private static final Pattern ASSIGN_PATTERN = Pattern.compile(
-        "<#assign\\s+(\\w+)\\s*=",
+        "[<\\[]#assign\\s+(\\w+)\\s*=",
         Pattern.CASE_INSENSITIVE
     );
 

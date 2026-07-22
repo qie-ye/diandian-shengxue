@@ -1,6 +1,7 @@
 package com.fkw.appservice.client;
 
 import com.fkw.common.ApiResponse;
+import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,6 +12,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 @Slf4j
@@ -39,22 +41,22 @@ public class ReportEngineClient {
                 .build();
     }
 
-    public Mono<ApiResponse<Map>> submitGenerate(String templateCode, Long studentId,
-            Long userId, Integer level, String province, String subjectType) {
+    public Mono<ApiResponse<Map>> submitGenerate(GenerateRequest req) {
         return webClient.post()
                 .uri("/api/report/generate")
                 .bodyValue(Map.of(
-                        "templateCode", templateCode,
-                        "studentId", studentId,
-                        "userId", userId,
-                        "level", level,
-                        "province", province,
-                        "subjectType", subjectType))
+                        "templateCode", req.getTemplateCode(),
+                        "studentId", req.getStudentId(),
+                        "userId", req.getUserId(),
+                        "level", req.getLevel() != null ? req.getLevel() : 1,
+                        "province", req.getProvince(),
+                        "subjectType", req.getSubjectType(),
+                        "batch", req.getBatch()))
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
                 .timeout(READ_TIMEOUT)
-                .doOnError(e -> log.error("报告生成提交失败: templateCode={}, error={}",
-                        templateCode, e.getMessage()));
+                .doOnError(e -> log.error("[ReportEngine] 提交失败: code={}, error={}",
+                        req.getTemplateCode(), e.getMessage()));
     }
 
     public Mono<ApiResponse<Map>> queryStatus(String taskId) {
@@ -63,8 +65,17 @@ public class ReportEngineClient {
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
                 .timeout(READ_TIMEOUT)
-                .doOnError(e -> log.error("报告状态查询失败: taskId={}, error={}",
+                .doOnError(e -> log.error("[ReportEngine] 状态查询失败: taskId={}, error={}",
                         taskId, e.getMessage()));
+    }
+
+    public Mono<ApiResponse<Map>> queryProgress(String taskId) {
+        return webClient.get()
+                .uri("/api/report/task/{taskId}/progress", taskId)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
+                .timeout(READ_TIMEOUT)
+                .doOnError(e -> log.error("[ReportEngine] 进度查询失败: taskId={}", taskId, e.getMessage()));
     }
 
     public Mono<ApiResponse<String>> getPdfUrl(String fileId) {
@@ -73,7 +84,7 @@ public class ReportEngineClient {
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<String>>() {})
                 .timeout(READ_TIMEOUT)
-                .doOnError(e -> log.error("PDF下载链接获取失败: fileId={}, error={}",
+                .doOnError(e -> log.error("[ReportEngine] PDF下载失败: fileId={}, error={}",
                         fileId, e.getMessage()));
     }
 
@@ -84,7 +95,68 @@ public class ReportEngineClient {
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<Void>>() {})
                 .timeout(READ_TIMEOUT)
-                .doOnError(e -> log.error("用户评分提交失败: taskId={}, error={}",
-                        taskId, e.getMessage()));
+                .doOnError(e -> log.error("[ReportEngine] 评分提交失败: taskId={}", taskId, e.getMessage()));
+    }
+
+    public Mono<ApiResponse<Map>> getPricing(String typeCode) {
+        return webClient.get()
+                .uri("/api/report/pricing/{typeCode}", typeCode)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
+                .timeout(READ_TIMEOUT)
+                .doOnError(e -> log.error("[ReportEngine] 定价查询失败: typeCode={}", typeCode, e.getMessage()));
+    }
+
+    public Mono<ApiResponse<List>> listReports(Long studentId, String moduleCode) {
+        return webClient.get()
+                .uri(uriBuilder -> {
+                    var b = uriBuilder.path("/api/report/list")
+                        .queryParam("studentId", studentId);
+                    if (moduleCode != null) b.queryParam("moduleCode", moduleCode);
+                    return b.build();
+                })
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<ApiResponse<List>>() {})
+                .timeout(READ_TIMEOUT)
+                .doOnError(e -> log.error("[ReportEngine] 报告列表查询失败: studentId={}", studentId, e.getMessage()));
+    }
+
+    public Mono<ApiResponse<List>> generateBatch(BatchGenerateRequest req) {
+        return webClient.post()
+                .uri("/api/report/generate-batch")
+                .bodyValue(Map.of(
+                        "templateCode", req.getTemplateCode(),
+                        "studentIds", req.getStudentIds(),
+                        "userId", req.getUserId(),
+                        "level", req.getLevel() != null ? req.getLevel() : 1,
+                        "province", req.getProvince(),
+                        "subjectType", req.getSubjectType(),
+                        "batch", req.getBatch()))
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<ApiResponse<List>>() {})
+                .timeout(READ_TIMEOUT)
+                .doOnError(e -> log.error("[ReportEngine] 批量生成失败: code={}", req.getTemplateCode(), e.getMessage()));
+    }
+
+    @Data
+    public static class GenerateRequest {
+        private String templateCode;
+        private Long studentId;
+        private Long userId;
+        private Integer level;
+        private String province;
+        private String subjectType;
+        private String batch;
+    }
+
+    @Data
+    public static class BatchGenerateRequest {
+        private String templateCode;
+        private List<Long> studentIds;
+        private Long userId;
+        private Integer level;
+        private String province;
+        private String subjectType;
+        private String batch;
     }
 }

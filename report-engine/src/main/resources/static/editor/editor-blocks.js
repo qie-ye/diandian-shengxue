@@ -200,14 +200,14 @@ const SECTION_BLOCKS = [
       <th style="padding:8px 10px;text-align:left;">校排名</th>
     </tr></thead>
     <tbody>
-      <#list scores as s>
+      [#list scores as s]
       <tr style="border-bottom:1px solid #e2e8f0;">
         <td style="padding:8px 10px;">\${s.examType!"-"}</td>
         <td style="padding:8px 10px;">\${s.examDate!"-"}</td>
         <td style="padding:8px 10px;font-weight:600;color:#c9a96e;">\${s.totalScore!"-"}</td>
         <td style="padding:8px 10px;">\${s.schoolRank!"-"}</td>
       </tr>
-      </#list>
+      [/#list]
     </tbody>
   </table>
 </div>`,
@@ -241,15 +241,15 @@ const SECTION_BLOCKS = [
   <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#127919; 升学建议</h2>
   <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;">
     <div style="font-size:14px;font-weight:500;margin-bottom:12px;color:#92400e;">\${aiAdvice.summary!"AI建议生成中..."}</div>
-    <#if aiAdvice.recommendations??>
-    <#list aiAdvice.recommendations as r>
+    [#if aiAdvice.recommendations??]
+    [#list aiAdvice.recommendations as r]
     <div style="margin:8px 0;padding:8px;background:white;border-radius:6px;">
       <strong style="color:#b45309;">\${r.category!""}</strong>
       <p style="margin:4px 0;font-size:13px;line-height:1.6;">\${r.content!""}</p>
       <span style="font-size:11px;color:#92400e;">置信度: \${r.confidence!"medium"}</span>
     </div>
-    </#list>
-    </#if>
+    [/#list]
+    [/#if]
   </div>
 </div>`,
         dataSource: { type: 'AI', model: 'qwen-max', resultKey: 'aiAdvice' }
@@ -355,20 +355,20 @@ const SECTION_BLOCKS = [
       <th style="padding:8px 10px;text-align:left;">2025录取分</th>
     </tr></thead>
     <tbody>
-      <#list recommendList as r>
+      [#list recommendList as r]
       <tr style="border-bottom:1px solid #e2e8f0;">
         <td style="padding:8px 10px;font-weight:500;">\${r.uniName!"-"}</td>
         <td style="padding:8px 10px;color:#10b981;">\${r.probability!"-"}</td>
         <td style="padding:8px 10px;">
           <span style="padding:2px 8px;border-radius:10px;font-size:11px;background:">
-            <#if r.tier == "冲">#fde68a;color:#92400e;
-            <#elseif r.tier == "稳">#dbeafe;color:#1e40af;
-            <#else>#dcfce7;color:#166534;</#if>
+            [#if r.tier == "冲"]#fde68a;color:#92400e;
+            [#elseif r.tier == "稳"]#dbeafe;color:#1e40af;
+            [#else]#dcfce7;color:#166534;[/#if]
             \${r.tier!"-"}</span>
         </td>
         <td style="padding:8px 10px;">\${r.admissionScore!"-"}</td>
       </tr>
-      </#list>
+      [/#list]
     </tbody>
   </table>
 </div>`,
@@ -401,15 +401,15 @@ const SECTION_BLOCKS = [
   <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#128203; 政策解读</h2>
   <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;">
     <p style="font-size:13px;line-height:1.8;">\${aiPolicy.summary!"政策解读生成中..."}</p>
-    <#if aiPolicy.policyChanges??>
-    <#list aiPolicy.policyChanges as p>
+    [#if aiPolicy.policyChanges??]
+    [#list aiPolicy.policyChanges as p]
     <div style="margin:10px 0;padding:10px;background:white;border-radius:6px;border-left:3px solid #c9a96e;">
       <strong style="color:#1a1a2e;">\${p.title!""}</strong>
       <p style="margin:4px 0;font-size:12px;color:#64748b;">\${p.impact!""}</p>
       <p style="margin:4px 0;font-size:12px;color:#92400e;">建议: \${p.suggestion!""}</p>
     </div>
-    </#list>
-    </#if>
+    [/#list]
+    [/#if]
   </div>
 </div>`,
         dataSource: { type: 'AI', model: 'qwen-plus', resultKey: 'aiPolicy' }

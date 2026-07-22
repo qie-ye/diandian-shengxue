@@ -1,5 +1,7 @@
 package com.fkw.reportengine.config;
 
+import io.minio.BucketExistsArgs;
+import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
@@ -10,12 +12,6 @@ import org.springframework.context.annotation.Configuration;
 
 import java.util.concurrent.TimeUnit;
 
-/**
- * MinIO客户端配置
- *
- * 条件装配: diandian.report.minio.enabled=true 时生效
- * 配置OkHttp连接池超时，适配大文件PDF上传
- */
 @Slf4j
 @Configuration
 @ConditionalOnProperty(prefix = "diandian.report.minio", name = "enabled", havingValue = "true", matchIfMissing = true)
@@ -43,6 +39,22 @@ public class MinioClientConfig {
         log.info("[MinioConfig] MinIO客户端初始化: endpoint={}, bucket={}",
             mc.getEndpoint(), mc.getBucket());
 
+        ensureBucket(client, mc.getBucket());
         return client;
+    }
+
+    private void ensureBucket(MinioClient client, String bucket) {
+        if (client == null) return;
+        try {
+            boolean exists = client.bucketExists(
+                BucketExistsArgs.builder().bucket(bucket).build());
+            if (!exists) {
+                client.makeBucket(
+                    MakeBucketArgs.builder().bucket(bucket).build());
+                log.info("[MinioConfig] Bucket 已自动创建: {}", bucket);
+            }
+        } catch (Exception e) {
+            log.warn("[MinioConfig] Bucket 检查/创建失败(非致命): {}", e.getMessage());
+        }
     }
 }

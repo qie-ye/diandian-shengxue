@@ -35,13 +35,19 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
                 Mono.fromCallable(() -> fetchStudentProfile(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
                 Mono.fromCallable(() -> fetchScoreHistory(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
                 Mono.fromCallable(() -> fetchAspirationList(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
-                Mono.fromCallable(() -> fetchChongWenBao(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
+                Mono.fromCallable(() -> fetchChongWenBao(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
+                Mono.fromCallable(() -> fetchGradientAssessment(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
+                Mono.fromCallable(() -> fetchStrategyGuide(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
+                Mono.fromCallable(() -> fetchProbabilityEstimate(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
         ).map(tuple -> {
             Map<String, Object> merged = new HashMap<>(params);
             merge(merged, tuple.getT1());
             merge(merged, tuple.getT2());
             merge(merged, tuple.getT3());
             merge(merged, tuple.getT4());
+            merge(merged, tuple.getT5());
+            merge(merged, tuple.getT6());
+            merge(merged, tuple.getT7());
             merged.put("moduleCode", MODULE_CODE);
             log.info("[GaokaoOrchestrator] 编排完成, 上下文变量数={}", merged.size());
             return merged;
@@ -91,6 +97,39 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
         } catch (Exception e) {
             log.warn("[GaokaoOrchestrator] 冲稳保推荐查询失败(降级): {}", e.getMessage());
             return Map.of("chongWenBao", Collections.emptyList());
+        }
+    }
+
+    private Map<String, Object> fetchGradientAssessment(Map<String, Object> params) {
+        try {
+            DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");
+            Map<String, Object> config = Map.of("dataView", "gradient_assessment", "resultKey", "gradientAssessment");
+            return adapter.fetch(config, params).block(FETCH_TIMEOUT);
+        } catch (Exception e) {
+            log.warn("[GaokaoOrchestrator] 梯度评估查询失败(降级): {}", e.getMessage());
+            return Map.of("gradientAssessment", Collections.emptyMap());
+        }
+    }
+
+    private Map<String, Object> fetchStrategyGuide(Map<String, Object> params) {
+        try {
+            DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");
+            Map<String, Object> config = Map.of("dataView", "strategy_guide", "resultKey", "strategyGuide");
+            return adapter.fetch(config, params).block(FETCH_TIMEOUT);
+        } catch (Exception e) {
+            log.warn("[GaokaoOrchestrator] 填报策略查询失败(降级): {}", e.getMessage());
+            return Map.of("strategyGuide", Collections.emptyMap());
+        }
+    }
+
+    private Map<String, Object> fetchProbabilityEstimate(Map<String, Object> params) {
+        try {
+            DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");
+            Map<String, Object> config = Map.of("dataView", "probability_estimate", "resultKey", "probabilityEstimate");
+            return adapter.fetch(config, params).block(FETCH_TIMEOUT);
+        } catch (Exception e) {
+            log.warn("[GaokaoOrchestrator] 录取概率预估查询失败(降级): {}", e.getMessage());
+            return Map.of("probabilityEstimate", Collections.emptyMap());
         }
     }
 }

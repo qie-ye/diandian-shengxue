@@ -362,7 +362,8 @@ public class VariableContractService {
 
     private String buildSyntax(String code, String type) {
         if ("List".equals(type) && !code.contains("[]")) {
-            return "<#list " + code + " as item>\n  ${item}\n</#list>";
+            // 方括号语法，HTML 解析友好（可安全穿过编辑器）
+            return "[#list " + code + " as item]\n  ${item}\n[/#list]";
         }
         if (code.contains("[]")) {
             String field = code.substring(code.lastIndexOf('.') + 1);

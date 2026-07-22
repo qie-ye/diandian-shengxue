@@ -59,6 +59,12 @@ public class VariableContractValidator {
         registerKnownVar("reportTitle", "String", "BUILTIN", null);
         registerKnownVar("generateDate", "Date", "BUILTIN", null);
         registerKnownVar("reportCode", "String", "BUILTIN", null);
+        registerKnownVar("gradientAssessment", "Map", "REMOTE",
+            Set.of("rushRatio", "stableRatio", "safetyRatio", "gapAnalysis", "slipRisk", "suggestions"));
+        registerKnownVar("strategyGuide", "Map", "REMOTE",
+            Set.of("principles", "commonErrors", "provincialNote"));
+        registerKnownVar("probabilityEstimate", "Map", "REMOTE",
+            Set.of("rushProbability", "stableProbability", "safetyProbability", "slipRisk", "adjustmentRisk", "rejectionRisk", "countermeasures"));
     }
 
     private static void registerKnownVar(String name, String type, String source, Set<String> properties) {

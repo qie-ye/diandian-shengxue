@@ -7,9 +7,11 @@ import com.fkw.reportengine.config.ReportProperties;
 import com.fkw.reportengine.datasource.SqlSecurityValidator;
 import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.entity.TemplateSection;
+import com.fkw.reportengine.entity.TemplateVersion;
 import com.fkw.reportengine.gray.GrayWhiteListService;
 import com.fkw.reportengine.repository.SectionRepository;
 import com.fkw.reportengine.repository.TemplateRepository;
+import com.fkw.reportengine.repository.TemplateVersionRepository;
 import com.fkw.reportengine.variable.VariableContractService;
 import com.fkw.reportengine.variable.VariableContractValidator;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -60,6 +62,9 @@ public class TemplateService {
 
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
+
+    @Autowired(required = false)
+    private TemplateVersionRepository versionRepository;
 
     // L1缓存: Caffeine本地缓存
     private Cache<String, ReportTemplate> localCache;
@@ -178,15 +183,12 @@ public class TemplateService {
      */
     @Transactional
     public ReportTemplate saveTemplate(ReportTemplate template) {
-        // 检查模板代码唯一性
         if (template.getId() == null && templateRepository.existsByTemplateCode(template.getTemplateCode())) {
             throw new ApiException(ErrorCode.TEMPLATE_CODE_EXISTS);
         }
 
-        // SQL安全校验
         validateDataSourceConfig(template.getDataSourceConfig());
 
-        // 变量契约校验（AST提取 + 交叉校验）
         VariableContractValidator.ValidationReport varReport =
             variableContractService.validateOnSave(template);
 
@@ -197,9 +199,12 @@ public class TemplateService {
                 "变量校验失败: " + varReport.getMessage());
         }
 
+        if (template.getId() != null) {
+            snapshotPreviousVersion(template.getId());
+        }
+
         ReportTemplate saved = templateRepository.save(template);
 
-        // 清除缓存
         evictCache(saved.getTemplateCode());
 
         log.info("[TemplateService] 模板保存成功: code={}, id={}, varStatus={}",
@@ -207,12 +212,59 @@ public class TemplateService {
         return saved;
     }
 
+    private void snapshotPreviousVersion(Long templateId) {
+        if (versionRepository == null) return;
+        templateRepository.findById(templateId).ifPresent(old -> {
+            TemplateVersion snap = new TemplateVersion();
+            snap.setTemplateId(old.getId());
+            snap.setTemplateCode(old.getTemplateCode());
+            snap.setTemplateName(old.getTemplateName());
+            snap.setCategory(old.getCategory());
+            snap.setHtmlContent(old.getHtmlContent());
+            snap.setCssContent(old.getCssContent());
+            snap.setDataSourceConfig(old.getDataSourceConfig());
+            snap.setVersion(old.getVersion());
+            snap.setStatus(old.getStatus());
+            snap.setSnapshotAt(java.time.LocalDateTime.now());
+            versionRepository.save(snap);
+            log.info("[TemplateService] 版本快照已保存: code={}, version={}",
+                old.getTemplateCode(), old.getVersion());
+        });
+    }
+
+    public List<TemplateVersion> getVersionHistory(Long templateId) {
+        if (versionRepository == null) return List.of();
+        return versionRepository.findByTemplateIdOrderBySnapshotAtDesc(templateId);
+    }
+
+    @Transactional
+    public ReportTemplate restoreVersion(Long versionId) {
+        if (versionRepository == null) throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND,
+            "版本历史功能未启用");
+        TemplateVersion snap = versionRepository.findById(versionId)
+            .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND,
+                "版本快照不存在: " + versionId));
+
+        ReportTemplate template = findByCode(snap.getTemplateCode());
+        template.setHtmlContent(snap.getHtmlContent());
+        template.setCssContent(snap.getCssContent());
+        template.setDataSourceConfig(snap.getDataSourceConfig());
+        template.setVersion(snap.getVersion());
+        template.setTemplateName(snap.getTemplateName());
+
+        return saveTemplate(template);
+    }
+
     /**
      * 保存模板章节
      */
     @Transactional
     public void saveSections(Long templateId, List<TemplateSection> sections) {
-        // 先删除旧章节
+        if (sections == null || sections.isEmpty()) {
+            log.warn("[TemplateService] 章节列表为空, 删除所有章节: templateId={}", templateId);
+            sectionRepository.deleteByTemplateId(templateId);
+            return;
+        }
         sectionRepository.deleteByTemplateId(templateId);
         
         // 保存新章节
@@ -448,7 +500,9 @@ public class TemplateService {
                 }
             }
         } catch (Exception e) {
-            log.warn("[TemplateService] 数据源配置校验异常: {}", e.getMessage());
+            log.error("[TemplateService] 数据源配置校验失败, 阻止保存: {}", e.getMessage());
+            throw new ApiException(ErrorCode.TEMPLATE_VARIABLE_INVALID,
+                "数据源配置校验失败: " + e.getMessage());
         }
     }
 

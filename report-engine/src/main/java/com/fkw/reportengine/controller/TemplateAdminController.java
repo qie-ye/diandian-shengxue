@@ -6,6 +6,7 @@ import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
 import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.entity.SectionType;
 import com.fkw.reportengine.entity.TemplateSection;
+import com.fkw.reportengine.entity.TemplateVersion;
 import com.fkw.reportengine.gray.GrayWhiteListService;
 import com.fkw.reportengine.render.TemplateRenderer;
 import com.fkw.reportengine.repository.SectionTypeRepository;
@@ -118,20 +119,30 @@ public class TemplateAdminController {
      * 预览模板（用测试数据渲染HTML）
      * POST /api/admin/template/preview
      */
-    @Operation(summary = "模板预览", description = "用测试数据渲染HTML预览")
+    @Operation(summary = "模板预览", description = "用测试数据渲染HTML预览，支持传入htmlContent做无状态预览")
     @PostMapping("/preview")
     public ApiResponse<String> preview(@RequestBody PreviewRequest request) {
-        ReportTemplate template = templateService.findById(request.getTemplateId());
+        String templateCode;
+        String templateSource;
+        if (request.getHtmlContent() != null && !request.getHtmlContent().isBlank()) {
+            // 无状态预览：直接渲染传入的源码，无需先保存
+            templateCode = "stateless_preview";
+            templateSource = request.getHtmlContent();
+        } else {
+            ReportTemplate template = templateService.findById(request.getTemplateId());
+            templateCode = template.getTemplateCode();
+            templateSource = template.getHtmlContent();
+        }
         Map<String, Object> data = request.getPreviewData() != null
                 ? request.getPreviewData()
-                : buildDefaultPreviewData(template.getTemplateCode());
+                : buildDefaultPreviewData(templateCode);
         try {
             String rendered = templateRenderer.render(
-                template.getTemplateCode(), template.getHtmlContent(), data);
+                templateCode, templateSource, data);
             return ApiResponse.success(rendered);
         } catch (Exception e) {
             log.warn("预览渲染失败: {}", e.getMessage(), e);
-            return ApiResponse.success("RENDER_ERROR: " + e.getMessage() + "\n\n" + template.getHtmlContent());
+            return ApiResponse.success("RENDER_ERROR: " + e.getMessage() + "\n\n" + templateSource);
         }
     }
 
@@ -326,6 +337,24 @@ public class TemplateAdminController {
         } catch (Exception e) {
             return ApiResponse.success(List.of());
         }
+    }
+
+    @Operation(summary = "版本历史(新)", description = "查询模板的所有保存版本快照")
+    @GetMapping("/{id}/version-history")
+    public ApiResponse<List<TemplateVersion>> versionHistory(@Parameter(description = "模板ID") @PathVariable Long id) {
+        return ApiResponse.success(templateService.getVersionHistory(id));
+    }
+
+    @Operation(summary = "恢复版本", description = "恢复到指定版本快照")
+    @PostMapping("/{id}/restore/{versionId}")
+    public ApiResponse<ReportTemplate> restoreVersion(@Parameter(description = "模板ID") @PathVariable Long id,
+            @Parameter(description = "版本快照ID") @PathVariable Long versionId) {
+        ReportTemplate restored = templateService.restoreVersion(versionId);
+        if (!restored.getId().equals(id)) {
+            throw new com.fkw.common.ApiException(com.fkw.common.ErrorCode.TEMPLATE_VERSION_NOT_FOUND,
+                "版本快照不属于该模板");
+        }
+        return ApiResponse.success(restored);
     }
 
     /**
@@ -546,6 +575,8 @@ public class TemplateAdminController {
     public static class PreviewRequest {
         private Long templateId;
         private Map<String, Object> previewData;
+        /** 可选：直接传入模板源码做无状态渲染（无需先保存），优先于 templateId */
+        private String htmlContent;
     }
 
     @Data

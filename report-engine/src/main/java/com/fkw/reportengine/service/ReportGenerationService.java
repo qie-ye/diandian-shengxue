@@ -285,10 +285,10 @@ public class ReportGenerationService {
      */
     public ReportUserController.PricingInfo getPricing(String typeCode) {
         int cost = switch (typeCode.toUpperCase()) {
-            case "BASIC" -> 10;
-            case "STANDARD" -> 30;
-            case "PROFESSIONAL" -> 60;
-            case "VIP" -> 100;
+            case "BASIC" -> 30;
+            case "STANDARD" -> 50;
+            case "PROFESSIONAL" -> 100;
+            case "VIP" -> 200;
             default -> 30;
         };
         ReportUserController.PricingInfo info = new ReportUserController.PricingInfo();
@@ -308,9 +308,24 @@ public class ReportGenerationService {
      * 查询学生的报告列表
      */
     public List<ReportUserController.ReportSummary> listReports(Long studentId, String moduleCode) {
-        // shortcut: 返回空列表; app-service通过DB分页查询提供历史报告列表
-        //   升级方案: app-service实现 GET /api/report/history 分页接口 if 运营需求上线
-        return new ArrayList<>();
+        if (generationLogRepository == null) return new ArrayList<>();
+        try {
+            List<ReportGenerationLog> logs = generationLogRepository
+                .findByStudentIdOrderByCreatedAtDesc(studentId);
+            return logs.stream().map(log -> {
+                ReportUserController.ReportSummary s = new ReportUserController.ReportSummary();
+                s.setTaskId(log.getTaskId());
+                s.setTemplateCode(log.getTemplateCode());
+                s.setStatus(log.getStatus() != null ? log.getStatus().name() : "UNKNOWN");
+                s.setPdfUrl(log.getPdfUrl());
+                s.setCreatedAt(log.getCreatedAt() != null ? log.getCreatedAt().toString() : "");
+                return s;
+            }).toList();
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 历史报告查询失败: studentId={}, error={}",
+                studentId, e.getMessage());
+            return new ArrayList<>();
+        }
     }
 
     @Autowired(required = false)
@@ -436,9 +451,13 @@ public class ReportGenerationService {
                 }))
             .doOnNext(v -> updateProgress(taskId, "GENERATING", 80))
             .doOnNext(v -> saveHtmlToStatus(taskId, ctx.html))
-            // PDF生成
+            // PDF生成 (MinIO不可用时跳过, result为null仍正常完结)
             .flatMap(v -> Mono.fromCallable(() -> generatePdf(taskId, ctx.html, ctx.template, request.getStudentId()))
-                .subscribeOn(Schedulers.boundedElastic()))
+                .subscribeOn(Schedulers.boundedElastic())
+                .onErrorResume(e -> {
+                    log.warn("[ReportGenerationService] taskId={} PDF生成跳过: {}", taskId, e.getMessage());
+                    return Mono.just((String) null);
+                }))
             .doOnNext(pdf -> {
                 ctx.pdfUrl = pdf;
                 updateProgress(taskId, "GENERATING", 90);
@@ -621,11 +640,12 @@ public class ReportGenerationService {
         if (dsConfig == null || dsConfig.isEmpty()) {
             return defaultDataSourceConfigs();
         }
-        Map<String, Object> root = objectMapper.readValue(dsConfig, Map.class);
-        if (root.containsKey("sources")) {
-            return (List<Map<String, Object>>) root.get("sources");
+        String trimmed = dsConfig.trim();
+        if (trimmed.startsWith("[")) {
+            return objectMapper.readValue(dsConfig, List.class);
         }
-        return objectMapper.readValue(dsConfig, List.class);
+        return objectMapper.readValue(dsConfig,
+            new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {});
     }
 
     private List<Map<String, Object>> defaultDataSourceConfigs() {

@@ -1,0 +1,123 @@
+package com.fkw.appservice.controller;
+
+import com.fkw.appservice.client.ReportEngineClient;
+import com.fkw.common.ApiResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.*;
+import reactor.core.publisher.Mono;
+
+import java.util.List;
+import java.util.Map;
+
+@Slf4j
+@RestController
+@RequestMapping("/app-api/report")
+@RequiredArgsConstructor
+public class ReportWxController {
+
+    private final ReportEngineClient reportEngineClient;
+
+    @PostMapping("/submit")
+    public Mono<ApiResponse<Map>> submitGenerate(@Valid @RequestBody GenerateReq req) {
+        log.info("[ReportWx] 提交生成: templateCode={}, studentId={}", req.getTemplateCode(), req.getStudentId());
+        ReportEngineClient.GenerateRequest engineReq = new ReportEngineClient.GenerateRequest();
+        engineReq.setTemplateCode(req.getTemplateCode());
+        engineReq.setStudentId(req.getStudentId());
+        engineReq.setUserId(req.getUserId());
+        engineReq.setLevel(req.getLevel());
+        engineReq.setProvince(req.getProvince());
+        engineReq.setSubjectType(req.getSubjectType());
+        engineReq.setBatch(req.getBatch());
+        return reportEngineClient.submitGenerate(engineReq);
+    }
+
+    @GetMapping("/status/{taskId}")
+    public Mono<ApiResponse<Map>> queryStatus(@PathVariable String taskId) {
+        return reportEngineClient.queryStatus(taskId);
+    }
+
+    @GetMapping("/progress/{taskId}")
+    public Mono<ApiResponse<Map>> queryProgress(@PathVariable String taskId) {
+        return reportEngineClient.queryProgress(taskId);
+    }
+
+    @GetMapping("/download/{fileId}")
+    public Mono<ApiResponse<String>> getPdfUrl(@PathVariable String fileId) {
+        return reportEngineClient.getPdfUrl(fileId);
+    }
+
+    @PostMapping("/rate")
+    public Mono<ApiResponse<Void>> submitRating(@Valid @RequestBody RateReq req) {
+        return reportEngineClient.submitRating(req.getTaskId(), req.getRating());
+    }
+
+    @GetMapping("/price/{typeCode}")
+    public Mono<ApiResponse<Map>> getPricing(@PathVariable String typeCode) {
+        return reportEngineClient.getPricing(typeCode);
+    }
+
+    @GetMapping("/history")
+    public Mono<ApiResponse<List>> listReports(@RequestParam Long studentId,
+            @RequestParam(required = false) String moduleCode) {
+        return reportEngineClient.listReports(studentId, moduleCode);
+    }
+
+    @PostMapping("/submit-batch")
+    public Mono<ApiResponse<List>> generateBatch(@Valid @RequestBody BatchGenerateReq req) {
+        log.info("[ReportWx] 批量生成: templateCode={}, count={}", req.getTemplateCode(), req.getStudentIds().size());
+        ReportEngineClient.BatchGenerateRequest engineReq = new ReportEngineClient.BatchGenerateRequest();
+        engineReq.setTemplateCode(req.getTemplateCode());
+        engineReq.setStudentIds(req.getStudentIds());
+        engineReq.setUserId(req.getUserId());
+        engineReq.setLevel(req.getLevel());
+        engineReq.setProvince(req.getProvince());
+        engineReq.setSubjectType(req.getSubjectType());
+        engineReq.setBatch(req.getBatch());
+        return reportEngineClient.generateBatch(engineReq);
+    }
+
+    @Data
+    public static class GenerateReq {
+        @NotBlank
+        private String templateCode;
+        @NotNull
+        private Long studentId;
+        @NotNull
+        private Long userId;
+        @Min(1)
+        private Integer level = 1;
+        private String province;
+        private String subjectType;
+        private String batch;
+    }
+
+    @Data
+    public static class RateReq {
+        @NotBlank
+        private String taskId;
+        @Min(1)
+        private Integer rating;
+    }
+
+    @Data
+    public static class BatchGenerateReq {
+        @NotBlank
+        private String templateCode;
+        @NotNull
+        @jakarta.validation.constraints.Size(min = 1, max = 100)
+        private List<Long> studentIds;
+        @NotNull
+        private Long userId;
+        @Min(1)
+        private Integer level = 1;
+        private String province;
+        private String subjectType;
+        private String batch;
+    }
+}
