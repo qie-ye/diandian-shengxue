@@ -290,13 +290,17 @@ class ZyDiagnosisOrchestratorTest {
     private ZyRationalityOutput buildRationalityOutput() {
         return new ZyRationalityOutput(
             "志愿表整体质量较好",
-            new ZyRationalityOutput.RationalityCheck(
-                "匹配，选科覆盖", "合理，梯度清晰", "安全，保底充分",
-                "已勾选，降低退档风险", "聚焦，方向明确", "分散，地域分布",
-                "详细分析"
+            Map.of(
+                "subjectMatch", "匹配，选科覆盖",
+                "tierReasonable", "合理，梯度清晰",
+                "lackSafeVolunteer", "安全，保底充分",
+                "noAdjustmentSelected", "已勾选，降低退档风险",
+                "majorFocused", "聚焦，方向明确",
+                "tooConcentratedRegion", "分散，地域分布",
+                "detail", "详细分析"
             ),
-            new ZyRationalityOutput.BatchInfo("建议保持梯度"),
-            new ZyRationalityOutput.ScoreRankAnalysis("位次中上", "85%")
+            Map.of("suggestion", "建议保持梯度"),
+            Map.of("levelEvaluation", "位次中上", "defeatedRate", "85%")
         );
     }
 

@@ -1,29 +1,41 @@
 package com.fkw.reportengine.appscope.output;
 
-import java.util.List;
+import java.util.Map;
 
 public record ZyRationalityOutput(
         String overallEvaluation,
-        RationalityCheck rationalityCheck,
-        BatchInfo batchInfo,
-        ScoreRankAnalysis scoreRankAnalysis
+        Object rationalityCheck,
+        Object batchInfo,
+        Object scoreRankAnalysis
 ) {
-    public record RationalityCheck(
-            String subjectMatch,
-            String tierReasonable,
-            String lackSafeVolunteer,
-            String noAdjustmentSelected,
-            String majorFocused,
-            String tooConcentratedRegion,
-            String detail
-    ) {}
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> asMap(Object obj) {
+        if (obj instanceof Map) return (Map<String, Object>) obj;
+        return Map.of();
+    }
 
-    public record BatchInfo(
-            String suggestion
-    ) {}
+    public String getSubjectMatch() {
+        return getString(asMap(rationalityCheck), "subjectMatch");
+    }
+    public String getTierReasonable() {
+        return getString(asMap(rationalityCheck), "tierReasonable");
+    }
+    public String getLackSafeVolunteer() {
+        return getString(asMap(rationalityCheck), "lackSafeVolunteer");
+    }
+    public String getNoAdjustmentSelected() {
+        return getString(asMap(rationalityCheck), "noAdjustmentSelected");
+    }
+    public String getMajorFocused() {
+        return getString(asMap(rationalityCheck), "majorFocused");
+    }
+    public String getTooConcentratedRegion() {
+        return getString(asMap(rationalityCheck), "tooConcentratedRegion");
+    }
 
-    public record ScoreRankAnalysis(
-            String levelEvaluation,
-            String defeatedRate
-    ) {}
+    private static String getString(Map<String, Object> map, String key) {
+        if (map == null) return null;
+        Object val = map.get(key);
+        return val != null ? val.toString() : null;
+    }
 }

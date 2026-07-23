@@ -81,9 +81,9 @@ public class ZyDiagnosisOrchestrator {
                 Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r1");
                 ZyRationalityOutput out = parseOutput(result, ZyRationalityOutput.class);
                 ai.put("overallEvaluation", out.overallEvaluation());
-                ai.put("rationalityCheck", out.rationalityCheck());
-                ai.put("batchInfo", out.batchInfo());
-                ai.put("scoreRankAnalysis", out.scoreRankAnalysis());
+                ai.put("rationalityCheck", toMap(out.rationalityCheck()));
+                ai.put("batchInfo", toMap(out.batchInfo()));
+                ai.put("scoreRankAnalysis", toMap(out.scoreRankAnalysis()));
                 meta.put("rationality", "OK");
                 log.info("[ZyDiagnosis] 1合理性诊断完成");
             } catch (Exception e) {
@@ -159,6 +159,8 @@ public class ZyDiagnosisOrchestrator {
             throw new RuntimeException("Agent返回空");
         }
         String content = result.getTextContent().trim();
+        // 剥离 markdown 代码块包裹 (```json ... ```)
+        content = stripMarkdownFence(content);
         try {
             return objectMapper.readValue(content, clazz);
         } catch (Exception e) {
@@ -166,10 +168,26 @@ public class ZyDiagnosisOrchestrator {
             int start = content.indexOf("{");
             int end = content.lastIndexOf("}") + 1;
             if (start >= 0 && end > start) {
-                return objectMapper.readValue(content.substring(start, end), clazz);
+                String extracted = content.substring(start, end);
+                try {
+                    return objectMapper.readValue(extracted, clazz);
+                } catch (Exception e2) {
+                    log.warn("[ZyDiagnosis] 二次解析失败, 使用空fallback: {}", e2.getMessage());
+                    return objectMapper.readValue("{}", clazz);
+                }
             }
-            throw e;
+            log.warn("[ZyDiagnosis] 无法提取JSON, 使用空fallback");
+            return objectMapper.readValue("{}", clazz);
         }
+    }
+
+    /** 剥离 AI 输出中的 markdown 代码块 (```json ... ``` 或 ``` ... ```) */
+    private String stripMarkdownFence(String content) {
+        // 去除开头的 ```json 或 ```
+        content = content.replaceAll("^```(?:json)?\\s*\\n?", "");
+        // 去除结尾的 ```
+        content = content.replaceAll("\\n?\\s*```\\s*$", "");
+        return content.trim();
     }
 
     private boolean validateRecommendation(ZyRecommendOutput.RecommendedVolunteer rec,
@@ -248,6 +266,28 @@ public class ZyDiagnosisOrchestrator {
               .append(a.getOrDefault("isAdjust","")).append("\n");
         }
         return sb.toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> toMap(Object obj) {
+        if (obj instanceof Map) return (Map<String, Object>) obj;
+        // AI may return rationalityCheck as [{label, result}] array, convert to key-value map
+        if (obj instanceof List list) {
+            Map<String, Object> result = new java.util.LinkedHashMap<>();
+            for (Object item : list) {
+                if (item instanceof Map<?,?> m) {
+                    Object key = m.get("label");
+                    Object val = m.get("result");
+                    if (key == null) key = m.get("field");
+                    if (key == null) key = m.get("name");
+                    if (key != null && val != null) {
+                        result.put(key.toString(), val.toString());
+                    }
+                }
+            }
+            return result.isEmpty() ? Map.of() : result;
+        }
+        return Map.of();
     }
 
     private String toJson(Object obj) {
