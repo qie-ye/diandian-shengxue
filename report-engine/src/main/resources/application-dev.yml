@@ -93,7 +93,7 @@ spring.devtools:
 # DeepSeek API Key (OpenAI 兼容格式, https://api.deepseek.com)
 agentscope:
   deepseek:
-    api-key: "sk-REPLACED"
+    api-key: ${DEEPSEEK_API_KEY:}
   openai:
-    api-key: "sk-REPLACED"
+    api-key: ${DEEPSEEK_API_KEY:}
     base-url: "https://api.deepseek.com"

@@ -630,7 +630,12 @@ public class ReportGenerationService {
         context.put("subjectType", request.getSubjectType());
         context.put("batch", request.getBatch());
         context.put("reportTitle", reportTitle);
-        context.put("gkInfoId", request.getStudentId());
+        if (request.getGkInfoId() != null) {
+            context.put("gkInfoId", request.getGkInfoId());
+        } else {
+            context.put("gkInfoId", request.getStudentId());
+            log.warn("[ReportGenerationService] gkInfoId未提供, 降级使用studentId: {}", request.getStudentId());
+        }
         context.put("student", java.util.Collections.emptyMap());
         context.put("scores", java.util.Collections.emptyList());
         return context;
@@ -732,8 +737,13 @@ public class ReportGenerationService {
     }
 
     private java.nio.file.Path desktopPath(String taskId, String ext) {
-        return java.nio.file.Path.of(System.getProperty("user.home"), "Desktop",
-            "report-" + taskId + ext);
+        String fallbackDir = System.getProperty("diandian.report.fallback-dir", "/opt/diandian/fallback");
+        try {
+            java.nio.file.Files.createDirectories(java.nio.file.Path.of(fallbackDir));
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] fallback目录创建失败: {}", fallbackDir, e);
+        }
+        return java.nio.file.Path.of(fallbackDir, "report-" + taskId + ext);
     }
 
     private void saveLocalFile(String taskId, String content, String ext, String label) {

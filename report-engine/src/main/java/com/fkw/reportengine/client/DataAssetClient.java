@@ -57,7 +57,14 @@ public class DataAssetClient {
             .retrieve()
             .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map<String, Object>>>() {})
             .doOnNext(this::validateApiVersion)
-            .map(resp -> resp != null && resp.getData() != null ? resp.getData() : Collections.<String, Object>emptyMap())
+            .map(resp -> {
+                if (resp == null || resp.getCode() != 0) {
+                    throw new DataAssetException("data-asset业务错误: view=" + dataView
+                        + ", code=" + (resp != null ? resp.getCode() : "null")
+                        + ", msg=" + (resp != null ? resp.getMessage() : ""));
+                }
+                return resp.getData() != null ? resp.getData() : Collections.<String, Object>emptyMap();
+            })
             .timeout(Duration.ofMillis(timeout), Mono.error(
                 new DataAssetException("data-asset查询超时: " + dataView)))
             .onErrorMap(e -> {

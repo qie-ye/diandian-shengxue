@@ -114,7 +114,7 @@ fkw:
 
 agentscope:
   deepseek:
-    api-key: ${DEEPSEEK_API_KEY:sk-REPLACED}
+    api-key: ${DEEPSEEK_API_KEY:}
 
 # 点点升学·报告引擎业务配置
 diandian:

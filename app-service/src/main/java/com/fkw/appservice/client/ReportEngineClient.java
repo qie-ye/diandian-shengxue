@@ -25,7 +25,7 @@ public class ReportEngineClient {
 
     public ReportEngineClient(WebClient.Builder builder,
             @Value("${fkw.services.report-engine.url:http://localhost:8082}") String baseUrl,
-            @Value("${diandian.internal.token:your-internal-token}") String internalToken) {
+            @Value("${fkw.internal.token:your-internal-token}") String internalToken) {
         this.webClient = builder
                 .baseUrl(baseUrl)
                 .filter((request, next) -> {

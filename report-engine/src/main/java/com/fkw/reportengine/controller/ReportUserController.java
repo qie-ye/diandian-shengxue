@@ -168,6 +168,8 @@ public class ReportUserController {
         private String subjectType;
         /** 批次: 本科批/专科批/提前批 */
         private String batch;
+        /** 考生信息ID（gk_my_aspiration.gk_info_id），与 studentId(user_id) 不同，数据服务必需 */
+        private Long gkInfoId;
     }
 
     @Data
