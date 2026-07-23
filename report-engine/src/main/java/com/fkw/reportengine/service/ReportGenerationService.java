@@ -707,6 +707,9 @@ public class ReportGenerationService {
                 template.getTemplateCode(), template.getHtmlContent(), dataContext);
         } catch (Exception e) {
             log.warn("[ReportGenerationService] FreeMarker渲染失败: {}", e.getMessage());
+            if (e.getCause() != null) {
+                log.warn("[ReportGenerationService] FreeMarker cause: {}", e.getCause().getMessage());
+            }
             return "<!DOCTYPE html><html><body><p>报告渲染失败，请检查数据完整性</p></body></html>";
         }
     }

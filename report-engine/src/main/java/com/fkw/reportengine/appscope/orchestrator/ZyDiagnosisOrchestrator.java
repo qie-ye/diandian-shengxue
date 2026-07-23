@@ -288,13 +288,6 @@ public class ZyDiagnosisOrchestrator {
         Map.entry("志愿梯度", "tierReasonable"), Map.entry("调剂情况", "noAdjustmentSelected")
     );
 
-    /** keyword→display text prefix mapping, used to normalize AI output format */
-    private static final Map<String, String> RATIONALITY_KEYWORD_PREFIX = Map.ofEntries(
-        Map.entry("subjectMatch", "匹配"), Map.entry("tierReasonable", "合理"),
-        Map.entry("lackSafeVolunteer", "安全"), Map.entry("noAdjustmentSelected", "已勾选"),
-        Map.entry("majorFocused", "聚焦"), Map.entry("tooConcentratedRegion", "分散")
-    );
-
     @SuppressWarnings("unchecked")
     static Map<String, Object> toMap(Object obj) {
         if (obj instanceof Map) {
@@ -319,11 +312,12 @@ public class ZyDiagnosisOrchestrator {
                     if (labelObj != null && val != null) {
                         String label = labelObj.toString();
                         String englishKey = RATIONALITY_KEY_MAP.getOrDefault(label, label);
-                        String prefix = RATIONALITY_KEYWORD_PREFIX.getOrDefault(englishKey, label);
                         String text = val.toString();
-                        // Normalize: ensure "关键词，说明" format expected by isOk() function
-                        if (!text.startsWith(prefix)) {
-                            text = prefix + "，" + text;
+                        // Normalize: AI uses "关键词。说明" format; isOk expects "关键词，说明"
+                        text = text.replaceFirst("。", "，");
+                        // Ensure keyword prefix matches: AI keyword is the expected positive keyword
+                        if (!text.startsWith(label)) {
+                            text = label + "，" + text;
                         }
                         result.put(englishKey, text);
                     }
