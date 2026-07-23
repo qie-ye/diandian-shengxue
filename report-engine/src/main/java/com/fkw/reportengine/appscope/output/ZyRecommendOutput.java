@@ -28,6 +28,15 @@ public record ZyRecommendOutput(
 
     public record ConclusionAdvice(
             String overallSummary,
-            String suggestions
-    ) {}
+            Object suggestions
+    ) {
+        public String getSuggestionsText() {
+            if (suggestions == null) return null;
+            if (suggestions instanceof String s) return s;
+            if (suggestions instanceof List<?> list) {
+                return String.join("；", list.stream().map(Object::toString).toList());
+            }
+            return suggestions.toString();
+        }
+    }
 }

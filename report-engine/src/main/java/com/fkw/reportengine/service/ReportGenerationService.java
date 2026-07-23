@@ -650,8 +650,14 @@ public class ReportGenerationService {
         if (trimmed.startsWith("[")) {
             return objectMapper.readValue(dsConfig, List.class);
         }
-        return objectMapper.readValue(dsConfig,
-            new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {});
+        if (trimmed.startsWith("{")) {
+            Map<String, Object> root = objectMapper.readValue(dsConfig, Map.class);
+            if (root.containsKey("sources")) {
+                return (List<Map<String, Object>>) root.get("sources");
+            }
+            return java.util.Collections.singletonList(root);
+        }
+        throw new IllegalArgumentException("无法解析 data_source_config, 必须以 [ 或 { 开头");
     }
 
     private List<Map<String, Object>> defaultDataSourceConfigs() {

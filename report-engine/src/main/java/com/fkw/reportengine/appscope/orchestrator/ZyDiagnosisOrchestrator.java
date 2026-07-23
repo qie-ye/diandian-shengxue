@@ -125,7 +125,16 @@ public class ZyDiagnosisOrchestrator {
                 }
                 ai.put("admissionTrendList", out.admissionTrendList());
                 ai.put("recommendedVolunteer", out.recommendedVolunteer());
-                ai.put("conclusionAdvice", out.conclusionAdvice());
+                // Normalize suggestions to String (AI may return array)
+                ZyRecommendOutput.ConclusionAdvice ca = out.conclusionAdvice();
+                if (ca != null && ca.getSuggestionsText() != null) {
+                    ai.put("conclusionAdvice", Map.of(
+                        "overallSummary", ca.overallSummary() != null ? ca.overallSummary() : "",
+                        "suggestions", ca.getSuggestionsText()
+                    ));
+                } else {
+                    ai.put("conclusionAdvice", out.conclusionAdvice());
+                }
                 meta.put("recommend", "OK");
                 log.info("[ZyDiagnosis] 3推荐总结完成");
             } catch (Exception e) {
@@ -268,20 +277,30 @@ public class ZyDiagnosisOrchestrator {
         return sb.toString();
     }
 
+    private static final Map<String, String> RATIONALITY_KEY_MAP = Map.ofEntries(
+        Map.entry("选科匹配", "subjectMatch"), Map.entry("梯度合理性", "tierReasonable"),
+        Map.entry("保底志愿", "lackSafeVolunteer"), Map.entry("服从调剂", "noAdjustmentSelected"),
+        Map.entry("专业聚焦度", "majorFocused"), Map.entry("地域分布", "tooConcentratedRegion"),
+        Map.entry("志愿梯度", "tierReasonable"), Map.entry("调剂情况", "noAdjustmentSelected")
+    );
+
     @SuppressWarnings("unchecked")
     static Map<String, Object> toMap(Object obj) {
         if (obj instanceof Map) return (Map<String, Object>) obj;
-        // AI may return rationalityCheck as [{label, result}] array, convert to key-value map
         if (obj instanceof List list) {
             Map<String, Object> result = new java.util.LinkedHashMap<>();
             for (Object item : list) {
                 if (item instanceof Map<?,?> m) {
-                    Object key = m.get("label");
+                    Object labelObj = m.get("label");
+                    if (labelObj == null) labelObj = m.get("field");
+                    if (labelObj == null) labelObj = m.get("name");
                     Object val = m.get("result");
-                    if (key == null) key = m.get("field");
-                    if (key == null) key = m.get("name");
-                    if (key != null && val != null) {
-                        result.put(key.toString(), val.toString());
+                    if (val == null) val = m.get("value");
+                    if (val == null) val = m.get("detail");
+                    if (labelObj != null && val != null) {
+                        String label = labelObj.toString();
+                        String englishKey = RATIONALITY_KEY_MAP.getOrDefault(label, label);
+                        result.put(englishKey, val.toString());
                     }
                 }
             }

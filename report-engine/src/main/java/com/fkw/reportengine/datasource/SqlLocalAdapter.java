@@ -127,7 +127,9 @@ public class SqlLocalAdapter implements DataSourceAdapter {
      */
     private boolean isSingleResultQuery(String sql) {
         String upper = sql.toUpperCase();
-        return upper.contains("LIMIT 1") || 
-               (upper.contains("COUNT(") || upper.contains("MAX(") || upper.contains("MIN("));
+        if (upper.contains("LIMIT 1")) return true;
+        boolean hasAggregate = upper.contains("COUNT(") || upper.contains("MAX(") || upper.contains("MIN(");
+        boolean hasGroupBy = upper.contains("GROUP BY");
+        return hasAggregate && !hasGroupBy;
     }
 }
