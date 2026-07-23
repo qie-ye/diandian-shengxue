@@ -57,7 +57,7 @@ public class DataAssetClient {
             .retrieve()
             .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map<String, Object>>>() {})
             .doOnNext(this::validateApiVersion)
-            .map(ApiResponse::getData)
+            .map(resp -> resp != null && resp.getData() != null ? resp.getData() : Collections.<String, Object>emptyMap())
             .timeout(Duration.ofMillis(timeout), Mono.error(
                 new DataAssetException("data-asset查询超时: " + dataView)))
             .onErrorMap(e -> {

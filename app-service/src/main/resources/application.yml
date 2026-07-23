@@ -35,7 +35,7 @@ spring:
 fkw:
   services:
     report-engine:
-      url: ${REPORT_ENGINE_URL:http://localhost:8082}
+      url: ${REPORT_ENGINE_URL:http://localhost:8081}
   internal:
     token: ${INTERNAL_TOKEN:your-internal-token}
 

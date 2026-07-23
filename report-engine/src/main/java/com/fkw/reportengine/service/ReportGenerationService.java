@@ -630,6 +630,7 @@ public class ReportGenerationService {
         context.put("subjectType", request.getSubjectType());
         context.put("batch", request.getBatch());
         context.put("reportTitle", reportTitle);
+        context.put("gkInfoId", request.getStudentId());
         context.put("student", java.util.Collections.emptyMap());
         context.put("scores", java.util.Collections.emptyList());
         return context;
