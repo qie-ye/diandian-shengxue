@@ -81,7 +81,11 @@ public class ZyDiagnosisOrchestrator {
                 Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r1");
                 ZyRationalityOutput out = parseOutput(result, ZyRationalityOutput.class);
                 ai.put("overallEvaluation", out.overallEvaluation());
-                ai.put("rationalityCheck", toMap(out.rationalityCheck()));
+                Object rawRc = out.rationalityCheck();
+                log.info("[ZyDiagnosis] rationalityCheck raw type={}, value={}", 
+                    rawRc != null ? rawRc.getClass().getSimpleName() : "null",
+                    rawRc instanceof Map ? ((Map<?,?>)rawRc).keySet() : rawRc);
+                ai.put("rationalityCheck", toMap(rawRc));
                 ai.put("batchInfo", toMap(out.batchInfo()));
                 ai.put("scoreRankAnalysis", toMap(out.scoreRankAnalysis()));
                 meta.put("rationality", "OK");
@@ -284,23 +288,44 @@ public class ZyDiagnosisOrchestrator {
         Map.entry("志愿梯度", "tierReasonable"), Map.entry("调剂情况", "noAdjustmentSelected")
     );
 
+    /** keyword→display text prefix mapping, used to normalize AI output format */
+    private static final Map<String, String> RATIONALITY_KEYWORD_PREFIX = Map.ofEntries(
+        Map.entry("subjectMatch", "匹配"), Map.entry("tierReasonable", "合理"),
+        Map.entry("lackSafeVolunteer", "安全"), Map.entry("noAdjustmentSelected", "已勾选"),
+        Map.entry("majorFocused", "聚焦"), Map.entry("tooConcentratedRegion", "分散")
+    );
+
     @SuppressWarnings("unchecked")
     static Map<String, Object> toMap(Object obj) {
-        if (obj instanceof Map) return (Map<String, Object>) obj;
+        if (obj instanceof Map) {
+            Map<String, Object> result = new java.util.LinkedHashMap<>();
+            for (var entry : ((Map<String, Object>) obj).entrySet()) {
+                String key = RATIONALITY_KEY_MAP.getOrDefault(entry.getKey(), entry.getKey());
+                result.put(key, entry.getValue());
+            }
+            return result;
+        }
         if (obj instanceof List list) {
             Map<String, Object> result = new java.util.LinkedHashMap<>();
             for (Object item : list) {
                 if (item instanceof Map<?,?> m) {
-                    Object labelObj = m.get("label");
+                    Object labelObj = m.get("keyword");
+                    if (labelObj == null) labelObj = m.get("label");
                     if (labelObj == null) labelObj = m.get("field");
                     if (labelObj == null) labelObj = m.get("name");
-                    Object val = m.get("result");
+                    Object val = m.get("detail");
+                    if (val == null) val = m.get("result");
                     if (val == null) val = m.get("value");
-                    if (val == null) val = m.get("detail");
                     if (labelObj != null && val != null) {
                         String label = labelObj.toString();
                         String englishKey = RATIONALITY_KEY_MAP.getOrDefault(label, label);
-                        result.put(englishKey, val.toString());
+                        String prefix = RATIONALITY_KEYWORD_PREFIX.getOrDefault(englishKey, label);
+                        String text = val.toString();
+                        // Normalize: ensure "关键词，说明" format expected by isOk() function
+                        if (!text.startsWith(prefix)) {
+                            text = prefix + "，" + text;
+                        }
+                        result.put(englishKey, text);
                     }
                 }
             }

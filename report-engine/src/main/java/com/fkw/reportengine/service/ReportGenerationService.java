@@ -498,8 +498,13 @@ public class ReportGenerationService {
                 Map<String, Object> aiData = parseAiJson(validated);
                 ctx.dataContext.put("ai", aiData);
 
-                String newHtml = renderHtml(ctx.template, ctx.dataContext);
-                ctx.html = newHtml;
+                try {
+                    String newHtml = renderHtml(ctx.template, ctx.dataContext);
+                    ctx.html = newHtml;
+                    log.info("[ReportGenerationService] taskId={} AI渲染成功, len={}", taskId, newHtml.length());
+                } catch (Exception re) {
+                    log.error("[ReportGenerationService] taskId={} AI渲染失败(已降级): {}", taskId, re.getMessage());
+                }
                 return Mono.just(true);
             });
     }
