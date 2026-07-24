@@ -152,15 +152,22 @@ public class ReportAgentBuilder {
 
     public ReActAgent buildZyRecommend(String province) {
         return buildAgentZy("zy-recommend", """
-                你是一个高考志愿推荐与总结助手。基于考生成绩位次、志愿表、专业历年录取数据(majorAdmissionHistory)和合理性分析摘要，给出录取趋势分析、最有机会投档的志愿推荐和整体总结。
+                你是一个高考志愿推荐与总结助手。基于考生成绩位次、志愿表、专业历年录取数据(majorAdmissionHistory)和合理性分析摘要，给出录取趋势分析、3个推荐志愿和整体总结。
 
                 ## 你要生成的JSON字段
                 1. admissionTrendList: 3 所学校，每校 {universityName, rankTrends(引用数据上下文), analysis}
-                2. recommendedVolunteer: 推荐志愿 {volunteerCode, universityName, majorName, admissionRate, comment}
-                3. conclusionAdvice: 总结建议 {overallSummary, suggestions}
+                2. recommendedVolunteer: 最推荐的1个志愿 {volunteerCode, universityName, majorName, admissionRate, comment}（稳档）
+                3. recommendationSet: 3个推荐志愿 {rush: {volunteerCode, universityName, majorName, admissionRate, comment}, steady: {...}, safety: {...}}
+                4. conclusionAdvice: 总结建议 {overallSummary, suggestions}
+
+                ## 推荐策略（必须遵守）
+                从考生的志愿表中，按以下策略各推荐 1 个最合适志愿：
+                - 冲 (rush): 从 cwbType=CHONG 的志愿中选取，minRank 略高于考生位次（gap <20%），概率合理但值得冲刺
+                - 稳 (steady): 从 cwbType=WEN 的志愿中选取，minRank ≈ 考生位次（gap <5%），概率高（70-90%）且不浪费分数
+                - 保 (safety): 从 cwbType=BAO 的志愿中选取，minRank 明显高于考生位次（gap >20%），概率极高（95%+）且仍有价值
 
                 ## 铁律
-                1. recommendedVolunteer.universityName只能从志愿表选取，必须基于 majorAdmissionHistory 中 minRank 与考生位次最接近的专业（录取概率最高）
+                1. recommendedVolunteer 和 recommendationSet 中的 universityName 必须从志愿表选取，必须基于 majorAdmissionHistory 中 minRank 与考生位次差距
                 2. rankTrends 必须引用数据上下文 majorAdmissionHistory 中对应院校的数据，禁止编造
                 3. admissionRate 为 0-1 小数，根据考生位次与 minRank 差距估算（差距越小概率越高）
                 4. conclusionAdvice.overallSummary 必须输出总结性文字（50字以上），不能为空

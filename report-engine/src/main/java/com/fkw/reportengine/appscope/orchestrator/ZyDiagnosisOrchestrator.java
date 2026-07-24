@@ -127,8 +127,19 @@ public class ZyDiagnosisOrchestrator {
                 if (!validateRecommendation(out.recommendedVolunteer(), aspList)) {
                     throw new RuntimeException("推荐院校不在志愿表中");
                 }
+                if (out.recommendationSet() != null) {
+                    if (!validateRecommendation(out.recommendationSet().rush(), aspList)
+                        || !validateRecommendation(out.recommendationSet().steady(), aspList)
+                        || !validateRecommendation(out.recommendationSet().safety(), aspList)) {
+                        log.warn("[ZyDiagnosis] 推荐志愿含非志愿表院校，已降级处理");
+                        ai.put("recommendationSet", Map.of());
+                    }
+                }
                 ai.put("admissionTrendList", out.admissionTrendList() != null ? out.admissionTrendList() : java.util.Collections.emptyList());
                 ai.put("recommendedVolunteer", out.recommendedVolunteer() != null ? out.recommendedVolunteer() : java.util.Collections.emptyMap());
+                if (out.recommendationSet() != null) {
+                    ai.put("recommendationSet", out.recommendationSet());
+                }
                 // Normalize suggestions to String (AI may return array)
                 ZyRecommendOutput.ConclusionAdvice ca = out.conclusionAdvice();
                 if (ca != null && ca.getSuggestionsText() != null) {

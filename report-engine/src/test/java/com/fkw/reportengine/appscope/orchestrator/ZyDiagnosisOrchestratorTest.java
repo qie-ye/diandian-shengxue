@@ -263,6 +263,7 @@ class ZyDiagnosisOrchestratorTest {
         ZyRecommendOutput badRec = new ZyRecommendOutput(
             List.of(),
             new ZyRecommendOutput.RecommendedVolunteer("999", "北京大学", "计算机", 0.8, "评论"),
+            null,
             new ZyRecommendOutput.ConclusionAdvice("总结", "建议")
         );
 
@@ -317,6 +318,7 @@ class ZyDiagnosisOrchestratorTest {
                 List.of(new ZyRecommendOutput.RankTrend(2024, 22000), new ZyRecommendOutput.RankTrend(2023, 23500)),
                 "呈上升趋势")),
             new ZyRecommendOutput.RecommendedVolunteer("201", "深圳大学", "计算机科学与技术", 0.72, "性价比高"),
+            null,
             new ZyRecommendOutput.ConclusionAdvice("填报策略合理", "保持梯度;增加省外院校")
         );
     }

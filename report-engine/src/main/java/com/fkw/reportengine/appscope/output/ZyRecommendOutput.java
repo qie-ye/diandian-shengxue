@@ -5,6 +5,7 @@ import java.util.List;
 public record ZyRecommendOutput(
         List<AdmissionTrend> admissionTrendList,
         RecommendedVolunteer recommendedVolunteer,
+        RecommendationSet recommendationSet,
         ConclusionAdvice conclusionAdvice
 ) {
     public record AdmissionTrend(
@@ -24,6 +25,12 @@ public record ZyRecommendOutput(
             String majorName,
             double admissionRate,
             String comment
+    ) {}
+
+    public record RecommendationSet(
+            RecommendedVolunteer rush,
+            RecommendedVolunteer steady,
+            RecommendedVolunteer safety
     ) {}
 
     public record ConclusionAdvice(
