@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -26,6 +27,8 @@ import java.util.Set;
  */
 @Component
 @Order(2)
+@ConditionalOnProperty(name = "diandian.security.internal-token-filter-enabled",
+                       havingValue = "true", matchIfMissing = true)
 public class InternalTokenFilter implements Filter {
 
     private static final Logger log = LoggerFactory.getLogger(InternalTokenFilter.class);

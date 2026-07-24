@@ -262,6 +262,49 @@ public class ReportGenerationService {
     }
 
     /**
+     * 获取 PDF 字节数组 (供 app-service 代理下载)
+     * 从任务状态中提取 objectKey → MinIO 下载
+     */
+    public byte[] getPdfBytes(String taskId) {
+        ReportUserController.TaskStatus status = getTaskStatus(taskId);
+        if (status == null) {
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(),
+                "任务不存在: " + taskId);
+        }
+
+        String pdfUrl = status.getPdfUrl();
+        if (pdfUrl == null || pdfUrl.isEmpty()) {
+            throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(),
+                "PDF尚未生成或已过期");
+        }
+
+        // 提取 objectKey: URL 格式 → http://{endpoint}/{bucket}/{objectKey}
+        if (pdfUrl.startsWith("/fallback/")) {
+            throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(),
+                "PDF存储降级，无法下载");
+        }
+
+        if (fileStorageService == null) {
+            throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(),
+                "文件存储服务不可用");
+        }
+
+        // 从 URL 中提取 objectKey (去除 endpoint 和 bucket 前缀)
+        String endpoint = reportProperties.getMinio().getEndpoint();
+        String bucket = reportProperties.getMinio().getBucket();
+        String prefix = endpoint + "/" + bucket + "/";
+        String objectKey;
+        if (pdfUrl.startsWith(prefix)) {
+            objectKey = pdfUrl.substring(prefix.length());
+        } else {
+            // 尝试兼容 CDN URL 或无 bucket 前缀的 URL
+            objectKey = pdfUrl.substring(pdfUrl.lastIndexOf("/") + 1);
+        }
+
+        return fileStorageService.downloadObject(objectKey);
+    }
+
+    /**
      * 提交用户评分
      */
     public void submitRating(String taskId, Integer rating) {

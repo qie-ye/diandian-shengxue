@@ -4,6 +4,7 @@ import com.fkw.reportengine.config.ReportProperties;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
+import io.minio.GetObjectArgs;
 import io.minio.http.Method;
 import io.minio.errors.*;
 import lombok.extern.slf4j.Slf4j;
@@ -12,6 +13,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
@@ -147,6 +149,38 @@ public class FileStorageService {
         } catch (Exception e) {
             log.error("[FileStorageService] 获取预签名URL失败: objectKey={}, error={}", objectKey, e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 从 MinIO 下载对象字节 (用于服务端代理下载)
+     *
+     * @param objectKey 对象键
+     * @return 对象字节数组
+     */
+    public byte[] downloadObject(String objectKey) {
+        if (objectKey == null || objectKey.isEmpty()) {
+            throw new IllegalArgumentException("objectKey is empty");
+        }
+        ReportProperties.MinioConfig mc = reportProperties.getMinio();
+        try (var stream = minioClient.getObject(
+                GetObjectArgs.builder()
+                    .bucket(mc.getBucket())
+                    .object(objectKey)
+                    .build());
+             var baos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = stream.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+            log.info("[FileStorageService] 下载对象成功: objectKey={}, size={}bytes",
+                objectKey, baos.size());
+            return baos.toByteArray();
+        } catch (Exception e) {
+            log.error("[FileStorageService] 下载对象失败: objectKey={}, error={}",
+                objectKey, e.getMessage());
+            throw new RuntimeException("Failed to download object: " + objectKey, e);
         }
     }
 

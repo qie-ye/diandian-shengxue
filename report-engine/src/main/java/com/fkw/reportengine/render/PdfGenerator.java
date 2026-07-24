@@ -45,7 +45,8 @@ public class PdfGenerator {
         try {
             ClassPathResource r = new ClassPathResource(classpath);
             if (!r.exists()) return null;
-            File f = File.createTempFile(classpath.replace("/","_"), ".tmp");
+            String ext = classpath.substring(classpath.lastIndexOf('.'));
+            File f = File.createTempFile("font_", ext);
             f.deleteOnExit();
             try (InputStream in = r.getInputStream()) {
                 Files.copy(in, f.toPath(), StandardCopyOption.REPLACE_EXISTING);
@@ -62,18 +63,24 @@ public class PdfGenerator {
         long start = System.currentTimeMillis();
         log.info("[PdfGenerator] 开始生成PDF, HTML长度={} chars", html != null ? html.length() : 0);
         try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
+
+            // 修复非自闭合标签，兼容 OpenHTMLToPDF 严格 XML 解析
+            if (html != null) {
+                html = html.replaceAll("<br\\s*>", "<br/>")
+                           .replaceAll("<hr\\s*>", "<hr/>")
+                           .replaceAll("<img\\s+([^>]*[^/])>", "<img $1/>");
+            }
+
             PdfRendererBuilder builder = new PdfRendererBuilder();
             builder.withHtmlContent(html, ".");
             builder.useFastMode();
-            if (fontRegular != null) {
+            if (fontRegular != null && fontBold != null) {
                 builder.useFont(fontRegular, "Source Han Sans SC");
+                builder.useFont(fontBold, "Source Han Sans SC");
                 log.info("[PdfGenerator] 使用思源黑体");
-                if (fontBold != null) {
-                    builder.useFont(fontBold, "Source Han Sans SC");
-                }
             } else if (fontFile != null && fontFile.exists()) {
-                log.info("[PdfGenerator] 降级为SimSun: {}", fontFile.getAbsolutePath());
                 builder.useFont(fontFile, "SimSun");
+                log.info("[PdfGenerator] 降级为SimSun");
             } else {
                 log.warn("[PdfGenerator] 无可用中文字体");
             }

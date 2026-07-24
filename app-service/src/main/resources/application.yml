@@ -39,6 +39,10 @@ fkw:
   internal:
     token: ${INTERNAL_TOKEN:your-internal-token}
 
+diandian:
+  security:
+    internal-token-filter-enabled: false
+
 ---
 spring:
   config:

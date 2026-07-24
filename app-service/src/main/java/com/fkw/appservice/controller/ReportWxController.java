@@ -9,6 +9,8 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
@@ -34,6 +36,7 @@ public class ReportWxController {
         engineReq.setProvince(req.getProvince());
         engineReq.setSubjectType(req.getSubjectType());
         engineReq.setBatch(req.getBatch());
+        engineReq.setGkInfoId(req.getGkInfoId());
         return reportEngineClient.submitGenerate(engineReq);
     }
 
@@ -47,9 +50,20 @@ public class ReportWxController {
         return reportEngineClient.queryProgress(taskId);
     }
 
-    @GetMapping("/download/{fileId}")
+    @GetMapping("/download/url/{fileId}")
     public Mono<ApiResponse<String>> getPdfUrl(@PathVariable String fileId) {
         return reportEngineClient.getPdfUrl(fileId);
+    }
+
+    @GetMapping("/download/{taskId}")
+    public Mono<ResponseEntity<byte[]>> downloadPdf(@PathVariable String taskId) {
+        return reportEngineClient.downloadPdf(taskId)
+            .map(bytes -> ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header("Content-Disposition", "inline; filename=\"report.pdf\"")
+                .body(bytes))
+            .onErrorResume(e -> Mono.just(
+                ResponseEntity.status(404).build()));
     }
 
     @PostMapping("/rate")
@@ -90,6 +104,7 @@ public class ReportWxController {
         private Long studentId;
         @NotNull
         private Long userId;
+        private Long gkInfoId;
         @Min(1)
         private Integer level = 1;
         private String province;

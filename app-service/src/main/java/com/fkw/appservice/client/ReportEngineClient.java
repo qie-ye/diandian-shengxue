@@ -48,6 +48,7 @@ public class ReportEngineClient {
                         "templateCode", req.getTemplateCode(),
                         "studentId", req.getStudentId(),
                         "userId", req.getUserId(),
+                        "gkInfoId", req.getGkInfoId(),
                         "level", req.getLevel() != null ? req.getLevel() : 1,
                         "province", req.getProvince(),
                         "subjectType", req.getSubjectType(),
@@ -86,6 +87,24 @@ public class ReportEngineClient {
                 .timeout(READ_TIMEOUT)
                 .doOnError(e -> log.error("[ReportEngine] PDF下载失败: fileId={}, error={}",
                         fileId, e.getMessage()));
+    }
+
+    /** 下载 PDF 字节流 (代理给小程序) */
+    public Mono<byte[]> downloadPdf(String taskId) {
+        return webClient.get()
+            .uri("/api/report/download/{taskId}", taskId)
+            .exchangeToMono(response -> {
+                if (response.statusCode().is2xxSuccessful()) {
+                    return response.bodyToMono(byte[].class);
+                } else {
+                    return response.bodyToMono(String.class)
+                        .flatMap(body -> Mono.error(new RuntimeException(
+                            "PDF download failed: " + body)));
+                }
+            })
+            .timeout(Duration.ofSeconds(30))
+            .doOnError(e -> log.error("[ReportEngine] PDF下载失败: taskId={}, error={}",
+                taskId, e.getMessage()));
     }
 
     public Mono<ApiResponse<Void>> submitRating(String taskId, int rating) {
@@ -143,6 +162,7 @@ public class ReportEngineClient {
         private String templateCode;
         private Long studentId;
         private Long userId;
+        private Long gkInfoId;
         private Integer level;
         private String province;
         private String subjectType;

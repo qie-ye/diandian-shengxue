@@ -1,5 +1,6 @@
 package com.fkw.reportengine.controller;
 
+import com.fkw.common.ApiException;
 import com.fkw.common.ApiResponse;
 import com.fkw.reportengine.service.ReportGenerationService;
 import com.fkw.reportengine.service.TemplateService;
@@ -10,6 +11,9 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.validation.Valid;
@@ -17,6 +21,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 报告用户端接口
@@ -81,6 +86,25 @@ public class ReportUserController {
     public ApiResponse<String> getPdfUrl(@Parameter(description = "文件ID(objectKey)") @PathVariable String fileId) {
         String url = reportGenerationService.getPdfUrl(fileId);
         return ApiResponse.success(url);
+    }
+
+    /**
+     * 获取 PDF 文件字节 (供 app-service 代理下载给小程序)
+     * GET /api/report/download/{taskId}
+     */
+    @GetMapping("/download/{taskId}")
+    public ResponseEntity<?> downloadPdf(@PathVariable String taskId) {
+        try {
+            byte[] pdfBytes = reportGenerationService.getPdfBytes(taskId);
+            return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header("Content-Disposition", "inline; filename=\"report-" + taskId + ".pdf\"")
+                .body(pdfBytes);
+        } catch (ApiException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("code", e.getCode(), "message", e.getMessage()));
+        }
     }
 
     /**
