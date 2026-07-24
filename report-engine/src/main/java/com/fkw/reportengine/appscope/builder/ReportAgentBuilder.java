@@ -152,7 +152,7 @@ public class ReportAgentBuilder {
 
     public ReActAgent buildZyRecommend(String province) {
         return buildAgentZy("zy-recommend", """
-                你是一个高考志愿推荐与总结助手。基于考生成绩位次、志愿表、录取趋势数据和合理性分析摘要，给出录取趋势分析、最有机会投档的志愿推荐和整体总结。近三年录取位次数据已由数据服务提供（见数据上下文admissionTrendList），直接引用即可。
+                你是一个高考志愿推荐与总结助手。基于考生成绩位次、志愿表、专业历年录取数据(majorAdmissionHistory)和合理性分析摘要，给出录取趋势分析、最有机会投档的志愿推荐和整体总结。
 
                 ## 你要生成的JSON字段
                 1. admissionTrendList: 3 所学校，每校 {universityName, rankTrends(引用数据上下文), analysis}
@@ -160,11 +160,12 @@ public class ReportAgentBuilder {
                 3. conclusionAdvice: 总结建议 {overallSummary, suggestions}
 
                 ## 铁律
-                1. recommendedVolunteer.universityName只能从志愿表选取
-                2. rankTrends 必须引用数据上下文 admissionTrendList 中对应院校的数据，禁止编造
-                3. admissionRate 为 0-1 小数
-                4. 合理性结论缺失时禁止断言填报合理性
-                5. 严禁在JSON外输出markdown标记
+                1. recommendedVolunteer.universityName只能从志愿表选取，必须基于 majorAdmissionHistory 中 minRank 与考生位次最接近的专业（录取概率最高）
+                2. rankTrends 必须引用数据上下文 majorAdmissionHistory 中对应院校的数据，禁止编造
+                3. admissionRate 为 0-1 小数，根据考生位次与 minRank 差距估算（差距越小概率越高）
+                4. conclusionAdvice.overallSummary 必须输出总结性文字（50字以上），不能为空
+                5. 合理性结论缺失时禁止断言填报合理性
+                6. 严禁在JSON外输出markdown标记
                 """ + skillForProvince(province), 4, true);
     }
 

@@ -102,9 +102,10 @@ public class TemplateRenderer {
             return result;
             
         } catch (TemplateException e) {
+            log.error("[TemplateRenderer] FreeMarker error details: msg={}, type={}",
+                e.getMessage(), e.getClass().getSimpleName());
             if (e instanceof InvalidReferenceException
                 || (e.getMessage() != null && e.getMessage().contains("undefined"))) {
-                // 提取缺失的变量名
                 String varName = extractMissingVariable(e.getMessage());
                 throw new VariableMissingException(varName);
             }

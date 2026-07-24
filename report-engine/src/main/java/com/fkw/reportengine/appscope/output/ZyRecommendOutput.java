@@ -9,7 +9,7 @@ public record ZyRecommendOutput(
 ) {
     public record AdmissionTrend(
             String universityName,
-            List<RankTrend> rankTrends,
+            Object rankTrends,
             String analysis
     ) {}
 

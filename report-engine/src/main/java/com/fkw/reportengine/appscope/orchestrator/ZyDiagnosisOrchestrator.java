@@ -127,8 +127,8 @@ public class ZyDiagnosisOrchestrator {
                 if (!validateRecommendation(out.recommendedVolunteer(), aspList)) {
                     throw new RuntimeException("推荐院校不在志愿表中");
                 }
-                ai.put("admissionTrendList", out.admissionTrendList());
-                ai.put("recommendedVolunteer", out.recommendedVolunteer());
+                ai.put("admissionTrendList", out.admissionTrendList() != null ? out.admissionTrendList() : java.util.Collections.emptyList());
+                ai.put("recommendedVolunteer", out.recommendedVolunteer() != null ? out.recommendedVolunteer() : java.util.Collections.emptyMap());
                 // Normalize suggestions to String (AI may return array)
                 ZyRecommendOutput.ConclusionAdvice ca = out.conclusionAdvice();
                 if (ca != null && ca.getSuggestionsText() != null) {
@@ -137,7 +137,7 @@ public class ZyDiagnosisOrchestrator {
                         "suggestions", ca.getSuggestionsText()
                     ));
                 } else {
-                    ai.put("conclusionAdvice", out.conclusionAdvice());
+                    ai.put("conclusionAdvice", Map.of("overallSummary", "", "suggestions", ""));
                 }
                 meta.put("recommend", "OK");
                 log.info("[ZyDiagnosis] 3推荐总结完成");
@@ -172,6 +172,7 @@ public class ZyDiagnosisOrchestrator {
             throw new RuntimeException("Agent返回空");
         }
         String content = result.getTextContent().trim();
+        log.info("[ZyDiagnosis] Agent原始输出: {}", content.length() > 500 ? content.substring(0, 500) + "..." : content);
         // 剥离 markdown 代码块包裹 (```json ... ```)
         content = stripMarkdownFence(content);
         try {
@@ -247,10 +248,11 @@ public class ZyDiagnosisOrchestrator {
         StringBuilder sb = new StringBuilder();
         sb.append("## 考生信息\n```json\n").append(toJson(ctx.get("student"))).append("\n```\n");
         sb.append("## 志愿表(全量)\n").append(serializeAspirations(aspList));
-        // 新增: 录取趋势数据注入 (数据服务提供)
-        Object admissionData = ctx.get("admissionTrendList");
-        if (admissionData != null) {
-            sb.append("\n## 院校录取趋势数据(引用)\n```json\n").append(toJson(admissionData)).append("\n```\n");
+        // 新增: 专业历年录取数据注入 (数据服务 major_admission_history)
+        Object admissionHistory = ctx.get("majorAdmissionHistory");
+        if (admissionHistory != null) {
+            sb.append("\n## 专业历年录取数据(引用)\n```json\n").append(toJson(admissionHistory)).append("\n```\n");
+            sb.append("\n**重要**: 基于上述历史录取数据（planNum/minRank/minScore），从中选取minRank与考生位次最接近的专业作为推荐志愿（录取概率最高），并给出基于历史趋势的录取概率（admissionRate为0-1小数）。\n");
         }
         if ("OK".equals(meta.get("rationality"))) {
             Object rc = ai.get("rationalityCheck");
