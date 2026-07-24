@@ -186,10 +186,20 @@ public class ZyDiagnosisOrchestrator {
         log.info("[ZyDiagnosis] Agent原始输出: {}", content.length() > 500 ? content.substring(0, 500) + "..." : content);
         // 剥离 markdown 代码块包裹 (```json ... ```)
         content = stripMarkdownFence(content);
+        // 清理 JSON 中的非法控制字符 (DeepSeek 有时在字符串值中插入裸换行)
+        content = sanitizeJsonContent(content);
         try {
             return objectMapper.readValue(content, clazz);
         } catch (Exception e) {
-            log.warn("[ZyDiagnosis] JSON解析失败, 尝试提取: {}", e.getMessage());
+            log.warn("[ZyDiagnosis] JSON解析失败, 尝试手动提取overallEvaluation: {}", e.getMessage());
+            // 尝试从 raw JSON 手动提取 overallEvaluation
+            String evalText = extractField(content, "overallEvaluation");
+            if (evalText != null) {
+                @SuppressWarnings("unchecked")
+                T parsed = (T) new ZyRationalityOutput(evalText, java.util.Collections.emptyMap(),
+                    java.util.Collections.emptyMap(), java.util.Collections.emptyMap());
+                return parsed;
+            }
             int start = content.indexOf("{");
             int end = content.lastIndexOf("}") + 1;
             if (start >= 0 && end > start) {
@@ -206,13 +216,65 @@ public class ZyDiagnosisOrchestrator {
         }
     }
 
+    /** 从 raw JSON 手动提取指定字段的字符串值 */
+    private String extractField(String json, String fieldName) {
+        String key = "\"" + fieldName + "\":\"";
+        int start = json.indexOf(key);
+        if (start < 0) return null;
+        start += key.length();
+        StringBuilder sb = new StringBuilder();
+        boolean inEscape = false;
+        for (int i = start; i < json.length(); i++) {
+            char ch = json.charAt(i);
+            if (inEscape) {
+                sb.append(ch);
+                inEscape = false;
+            } else if (ch == '\\') {
+                inEscape = true;
+            } else if (ch == '"') {
+                return sb.toString();
+            } else {
+                sb.append(ch);
+            }
+        }
+        return null;
+    }
+
     /** 剥离 AI 输出中的 markdown 代码块 (```json ... ``` 或 ``` ... ```) */
     private String stripMarkdownFence(String content) {
-        // 去除开头的 ```json 或 ```
         content = content.replaceAll("^```(?:json)?\\s*\\n?", "");
-        // 去除结尾的 ```
         content = content.replaceAll("\\n?\\s*```\\s*$", "");
         return content.trim();
+    }
+
+    /** 清理 JSON 中的非法控制字符，防止 Jackson 解析失败 (仅处理字符串内部) */
+    private String sanitizeJsonContent(String content) {
+        StringBuilder sb = new StringBuilder();
+        boolean inString = false;
+        for (int i = 0; i < content.length(); i++) {
+            char ch = content.charAt(i);
+            if (ch == '"' && (i == 0 || content.charAt(i - 1) != '\\')) {
+                inString = !inString;
+                sb.append(ch);
+            } else if (inString && ch == '\\' && i + 1 < content.length()) {
+                char next = content.charAt(i + 1);
+                if (next == '"' || next == '\\' || next == '/' || next == 'b'
+                    || next == 'f' || next == 'n' || next == 'r' || next == 't' || next == 'u') {
+                    sb.append(ch).append(next);
+                    i++;
+                } else {
+                    sb.append('\\').append('\\');
+                }
+            } else if (inString && Character.isISOControl(ch) && ch != 32) {
+                if (ch == '\n') sb.append("\\n");
+                else if (ch == '\r') sb.append("\\r");
+                else if (ch == '\t') sb.append("\\t");
+                else sb.append(String.format("\\u%04x", (int) ch));
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
     }
 
     private boolean validateRecommendation(ZyRecommendOutput.RecommendedVolunteer rec,
