@@ -189,6 +189,13 @@
             <artifactId>jackson-datatype-jsr310</artifactId>
         </dependency>
 
+        <!-- json-repair: LLM JSON修复 -->
+        <dependency>
+            <groupId>io.github.haibiiin</groupId>
+            <artifactId>json-repair</artifactId>
+            <version>0.4.0</version>
+        </dependency>
+
         <!-- Lombok -->
         <dependency>
             <groupId>org.projectlombok</groupId>

@@ -11,6 +11,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
+import io.github.haibiiin.json.repair.JSONRepair;
+import io.github.haibiiin.json.repair.JSONRepairConfig;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -182,99 +184,18 @@ public class ZyDiagnosisOrchestrator {
         if (result == null || result.getTextContent() == null) {
             throw new RuntimeException("Agent返回空");
         }
-        String content = result.getTextContent().trim();
-        log.info("[ZyDiagnosis] Agent原始输出: {}", content.length() > 500 ? content.substring(0, 500) + "..." : content);
-        // 剥离 markdown 代码块包裹 (```json ... ```)
-        content = stripMarkdownFence(content);
-        // 清理 JSON 中的非法控制字符 (DeepSeek 有时在字符串值中插入裸换行)
-        content = sanitizeJsonContent(content);
+        String raw = result.getTextContent().trim();
+        log.info("[ZyDiagnosis] Agent原始输出: {}", raw.length() > 500 ? raw.substring(0, 500) + "..." : raw);
+        // 使用 json-repair 自动修复 LLM 生成的异常 JSON（markdown包裹/裸换行/非法转义/缺引号等）
+        JSONRepairConfig config = new JSONRepairConfig();
+        config.enableExtractJSON();
+        String repaired = new JSONRepair(config).handle(raw);
         try {
-            return objectMapper.readValue(content, clazz);
+            return objectMapper.readValue(repaired, clazz);
         } catch (Exception e) {
-            log.warn("[ZyDiagnosis] JSON解析失败, 尝试手动提取overallEvaluation: {}", e.getMessage());
-            // 尝试从 raw JSON 手动提取 overallEvaluation
-            String evalText = extractField(content, "overallEvaluation");
-            if (evalText != null) {
-                @SuppressWarnings("unchecked")
-                T parsed = (T) new ZyRationalityOutput(evalText, java.util.Collections.emptyMap(),
-                    java.util.Collections.emptyMap(), java.util.Collections.emptyMap());
-                return parsed;
-            }
-            int start = content.indexOf("{");
-            int end = content.lastIndexOf("}") + 1;
-            if (start >= 0 && end > start) {
-                String extracted = content.substring(start, end);
-                try {
-                    return objectMapper.readValue(extracted, clazz);
-                } catch (Exception e2) {
-                    log.warn("[ZyDiagnosis] 二次解析失败, 使用空fallback: {}", e2.getMessage());
-                    return objectMapper.readValue("{}", clazz);
-                }
-            }
-            log.warn("[ZyDiagnosis] 无法提取JSON, 使用空fallback");
+            log.warn("[ZyDiagnosis] JSON修复后仍解析失败({}), 使用空fallback: {}", clazz.getSimpleName(), e.getMessage());
             return objectMapper.readValue("{}", clazz);
         }
-    }
-
-    /** 从 raw JSON 手动提取指定字段的字符串值 */
-    private String extractField(String json, String fieldName) {
-        String key = "\"" + fieldName + "\":\"";
-        int start = json.indexOf(key);
-        if (start < 0) return null;
-        start += key.length();
-        StringBuilder sb = new StringBuilder();
-        boolean inEscape = false;
-        for (int i = start; i < json.length(); i++) {
-            char ch = json.charAt(i);
-            if (inEscape) {
-                sb.append(ch);
-                inEscape = false;
-            } else if (ch == '\\') {
-                inEscape = true;
-            } else if (ch == '"') {
-                return sb.toString();
-            } else {
-                sb.append(ch);
-            }
-        }
-        return null;
-    }
-
-    /** 剥离 AI 输出中的 markdown 代码块 (```json ... ``` 或 ``` ... ```) */
-    private String stripMarkdownFence(String content) {
-        content = content.replaceAll("^```(?:json)?\\s*\\n?", "");
-        content = content.replaceAll("\\n?\\s*```\\s*$", "");
-        return content.trim();
-    }
-
-    /** 清理 JSON 中的非法控制字符，防止 Jackson 解析失败 (仅处理字符串内部) */
-    private String sanitizeJsonContent(String content) {
-        StringBuilder sb = new StringBuilder();
-        boolean inString = false;
-        for (int i = 0; i < content.length(); i++) {
-            char ch = content.charAt(i);
-            if (ch == '"' && (i == 0 || content.charAt(i - 1) != '\\')) {
-                inString = !inString;
-                sb.append(ch);
-            } else if (inString && ch == '\\' && i + 1 < content.length()) {
-                char next = content.charAt(i + 1);
-                if (next == '"' || next == '\\' || next == '/' || next == 'b'
-                    || next == 'f' || next == 'n' || next == 'r' || next == 't' || next == 'u') {
-                    sb.append(ch).append(next);
-                    i++;
-                } else {
-                    sb.append('\\').append('\\');
-                }
-            } else if (inString && Character.isISOControl(ch) && ch != 32) {
-                if (ch == '\n') sb.append("\\n");
-                else if (ch == '\r') sb.append("\\r");
-                else if (ch == '\t') sb.append("\\t");
-                else sb.append(String.format("\\u%04x", (int) ch));
-            } else {
-                sb.append(ch);
-            }
-        }
-        return sb.toString();
     }
 
     private boolean validateRecommendation(ZyRecommendOutput.RecommendedVolunteer rec,
@@ -377,13 +298,19 @@ public class ZyDiagnosisOrchestrator {
             Map<String, Object> result = new java.util.LinkedHashMap<>();
             for (Object item : list) {
                 if (item instanceof Map<?,?> m) {
-                    Object labelObj = m.get("keyword");
+                    Object labelObj = m.get("key");
+                    if (labelObj == null) labelObj = m.get("keyword");
                     if (labelObj == null) labelObj = m.get("label");
                     if (labelObj == null) labelObj = m.get("field");
                     if (labelObj == null) labelObj = m.get("name");
                     Object val = m.get("detail");
                     if (val == null) val = m.get("result");
                     if (val == null) val = m.get("value");
+                    // nativeStructuredOutput 格式: {key, value, detail} — 拼接 "value，detail"
+                    Object shortVal = m.get("value");
+                    if (shortVal != null && val != null && val != shortVal) {
+                        val = shortVal.toString() + "，" + val.toString();
+                    }
                     if (labelObj != null && val != null) {
                         String label = labelObj.toString();
                         String englishKey = RATIONALITY_KEY_MAP.getOrDefault(label, label);

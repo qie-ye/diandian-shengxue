@@ -52,6 +52,7 @@ public class AgentScopeConfig {
                 .baseUrl("https://api.deepseek.com/v1")
                 .modelName("deepseek-chat")
                 .stream(false)
+                .nativeStructuredOutput(true)
                 .formatter(new DeepSeekFormatter())
                 .build();
     }
