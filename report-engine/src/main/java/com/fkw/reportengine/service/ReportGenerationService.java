@@ -716,6 +716,10 @@ public class ReportGenerationService {
         );
     }
 
+    private static final Set<String> PROTECTED_KEYS = Set.of(
+        "studentId", "userId", "level", "province", "subjectType",
+        "batch", "reportTitle", "gkInfoId", "templateCode");
+
     /**
      * 安全执行单个数据源适配器（做空检查防止NPE）
      */
@@ -732,7 +736,7 @@ public class ReportGenerationService {
                 .block(Duration.ofSeconds(5));
             if (result != null) {
                 result.forEach((k, v) -> {
-                    if (!context.containsKey(k) || context.get(k) == null) {
+                    if (!PROTECTED_KEYS.contains(k) || context.get(k) == null) {
                         context.put(k, v);
                     }
                 });
