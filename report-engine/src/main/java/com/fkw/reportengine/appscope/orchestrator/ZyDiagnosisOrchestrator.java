@@ -319,10 +319,6 @@ public class ZyDiagnosisOrchestrator {
                         String text = val.toString();
                         // Normalize: AI uses "关键词。说明" format; isOk expects "关键词，说明"
                         text = text.replaceFirst("。", "，");
-                        // Ensure keyword prefix matches: AI keyword is the expected positive keyword
-                        if (!text.startsWith(label)) {
-                            text = label + "，" + text;
-                        }
                         result.put(englishKey, text);
                     }
                 }

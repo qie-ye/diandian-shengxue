@@ -66,6 +66,12 @@ public class SqlLocalAdapter implements DataSourceAdapter {
         try {
             String namedSql = convertToNamedParameters(sql);
             Map<String, Object> queryParams = extractParams(sql, params);
+            if (queryParams.containsKey("province")) {
+                Object pv = queryParams.get("province");
+                log.info("[SQL_LOCAL] province diagnostic: value={}, type={}, hex={}",
+                    pv, pv != null ? pv.getClass().getSimpleName() : "null",
+                    pv != null ? bytesToHex(pv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) : "null");
+            }
             log.info("[SQL_LOCAL] 执行SQL: {}, params={}", namedSql, queryParams);
 
             Object result = isSingleResultQuery(namedSql)
@@ -78,6 +84,13 @@ public class SqlLocalAdapter implements DataSourceAdapter {
             log.error("[SQL_LOCAL] SQL执行失败: sql={}, error={}", sql, e.getMessage());
             throw new DataSourceExecuteException("SQL_LOCAL", "SQL执行失败: " + e.getMessage());
         }
+    }
+
+    private String bytesToHex(byte[] bytes) {
+        if (bytes == null) return "null";
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) sb.append(String.format("%02X ", b));
+        return sb.toString().trim();
     }
 
     private Map<String, Object> executeSingleQuery(String sql, Map<String, Object> params) {
