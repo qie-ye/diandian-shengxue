@@ -731,7 +731,11 @@ public class ReportGenerationService {
         Map<String, Object> result = adapter.fetch(innerConfig, context)
                 .block(Duration.ofSeconds(5));
             if (result != null) {
-                context.putAll(result);
+                result.forEach((k, v) -> {
+                    if (!context.containsKey(k) || context.get(k) == null) {
+                        context.put(k, v);
+                    }
+                });
             }
         } catch (Exception e) {
             log.warn("[ReportGenerationService] 适配器执行失败(降级跳过): type={}, error={}", type, e.getMessage());
