@@ -16,10 +16,10 @@ spring:
     enabled: false
 
   datasource:
-    url: jdbc:mysql://${DB_HOST:8.130.162.12}:${DB_PORT:3306}/${DB_NAME:fkw_ava}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
-    username: ${DB_USER:root}
-    password: ${DB_PASSWORD:your-db-password}
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:h2:mem:diandian;DB_CLOSE_DELAY=-1;MODE=MySQL;DATABASE_TO_LOWER=TRUE
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2
@@ -27,6 +27,11 @@ spring:
       idle-timeout: 120000
       max-lifetime: 240000
       keepalive-time: 60000
+
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
 
   # 开发模式: 关闭模板缓存, 修改立即生效
   freemarker:
@@ -37,16 +42,12 @@ spring:
   # JPA: 打印SQL语句
   jpa:
     show-sql: true
+    hibernate:
+      ddl-auto: update
     properties:
       hibernate:
         format_sql: true
-
-  # H2内存数据库 (可选, 不想连MySQL时启用)
-  # datasource:
-  #   url: jdbc:h2:mem:diandian;DB_CLOSE_DELAY=-1;MODE=MySQL
-  #   username: sa
-  #   password:
-  #   driver-class-name: org.h2.Driver
+        dialect: org.hibernate.dialect.H2Dialect
 
 # Actuator: 开发时暴露更多端点
 diandian:
@@ -92,6 +93,7 @@ spring.devtools:
 
 # DeepSeek API Key (OpenAI 兼容格式, https://api.deepseek.com)
 agentscope:
+  enabled: false
   deepseek:
     api-key: ${DEEPSEEK_API_KEY:}
   openai:

@@ -14,6 +14,7 @@ import io.agentscope.core.message.UserMessage;
 import io.github.haibiiin.json.repair.JSONRepair;
 import io.github.haibiiin.json.repair.JSONRepairConfig;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -30,6 +31,7 @@ import java.util.*;
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = "agentscope.enabled", havingValue = "true", matchIfMissing = false)
 public class ZyDiagnosisOrchestrator {
 
     private final ReportAgentBuilder agentBuilder;
