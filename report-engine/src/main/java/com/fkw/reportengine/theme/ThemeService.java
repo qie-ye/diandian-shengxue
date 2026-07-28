@@ -28,14 +28,12 @@ public class ThemeService {
 
     private final TemplateRepository templateRepository;
     private final StringRedisTemplate redisTemplate;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public ThemeService(TemplateRepository templateRepository,
-                       StringRedisTemplate redisTemplate,
-                       ObjectMapper objectMapper) {
+                       StringRedisTemplate redisTemplate) {
         this.templateRepository = templateRepository;
         this.redisTemplate = redisTemplate;
-        this.objectMapper = objectMapper;
     }
 
     /**

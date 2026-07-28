@@ -28,7 +28,7 @@ public class TemplateAutoConfigurator {
 
     private final SectionTypeRepository sectionTypeRepository;
     private final SectionRepository sectionRepository;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
      * 根据 Section Type 自动配置 TemplateSection

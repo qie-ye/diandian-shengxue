@@ -83,7 +83,7 @@ public class ReportGenerationService {
     @Autowired(required = false)
     private ReportAuditService auditService;
 
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final TemplateRenderer templateRenderer;
 
     @Qualifier("generateExecutor")
@@ -597,25 +597,27 @@ public class ReportGenerationService {
 
     private void snapshotDataContext(String taskId, GenContext ctx) {
         try {
-            Optional<ReportGenerationLog> existing = generationLogRepository.findByTaskId(taskId);
-            ReportGenerationLog genLog = existing.orElseGet(() -> {
-                ReportGenerationLog newLog = new ReportGenerationLog();
-                newLog.setTaskId(taskId);
-                newLog.setTemplateCode(ctx.template.getTemplateCode());
-                newLog.setStudentId(ctx.studentId);
-                newLog.setUserId(ctx.dataContext != null
-                        ? (Long) ctx.dataContext.getOrDefault("userId", 0L) : 0L);
-                newLog.setLevel(ctx.dataContext != null
-                        ? (Integer) ctx.dataContext.getOrDefault("level", 1) : 1);
-                newLog.setStatus(ReportGenerationLog.GenerationStatus.SUCCESS);
-                newLog.setCreatedAt(LocalDateTime.now());
-                return newLog;
-            });
-            genLog.setDataContextSnapshot(objectMapper.writeValueAsString(ctx.dataContext));
-            genLog.setUpdatedAt(LocalDateTime.now());
-            generationLogRepository.save(genLog);
+            if (ds == null) return;
+            String snapshot = objectMapper.writeValueAsString(ctx.dataContext);
+            String sql = """
+                INSERT INTO t_report_generation_log
+                  (task_id, template_code, template_id, template_version, student_id, user_id,
+                   level, status, data_context_snapshot, created_at, updated_at)
+                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, NOW(), NOW())
+                ON DUPLICATE KEY UPDATE
+                  data_context_snapshot = VALUES(data_context_snapshot),
+                  updated_at = NOW()
+                """;
+            long studentId = ctx.studentId;
+            long userId = ctx.dataContext != null
+                    ? ((Number) ctx.dataContext.getOrDefault("userId", 0L)).longValue() : 0L;
+            int level = ctx.dataContext != null
+                    ? ((Number) ctx.dataContext.getOrDefault("level", 1)).intValue() : 1;
+            new org.springframework.jdbc.core.JdbcTemplate(ds)
+                .update(sql, taskId, ctx.template.getTemplateCode(),
+                    studentId, userId, level, snapshot);
             log.info("[ReportGenerationService] taskId={} 数据快照已保存, size={} chars",
-                    taskId, genLog.getDataContextSnapshot() != null ? genLog.getDataContextSnapshot().length() : 0);
+                    taskId, snapshot != null ? snapshot.length() : 0);
         } catch (Exception e) {
             log.warn("[ReportGenerationService] taskId={} 数据快照保存失败(非致命): {}", taskId, e.getMessage());
         }
@@ -666,7 +668,44 @@ public class ReportGenerationService {
             log.error("[ReportGenerationService] 数据源执行异常: {}", e.getMessage());
         }
 
+        restoreRequestParams(context);
+
         return context;
+    }
+
+    /**
+     * 兜底修复: Jackson 3.x 可能丢失中文参数。
+     * 从已查询到的 student 数据中恢复 province/batch/subjectType。
+     */
+    /**
+     * 兜底修复: Jackson 3.x 可能丢失中文参数。
+     * 从已查询到的 student 数据中恢复 province。
+     */
+    @SuppressWarnings("unchecked")
+    private void restoreRequestParams(Map<String, Object> context) {
+        Long gkInfoId = toLong(context.get("gkInfoId"));
+        if (gkInfoId == null || ds == null) return;
+        try {
+            String dbProvince = new org.springframework.jdbc.core.JdbcTemplate(ds)
+                .queryForObject("SELECT enroll_area FROM gk_user_info WHERE id = ? AND deleted = 0",
+                    String.class, gkInfoId);
+            if (dbProvince != null && !dbProvince.isEmpty() && !"?".equals(dbProvince.replace("?", ""))) {
+                context.put("province", dbProvince);
+                log.info("[ReportGenerationService] province已从DB恢复: {}", dbProvince);
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] province DB查询降级: {}", e.getMessage());
+        }
+    }
+
+    @Autowired(required = false)
+    private javax.sql.DataSource ds;
+
+    private static Long toLong(Object v) {
+        if (v instanceof Long l) return l;
+        if (v instanceof Integer i) return i.longValue();
+        if (v instanceof String s) { try { return Long.parseLong(s); } catch (Exception e) {} }
+        return null;
     }
 
     private Map<String, Object> baseContext(ReportUserController.GenerateRequest request, String reportTitle) {

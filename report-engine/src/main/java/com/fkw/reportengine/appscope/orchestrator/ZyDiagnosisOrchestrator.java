@@ -35,15 +35,14 @@ import java.util.*;
 public class ZyDiagnosisOrchestrator {
 
     private final ReportAgentBuilder agentBuilder;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private static final Duration AGENT_TIMEOUT = Duration.ofSeconds(45);
     private static final String FALLBACK_RATIONALITY = "志愿合理性分析暂不可用。";
     private static final String FALLBACK_EMPLOYMENT  = "就业市场分析暂不可用。";
     private static final String FALLBACK_RECOMMEND   = "录取趋势与总结暂不可用。";
 
-    public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder, ObjectMapper objectMapper) {
+    public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder) {
         this.agentBuilder = agentBuilder;
-        this.objectMapper = objectMapper;
     }
 
     /**
@@ -70,6 +69,12 @@ public class ZyDiagnosisOrchestrator {
         Map<String, String> meta = new LinkedHashMap<>();
         Map<String, String> fallback = new LinkedHashMap<>();
 
+        // 数据服务推荐志愿前置——AI 不应改写
+        Object dsRecommend = dataContext.get("recommendMajors");
+        if (dsRecommend != null) {
+            ai.put("recommendationSet", dsRecommend);
+        }
+
         String sessionPrefix = "zy_" + studentId + "_" + System.currentTimeMillis() + "_";
 
         boolean needRationality = level >= 1;
@@ -84,7 +89,7 @@ public class ZyDiagnosisOrchestrator {
                 String prompt = buildRationalityPrompt(dataContext, aspList);
                 Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r1");
                 ZyRationalityOutput out = parseOutput(result, ZyRationalityOutput.class);
-                ai.put("overallEvaluation", out.overallEvaluation());
+                ai.put("overallEvaluation", escapeXml(out.overallEvaluation()));
                 Object rawRc = out.rationalityCheck();
                 log.info("[ZyDiagnosis] rationalityCheck raw type={}, value={}", 
                     rawRc != null ? rawRc.getClass().getSimpleName() : "null",
@@ -109,7 +114,7 @@ public class ZyDiagnosisOrchestrator {
                 String prompt = buildEmploymentPrompt(dataContext);
                 Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "e2");
                 ZyEmploymentOutput out = parseOutput(result, ZyEmploymentOutput.class);
-                ai.put("majorEmploymentAnalysis", out.majorEmploymentAnalysis());
+                ai.put("majorEmploymentAnalysis", escapeXml(out.majorEmploymentAnalysis()));
                 ai.put("employmentTrend", out.employmentTrend());
                 meta.put("employment", "OK");
                 log.info("[ZyDiagnosis] 2就业市场完成");
@@ -136,19 +141,22 @@ public class ZyDiagnosisOrchestrator {
                         || !validateRecommendation(out.recommendationSet().steady(), aspList)
                         || !validateRecommendation(out.recommendationSet().safety(), aspList)) {
                         log.warn("[ZyDiagnosis] 推荐志愿含非志愿表院校，已降级处理");
-                        ai.put("recommendationSet", Map.of());
+                        if (!ai.containsKey("recommendationSet")) {
+                            ai.put("recommendationSet", Map.of());
+                        }
                     }
                 }
                 ai.put("admissionTrendList", out.admissionTrendList() != null ? out.admissionTrendList() : java.util.Collections.emptyList());
                 ai.put("recommendedVolunteer", out.recommendedVolunteer() != null ? out.recommendedVolunteer() : java.util.Collections.emptyMap());
-                if (out.recommendationSet() != null) {
+                if (out.recommendationSet() != null
+                        && !ai.containsKey("recommendationSet")) {
                     ai.put("recommendationSet", out.recommendationSet());
                 }
                 // Normalize suggestions to String (AI may return array)
                 ZyRecommendOutput.ConclusionAdvice ca = out.conclusionAdvice();
                 if (ca != null && ca.getSuggestionsText() != null) {
                     ai.put("conclusionAdvice", Map.of(
-                        "overallSummary", ca.overallSummary() != null ? ca.overallSummary() : "",
+                        "overallSummary", escapeXml(ca.overallSummary() != null ? ca.overallSummary() : ""),
                         "suggestions", ca.getSuggestionsText()
                     ));
                 } else {
@@ -226,7 +234,6 @@ public class ZyDiagnosisOrchestrator {
     private String buildEmploymentPrompt(Map<String, Object> ctx) {
         StringBuilder sb = new StringBuilder();
         sb.append("## 专业列表\n```json\n").append(toJson(ctx.getOrDefault("majorList", "数据缺失"))).append("\n```\n");
-        // 新增: 薪酬数据注入 (数据服务提供, AI 只做文本分析引用)
         Object salaryData = ctx.get("salaryTrendList");
         if (salaryData != null) {
             sb.append("\n## 薪酬趋势数据(引用)\n```json\n").append(toJson(salaryData)).append("\n```\n");
@@ -234,6 +241,10 @@ public class ZyDiagnosisOrchestrator {
         Object empData = ctx.get("employmentByMajor");
         if (empData != null) {
             sb.append("\n## 就业指标数据(引用)\n```json\n").append(toJson(empData)).append("\n```\n");
+        }
+        Object admissionData = ctx.get("admissionTrendList");
+        if (admissionData != null) {
+            sb.append("\n## 录取趋势数据(引用)\n```json\n").append(toJson(admissionData)).append("\n```\n");
         }
         sb.append("\n请生成就业市场分析JSON。");
         return sb.toString();
@@ -244,7 +255,11 @@ public class ZyDiagnosisOrchestrator {
         StringBuilder sb = new StringBuilder();
         sb.append("## 考生信息\n```json\n").append(toJson(ctx.get("student"))).append("\n```\n");
         sb.append("## 志愿表(全量)\n").append(serializeAspirations(aspList));
-        // 新增: 专业历年录取数据注入 (数据服务 major_admission_history)
+        Object recommendMajors = ctx.get("recommendMajors");
+        if (recommendMajors != null) {
+            sb.append("\n## 数据服务推荐志愿(冲/稳/保，引用此结果, 不要改写院校名和专业名)\n```json\n")
+              .append(toJson(recommendMajors)).append("\n```\n");
+        }
         Object admissionHistory = ctx.get("majorAdmissionHistory");
         if (admissionHistory != null) {
             sb.append("\n## 专业历年录取数据(引用)\n```json\n").append(toJson(admissionHistory)).append("\n```\n");
@@ -292,7 +307,9 @@ public class ZyDiagnosisOrchestrator {
             Map<String, Object> result = new java.util.LinkedHashMap<>();
             for (var entry : ((Map<String, Object>) obj).entrySet()) {
                 String key = RATIONALITY_KEY_MAP.getOrDefault(entry.getKey(), entry.getKey());
-                result.put(key, entry.getValue());
+                Object val = entry.getValue();
+                if (val instanceof String s) val = escapeXml(s);
+                result.put(key, val);
             }
             return result;
         }
@@ -305,20 +322,44 @@ public class ZyDiagnosisOrchestrator {
                     if (labelObj == null) labelObj = m.get("label");
                     if (labelObj == null) labelObj = m.get("field");
                     if (labelObj == null) labelObj = m.get("name");
+                    if (labelObj == null) labelObj = m.get("item");
+                    if (labelObj == null) {
+                        for (String k : RATIONALITY_KEY_MAP.values()) {
+                            if (m.containsKey(k)) { labelObj = k; break; }
+                        }
+                    }
                     Object val = m.get("detail");
                     if (val == null) val = m.get("result");
                     if (val == null) val = m.get("value");
-                    // nativeStructuredOutput 格式: {key, value, detail} — 拼接 "value，detail"
                     Object shortVal = m.get("value");
+                    if (shortVal == null && labelObj instanceof String ls && m.containsKey(ls)) {
+                        shortVal = m.get(ls);
+                    }
                     if (shortVal != null && val != null && val != shortVal) {
                         val = shortVal.toString() + "，" + val.toString();
                     }
                     if (labelObj != null && val != null) {
-                        String label = labelObj.toString();
-                        String englishKey = RATIONALITY_KEY_MAP.getOrDefault(label, label);
+                        String rawLabel = labelObj.toString();
+                        String extraKeyword = "";
+                        int commaIdx = rawLabel.indexOf("，");
+                        if (commaIdx < 0) commaIdx = rawLabel.indexOf(",");
+                        if (commaIdx > 0) {
+                            extraKeyword = rawLabel.substring(commaIdx + 1).trim();
+                            rawLabel = rawLabel.substring(0, commaIdx).trim();
+                        }
+                        String englishKey = RATIONALITY_KEY_MAP.getOrDefault(rawLabel, rawLabel);
                         String text = val.toString();
-                        // Normalize: AI uses "关键词。说明" format; isOk expects "关键词，说明"
+                        // Prepend keyword extracted from item value if not already present
+                        if (!extraKeyword.isEmpty() && !text.startsWith(extraKeyword)) {
+                            text = extraKeyword + "，" + text;
+                        }
                         text = text.replaceFirst("。", "，");
+                        text = text.replaceAll("\\bisAdjust\\b", "服从调剂");
+                        text = text.replaceAll("\\brequiredSubjects\\b", "选科要求");
+                        text = text.replaceAll("\\bminRank\\b", "最低位次");
+                        text = text.replaceAll("字段均为false", "均未勾选");
+                        text = text.replaceAll("字段为false", "未勾选");
+                        text = text.replace("&", "&amp;").replace("<", "&lt;");
                         result.put(englishKey, text);
                     }
                 }
@@ -326,6 +367,11 @@ public class ZyDiagnosisOrchestrator {
             return result.isEmpty() ? Map.of() : result;
         }
         return Map.of();
+    }
+
+    static String escapeXml(String s) {
+        if (s == null) return null;
+        return s.replace("&", "&amp;").replace("<", "&lt;");
     }
 
     private String toJson(Object obj) {

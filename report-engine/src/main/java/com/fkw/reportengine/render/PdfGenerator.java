@@ -69,6 +69,14 @@ public class PdfGenerator {
                 html = html.replaceAll("<br\\s*>", "<br/>")
                            .replaceAll("<hr\\s*>", "<hr/>")
                            .replaceAll("<img\\s+([^>]*[^/])>", "<img $1/>");
+                // 转义裸 & (先保护已有实体, 再转义剩余 &)
+                html = html.replace("&amp;", "##AMP##");
+                html = html.replace("&lt;", "##LT##");
+                html = html.replace("&gt;", "##GT##");
+                html = html.replace("&", "&amp;");
+                html = html.replace("##AMP##", "&amp;");
+                html = html.replace("##LT##", "&lt;");
+                html = html.replace("##GT##", "&gt;");
             }
 
             PdfRendererBuilder builder = new PdfRendererBuilder();

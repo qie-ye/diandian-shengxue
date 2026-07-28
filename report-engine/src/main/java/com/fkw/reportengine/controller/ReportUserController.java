@@ -20,6 +20,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -50,6 +51,9 @@ public class ReportUserController {
     public ApiResponse<GenerateResult> generate(@Valid @RequestBody GenerateRequest request) {
         log.info("[ReportUserController] 提交生成请求: templateCode={}, studentId={}, level={}",
             request.getTemplateCode(), request.getStudentId(), request.getLevel());
+        byte[] p = request.getProvince() != null ? request.getProvince().getBytes(StandardCharsets.UTF_8) : new byte[0];
+        log.info("[ReportUserController] province诊断: value={}, hex={}",
+            request.getProvince(), bytesToHex(p));
         
         String taskId = reportGenerationService.submitGenerate(request);
         return ApiResponse.success(new GenerateResult(taskId));
@@ -280,5 +284,11 @@ public class ReportUserController {
         private Long studentId;
         private String taskId;
         private String error;
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(String.format("%02X ", b));
+        return sb.toString().trim();
     }
 }

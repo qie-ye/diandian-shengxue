@@ -57,7 +57,7 @@ public class TemplateService {
     private final SqlSecurityValidator sqlSecurityValidator;
     private final ReportProperties reportProperties;
     private final VariableContractService variableContractService;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final GrayWhiteListService grayWhiteListService;
 
     @Autowired(required = false)

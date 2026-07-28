@@ -17,11 +17,10 @@ import javax.imageio.ImageIO;
 public class SharePosterService {
 
     private final ReportProperties reportProperties;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public SharePosterService(ReportProperties reportProperties, ObjectMapper objectMapper) {
+    public SharePosterService(ReportProperties reportProperties) {
         this.reportProperties = reportProperties;
-        this.objectMapper = objectMapper;
     }
 
     public byte[] generatePoster(String taskId, ReportGenerationLog generationLog) {

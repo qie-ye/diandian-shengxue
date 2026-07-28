@@ -38,7 +38,7 @@ class ZyDiagnosisOrchestratorTest {
     void setUp() {
         agentBuilder = mock(ReportAgentBuilder.class);
         objectMapper = new ObjectMapper();
-        orchestrator = new ZyDiagnosisOrchestrator(agentBuilder, objectMapper);
+        orchestrator = new ZyDiagnosisOrchestrator(agentBuilder);
 
         mockStudent = new LinkedHashMap<>();
         mockStudent.put("name", "李华");

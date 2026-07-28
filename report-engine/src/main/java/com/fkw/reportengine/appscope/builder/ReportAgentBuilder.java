@@ -128,6 +128,7 @@ public class ReportAgentBuilder {
                    + detail: 详细分析说明(不可为空)
                 3. batchInfo: {suggestion}(建议文本)
                 4. scoreRankAnalysis: {levelEvaluation, defeatedRate}
+                   - levelEvaluation: 成绩位次详细解读(80字左右，描述考生在全省的水平定位、可冲击/稳妥/保底的院校层次、录取竞争程度分析)
 
                 ## 铁律
                 1. 数据上下文中的数值原样引用，禁止修改

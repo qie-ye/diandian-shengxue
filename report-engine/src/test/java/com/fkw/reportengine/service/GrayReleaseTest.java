@@ -56,7 +56,7 @@ class GrayReleaseTest {
     @BeforeEach
     void setUp() {
         templateService = new TemplateService(templateRepository, sectionRepository,
-            sqlSecurityValidator, reportProperties, variableContractService, objectMapper, grayWhiteListService);
+            sqlSecurityValidator, reportProperties, variableContractService, grayWhiteListService);
         template = new ReportTemplate();
         template.setTemplateCode("test_template");
     }

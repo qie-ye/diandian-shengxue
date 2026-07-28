@@ -68,8 +68,7 @@ public class AgentScopeConfig {
         return toolkit;
     }
 
-    @Bean
-    public ObjectMapper objectMapper() {
-        return new ObjectMapper();
-    }
+    // ObjectMapper bean removed: Spring Boot 4.1 auto-configures Jackson 3.x;
+    // declaring a Jackson 2.x ObjectMapper here conflicts with it.
+    // Use new ObjectMapper() directly where needed (Jackson 2.x API remains available).
 }

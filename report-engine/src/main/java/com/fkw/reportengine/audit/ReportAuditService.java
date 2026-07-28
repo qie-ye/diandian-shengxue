@@ -24,11 +24,10 @@ import java.util.concurrent.TimeUnit;
 public class ReportAuditService {
 
     private final JdbcTemplate jdbcTemplate;
-    private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public ReportAuditService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+    public ReportAuditService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
-        this.objectMapper = objectMapper;
     }
 
     /**

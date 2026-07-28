@@ -6,11 +6,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +22,8 @@ import java.util.Map;
 public class ReportEngineClient {
 
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
+
+    private static final MediaType JSON_UTF8 = new MediaType(MediaType.APPLICATION_JSON, StandardCharsets.UTF_8);
 
     private final WebClient webClient;
 
@@ -44,6 +48,7 @@ public class ReportEngineClient {
     public Mono<ApiResponse<Map>> submitGenerate(GenerateRequest req) {
         return webClient.post()
                 .uri("/api/report/generate")
+                .contentType(JSON_UTF8)
                 .bodyValue(Map.of(
                         "templateCode", req.getTemplateCode(),
                         "studentId", req.getStudentId(),
@@ -143,6 +148,7 @@ public class ReportEngineClient {
     public Mono<ApiResponse<List>> generateBatch(BatchGenerateRequest req) {
         return webClient.post()
                 .uri("/api/report/generate-batch")
+                .contentType(JSON_UTF8)
                 .bodyValue(Map.of(
                         "templateCode", req.getTemplateCode(),
                         "studentIds", req.getStudentIds(),
