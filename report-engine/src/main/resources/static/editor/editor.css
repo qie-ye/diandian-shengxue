@@ -27,7 +27,7 @@ body {
     font-size: 13px;
     color: var(--text);
     background: var(--bg-main);
-    overflow: hidden;
+    overflow-y: auto;
     height: 100vh;
 }
 
@@ -72,7 +72,7 @@ body {
     padding: 2px 10px;
     border-radius: 12px;
     max-width: 200px;
-    overflow: hidden;
+    overflow-y: auto;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -200,7 +200,7 @@ body {
     flex: 1;
     background: var(--bg-canvas);
     position: relative;
-    overflow: hidden;
+    overflow-y: auto;
 }
 
 #gjs-editor {
@@ -500,9 +500,9 @@ body {
 .ds-card-body { flex: 1; min-width: 0; }
 .ds-card-name { font-size: 12px; font-weight: 500; color: var(--text); }
 .ds-card-detail { font-size: 10px; color: var(--text-light); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-card-meta { flex: 0 0 auto; text-align: right; }
-.ds-card-type { display: block; font-size: 10px; font-weight: 500; }
-.ds-card-key { display: block; font-size: 9px; color: var(--text-light); font-family: monospace; margin-top: 2px; }
+.ds-card-meta { flex: 0 1 auto; max-width: 45%; min-width: 0; text-align: right; }
+.ds-card-type { display: block; font-size: 10px; font-weight: 500; white-space: nowrap; }
+.ds-card-key { display: block; font-size: 9px; color: var(--text-light); font-family: monospace; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 
 /* ========== Modal ========== */
 .modal {
@@ -523,14 +523,14 @@ body {
     width: 480px;
     max-width: 90vw;
     max-height: 90vh;
-    overflow: hidden;
+    overflow-y: auto;
     box-shadow: 0 20px 60px rgba(0,0,0,0.2);
     display: flex;
     flex-direction: column;
 }
 
 .modal-large { width: 900px; }
-.modal-preview { width: 800px; }
+.modal-preview { width: 1200px; max-width: 96vw; }
 
 .modal-header {
     display: flex;
@@ -858,3 +858,166 @@ body {
     color: var(--text);
 }
 .help-kb-row span { color: var(--text-light); }
+
+/* ========== E1 Card Block Canvas Representation ========== */
+/* Canvas-only visual styles for the E1 template blocks */
+
+/* Shared card look on canvas */
+[data-section-type^="e1_"] {
+    background: #ffffff !important;
+    border: 1px solid #e5e9f0 !important;
+    border-radius: 10px !important;
+    padding: 14px 16px !important;
+    margin: 8px 0 !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04) !important;
+}
+
+/* E1 header specific */
+[data-section-type="e1_header"] {
+    background: #1f3d7a !important;
+    color: #ffffff !important;
+    padding: 20px 24px !important;
+    border-radius: 10px !important;
+    min-height: 80px !important;
+}
+[data-section-type="e1_header"] .rh-title {
+    font-size: 20px !important;
+    font-weight: bold !important;
+    color: #ffffff !important;
+    letter-spacing: 2px !important;
+}
+[data-section-type="e1_header"] .rh-sub {
+    color: #b9c8e8 !important;
+    font-size: 11px !important;
+    margin-top: 6px !important;
+}
+[data-section-type="e1_header"] .rh-badge {
+    position: absolute !important;
+    right: 20px !important;
+    top: 20px !important;
+    padding: 3px 14px !important;
+    border-radius: 14px !important;
+    font-size: 12px !important;
+    font-weight: bold !important;
+}
+[data-section-type="e1_header"] .badge-ok { background: #22c55e !important; }
+[data-section-type="e1_header"] .badge-pending { background: #64748b !important; }
+[data-section-type="e1_header"] .badge-risk { background: #f59e0b !important; }
+
+/* E1 card section title area */
+[data-section-type^="e1_"] .sec-name {
+    font-size: 15px !important;
+    font-weight: bold !important;
+    color: #1f2937 !important;
+}
+[data-section-type^="e1_"] .sec-badge {
+    display: inline-block !important;
+    font-size: 11px !important;
+    color: #3b82f6 !important;
+    border: 1px solid #93c5fd !important;
+    border-radius: 10px !important;
+    padding: 1px 10px !important;
+    background: #eff6ff !important;
+}
+
+/* E1 rationality check items */
+[data-section-type="e1_rationality_check"] .check-item {
+    margin-top: 8px !important;
+    padding: 4px 0 !important;
+    font-size: 13px !important;
+    color: #1f2937 !important;
+}
+
+/* E1 recommendation cards (冲稳保) */
+[data-section-type="e1_recommendation"] .zny-card {
+    border: 1px solid #e5e9f0 !important;
+    border-radius: 10px !important;
+    padding: 14px !important;
+    margin-top: 10px !important;
+    background: #fff !important;
+}
+
+/* E1 score card */
+[data-section-type="e1_conclusion"] .score-card {
+    background: #1f3d7a !important;
+    border-radius: 12px !important;
+    padding: 20px !important;
+    color: #ffffff !important;
+    text-align: center !important;
+}
+
+/* E1 footer */
+[data-section-type="e1_footer"] {
+    text-align: center !important;
+    color: #9ca3af !important;
+    font-size: 10px !important;
+    border-top: 1px solid #eef1f6 !important;
+    padding-top: 12px !important;
+    margin-top: 30px !important;
+    min-height: unset !important;
+}
+
+/* E1 chart placeholders */
+[data-section-type="e1_salary_chart"] .card,
+[data-section-type="e1_employment_chart"] .card {
+    text-align: center !important;
+    color: #9ca3af !important;
+    background: #f8fafc !important;
+    min-height: 180px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 13px !important;
+    border: 1px dashed #d1d5db !important;
+}
+
+/* E1 section icon base */
+[data-section-type^="e1_"] .sec-icon {
+    width: 26px !important;
+    height: 26px !important;
+    border-radius: 6px !important;
+    background: #2563eb !important;
+    color: #fff !important;
+    font-size: 13px !important;
+    font-weight: bold !important;
+    text-align: center !important;
+    line-height: 26px !important;
+}
+
+/* ========== 画布滚动修复 ========== */
+/* GrapesJS 默认 .gjs-cv-canvas overflow:hidden，内容超高时无法滚动。
+   让 frames 容器承载垂直滚动，画布内容超高时可上下拖动查看。 */
+.gjs-cv-canvas {
+    overflow: hidden !important;
+}
+.gjs-cv-canvas__frames {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+}
+.gjs-frame-wrapper {
+    overflow: visible !important;
+}
+
+/* ========== 模板列表删除按钮 ========== */
+.open-item-delete {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: var(--text-light);
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 4px;
+    opacity: 0.4;
+    transition: all 0.15s;
+}
+.open-item-delete:hover {
+    opacity: 1;
+    color: var(--danger);
+    background: #fef2f2;
+}
+.open-item-delete i { font-size: 16px; }

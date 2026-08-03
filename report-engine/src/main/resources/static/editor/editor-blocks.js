@@ -1,423 +1,888 @@
 /**
- * GrapesJS Custom Blocks - 升学规划专用组件
- * 
- * 预定义6种Section Type对应组件:
- * - static_header: 报告页头
- * - static_footer: 报告页脚
- * - data_table: 数据表格
- * - ai_advice: AI升学建议
- * - ai_analysis: AI数据分析
- * - ai_policy: AI政策解读
- * 
- * 每个组件:
- * 1. GrapesJS可视化外观（拖拽编辑）
- * 2. FreeMarker HTML片段（后端渲染用）
- * 3. 数据源配置（type + config）
+ * GrapesJS Custom Blocks — E1 志愿AI诊断模版专用
+ *
+ * 13 个 E1 卡片块（header + 11 cards + footer），完整复刻 V19 报告结构：
+ * 每个块 content 使用与 V19 一致的 CSS 类（sec/sec-title-table/sec-icon/sec-name/sec-badge/card/check-item/zny-card/score-card 等），
+ * 配合 E1_TEMPLATE_CSS（保存时注入）即可渲染出完整 E1 报告样式。
  */
 
-const SECTION_BLOCKS = [
+var SECTION_BLOCKS = [
+    // ============================================================
+    //  报告页头（深蓝底, score/subject/badge）
+    // ============================================================
     {
-        id: 'dd-header',
+        id: 'dd-e1-header',
         label: '报告页头',
-        hint: '报告顶部：机构名/标题',
-        category: '基础结构',
-        typeCode: 'static_header',
-        categoryType: 'static',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="4" width="20" height="4" rx="1" fill="#7c3aed"/><rect x="2" y="10" width="14" height="2" rx="1" fill="#ddd"/><rect x="2" y="14" width="10" height="2" rx="1" fill="#ddd"/></svg>',
+        hint: '深蓝顶栏：标题/分数/科目/AI状态徽章',
+        category: 'E1·结构',
+        typeCode: 'e1_header',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="4" width="20" height="5" rx="2" fill="#1f3d7a"/><rect x="4" y="11" width="12" height="2" rx="1" fill="#b9c8e8"/><rect x="4" y="15" width="8" height="2" rx="1" fill="#b9c8e8"/></svg>',
         content: {
             tagName: 'div',
             classes: ['report-header'],
-            attributes: { 'data-section-type': 'static_header' },
+            attributes: { 'data-section-type': 'e1_header' },
+            style: { 'background': '#1f3d7a', 'border-radius': '10px', 'padding': '20px 24px', 'position': 'relative', 'color': '#ffffff', 'margin-bottom': '20px' },
             components: [
-                {
-                    tagName: 'div',
-                    classes: ['header-logo'],
-                    components: '点点升学'
-                },
-                {
-                    tagName: 'h1',
-                    classes: ['header-title'],
-                    components: '${reportTitle!"升学评估报告"}'
-                },
-                {
-                    tagName: 'div',
-                    classes: ['header-meta'],
-                    components: [
-                        { tagName: 'span', components: '${student.name!""}' },
-                        { tagName: 'span', components: ' | ' },
-                        { tagName: 'span', components: '${student.schoolName!""}' },
-                        { tagName: 'span', components: ' | ' },
-                        { tagName: 'span', components: '${.now?string("yyyy年MM月dd日")}' }
-                    ]
-                }
-            ],
-            style: {
-                'text-align': 'center',
-                'padding': '30px 20px',
-                'border-bottom': '3px solid #c9a96e',
-                'margin-bottom': '20px'
-            }
+                { tagName: 'div', classes: ['rh-title'], components: '${reportTitle!"高考志愿填报分析报告"}', style: { 'font-size': '20px', 'font-weight': 'bold', 'color': '#ffffff', 'letter-spacing': '2px' } },
+                { tagName: 'div', classes: ['rh-sub'], components: '点点升学 · 智能志愿诊断引擎 | ${province!"广东"} · ${subjectCombination!"物化生"} | ${student.score!"600"}分 · 全省${student.rank!"25000"}名', style: { 'color': '#b9c8e8', 'font-size': '11px', 'margin-top': '6px', 'letter-spacing': '1px' } },
+                { tagName: 'div', classes: ['rh-badge', 'badge-ok'], components: '结构合理', style: { 'position': 'absolute', 'right': '20px', 'top': '20px', 'padding': '3px 14px', 'border-radius': '14px', 'font-size': '12px', 'font-weight': 'bold', 'background': '#22c55e', 'color': '#fff' } }
+            ]
         },
-        freemarker: `<div class="report-header" style="text-align:center;padding:30px 20px;border-bottom:3px solid #c9a96e;margin-bottom:20px;">
-  <div style="font-size:14px;color:#c9a96e;font-weight:600;margin-bottom:10px;">点点升学</div>
-  <h1 style="font-size:24px;color:#1a1a2e;margin:10px 0;">\${reportTitle!"升学评估报告"}</h1>
-  <div style="font-size:13px;color:#64748b;">
-    \${student.name!""} | \${student.schoolName!""} | \${.now?string("yyyy年MM月dd日")}
-  </div>
+        freemarker: `<div class="report-header">
+  <div class="rh-title">\${reportTitle!"高考志愿填报分析报告"}</div>
+  <div class="rh-sub">点点升学 · 智能志愿诊断引擎 | \${province!"-"} · \${subjectCombination!"-"} | \${student.score!"-"}分 · 全省\${student.rank!"-"}名</div>
+  <#if ai?? && ai.meta??>
+    <#if ai.meta.overall == "ALL_FAILED" || ai.meta.rationality == "FALLBACK">
+      <div class="rh-badge badge-pending">待人工复核</div>
+    <#else>
+      <#assign evalText = (ai.overallEvaluation!"") + ((ai.conclusionAdvice.overallSummary)!"")>
+      <#assign isRisk = evalText?matches(".*(风险|不合理|危险|严重|问题).*")>
+      <div class="rh-badge \${isRisk?then("badge-risk","badge-ok")}">\${isRisk?then("存在风险","结构合理")}</div>
+    </#if>
+  <#else>
+    <div class="rh-badge badge-pending">数据速览</div>
+  </#if>
 </div>`,
-        dataSource: { type: 'BUILTIN', function: 'getCurrentDate', resultKey: 'generateDate' }
+        dataSource: { type: 'BUILTIN', function: 'getStudentInfo', resultKey: 'student' }
     },
+
+    // ============================================================
+    //  卡1 — 填报合理性解读
+    // ============================================================
     {
-        id: 'dd-footer',
-        label: '报告页脚',
-        hint: '底部：版权/页码',
-        category: '基础结构',
-        typeCode: 'static_footer',
-        categoryType: 'static',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="16" width="16" height="2" rx="1" fill="#ddd"/><rect x="2" y="20" width="20" height="2" rx="1" fill="#7c3aed"/></svg>',
+        id: 'dd-e1-card1',
+        label: '卡1·合理性解读',
+        hint: 'AI 总体评价文字',
+        category: 'E1·合理性',
+        typeCode: 'e1_rationality_text',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#eff6ff" stroke="#2563eb"/><text x="7" y="16" font-size="10" fill="#2563eb">文</text></svg>',
         content: {
             tagName: 'div',
-            classes: ['report-footer'],
-            attributes: { 'data-section-type': 'static_footer' },
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_rationality_text' },
             components: [
                 {
-                    tagName: 'p',
-                    components: '本报告由点点升学智能生成 | 仅供参考，请以官方发布为准'
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '文' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '1. 填报合理性解读' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '总体评估' }] }
+                    ]}]
                 },
                 {
-                    tagName: 'p',
-                    components: '数据来源：各省教育考试院、高校招生办公开数据'
+                    tagName: 'div', classes: ['card', 'text-justify'],
+                    components: '${ai.overallEvaluation!"AI 分析中..."}',
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff', 'text-align': 'justify' }
                 }
-            ],
-            style: {
-                'text-align': 'center',
-                'font-size': '12px',
-                'color': '#64748b',
-                'padding': '20px',
-                'border-top': '1px solid #e2e8f0',
-                'margin-top': '30px'
-            }
+            ]
         },
-        freemarker: `<div class="report-footer" style="text-align:center;font-size:12px;color:#64748b;padding:20px;border-top:1px solid #e2e8f0;margin-top:30px;">
-  <p>本报告由点点升学智能生成 | 仅供参考，请以官方发布为准</p>
-  <p>数据来源：各省教育考试院、高校招生办公开数据</p>
+        freemarker: `<#if hasRationality>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">文</div></td>
+    <td class="sec-name">1. 填报合理性解读</td>
+    <td style="text-align:right;"><span class="sec-badge">总体评估</span></td>
+  </tr></table>
+  <div class="card text-justify">\${ai.overallEvaluation!""}</div>
+</div>
+</#if>`,
+        dataSource: { type: 'AI', model: 'zy_rationality', resultKey: 'ai.overallEvaluation' }
+    },
+
+    // ============================================================
+    //  卡2 — 填报合理性 6 条检查
+    // ============================================================
+    {
+        id: 'dd-e1-card2',
+        label: '卡2·6项检查',
+        hint: '6项合理性逐条核查（选科/梯度/保底/调剂/聚焦度/地域）',
+        category: 'E1·合理性',
+        typeCode: 'e1_rationality_check',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#f0fdf4" stroke="#22c55e"/><text x="6" y="16" font-size="10" fill="#22c55e">✓</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_rationality_check' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '✓' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '2. 填报合理性 6 条' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '逐项核查' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['card'],
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff' },
+                    components: [
+                        { tagName: 'div', classes: ['check-item'], style: { 'margin-top': '10px' }, components: [
+                            { tagName: 'span', classes: ['check-icon', 'ci-ok'], components: '√', style: { 'display': 'inline-block', 'width': '22px', 'height': '22px', 'border-radius': '11px', 'background': '#22c55e', 'color': '#fff', 'text-align': 'center', 'line-height': '22px', 'font-size': '12px', 'font-weight': 'bold', 'margin-right': '8px' } },
+                            { tagName: 'span', classes: ['check-head'], components: '选科匹配：${ai.rationalityCheck.subjectMatch!"-"}' }
+                        ]},
+                        { tagName: 'div', classes: ['check-item'], style: { 'margin-top': '10px' }, components: [
+                            { tagName: 'span', classes: ['check-icon', 'ci-ok'], components: '√', style: { 'display': 'inline-block', 'width': '22px', 'height': '22px', 'border-radius': '11px', 'background': '#22c55e', 'color': '#fff', 'text-align': 'center', 'line-height': '22px', 'font-size': '12px', 'font-weight': 'bold', 'margin-right': '8px' } },
+                            { tagName: 'span', classes: ['check-head'], components: '梯度合理性：${ai.rationalityCheck.tierReasonable!"-"}' }
+                        ]},
+                        { tagName: 'div', classes: ['check-item'], style: { 'margin-top': '10px' }, components: [
+                            { tagName: 'span', classes: ['check-icon', 'ci-ok'], components: '√', style: { 'display': 'inline-block', 'width': '22px', 'height': '22px', 'border-radius': '11px', 'background': '#22c55e', 'color': '#fff', 'text-align': 'center', 'line-height': '22px', 'font-size': '12px', 'font-weight': 'bold', 'margin-right': '8px' } },
+                            { tagName: 'span', classes: ['check-head'], components: '保底志愿：${ai.rationalityCheck.lackSafeVolunteer!"-"}' }
+                        ]},
+                        { tagName: 'div', classes: ['check-item'], style: { 'margin-top': '10px' }, components: [
+                            { tagName: 'span', classes: ['check-icon', 'ci-ok'], components: '√', style: { 'display': 'inline-block', 'width': '22px', 'height': '22px', 'border-radius': '11px', 'background': '#22c55e', 'color': '#fff', 'text-align': 'center', 'line-height': '22px', 'font-size': '12px', 'font-weight': 'bold', 'margin-right': '8px' } },
+                            { tagName: 'span', classes: ['check-head'], components: '服从调剂：${ai.rationalityCheck.noAdjustmentSelected!"-"}' }
+                        ]},
+                        { tagName: 'div', classes: ['check-item'], style: { 'margin-top': '10px' }, components: [
+                            { tagName: 'span', classes: ['check-icon', 'ci-ok'], components: '√', style: { 'display': 'inline-block', 'width': '22px', 'height': '22px', 'border-radius': '11px', 'background': '#22c55e', 'color': '#fff', 'text-align': 'center', 'line-height': '22px', 'font-size': '12px', 'font-weight': 'bold', 'margin-right': '8px' } },
+                            { tagName: 'span', classes: ['check-head'], components: '专业聚焦度：${ai.rationalityCheck.majorFocused!"-"}' }
+                        ]},
+                        { tagName: 'div', classes: ['check-item'], style: { 'margin-top': '10px' }, components: [
+                            { tagName: 'span', classes: ['check-icon', 'ci-ok'], components: '√', style: { 'display': 'inline-block', 'width': '22px', 'height': '22px', 'border-radius': '11px', 'background': '#22c55e', 'color': '#fff', 'text-align': 'center', 'line-height': '22px', 'font-size': '12px', 'font-weight': 'bold', 'margin-right': '8px' } },
+                            { tagName: 'span', classes: ['check-head'], components: '地域分布：${ai.rationalityCheck.tooConcentratedRegion!"-"}' }
+                        ]}
+                    ]
+                }
+            ]
+        },
+        freemarker: `<#if ai.rationalityCheck??>
+<#assign rc = ai.rationalityCheck>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">✓</div></td>
+    <td class="sec-name">2. 填报合理性 6 条</td>
+    <td style="text-align:right;"><span class="sec-badge">逐项核查</span></td>
+  </tr></table>
+  <#macro checkRow ok text>
+    <div class="check-item">
+      <table class="check-table"><tr>
+        <td style="width:22px;"><div class="check-icon \${ok?then("ci-ok","ci-risk")}">\${ok?then("√","×")}</div></td>
+        <td class="check-head">\${text}</td>
+      </tr></table>
+    </div>
+  </#macro>
+  <#if rc.subjectMatch??><@checkRow ok=isOk("匹配",rc.subjectMatch) text=rc.subjectMatch/></#if>
+  <#if rc.tierReasonable??><@checkRow ok=isOk("合理",rc.tierReasonable) text=rc.tierReasonable/></#if>
+  <#if rc.lackSafeVolunteer??><@checkRow ok=isOk("安全",rc.lackSafeVolunteer) text=rc.lackSafeVolunteer/></#if>
+  <#if rc.noAdjustmentSelected??><@checkRow ok=isOk("已勾选",rc.noAdjustmentSelected) text=rc.noAdjustmentSelected/></#if>
+  <#if rc.majorFocused??><@checkRow ok=isOk("聚焦",rc.majorFocused) text=rc.majorFocused/></#if>
+  <#if rc.tooConcentratedRegion??><@checkRow ok=isOk("分散",rc.tooConcentratedRegion) text=rc.tooConcentratedRegion/></#if>
+</div>
+</#if>`,
+        dataSource: { type: 'AI', model: 'zy_rationality', resultKey: 'ai.rationalityCheck' }
+    },
+
+    // ============================================================
+    //  卡3 — 成绩位次解读
+    // ============================================================
+    {
+        id: 'dd-e1-card3',
+        label: '卡3·位次解读',
+        hint: '总分位次 + AI 水平评估',
+        category: 'E1·合理性',
+        typeCode: 'e1_score_rank',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#eff6ff" stroke="#2563eb"/><text x="6" y="16" font-size="10" fill="#2563eb">名</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_score_rank' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '名' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '3. 成绩位次解读' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '位次分析' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['card', 'text-justify'],
+                    components: '考生本省高考总分为 <span class="hl-blue" style="color:#2563eb;font-weight:bold;">${student.score!"600"} 分</span>，全省排位为 <span class="hl-blue" style="color:#2563eb;font-weight:bold;">${student.rank!"25000"}</span> 名。<br/>${ai.scoreRankAnalysis.levelEvaluation!""}',
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff', 'text-align': 'justify' }
+                }
+            ]
+        },
+        freemarker: `<#if ai.scoreRankAnalysis??>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">名</div></td>
+    <td class="sec-name">3. 成绩位次解读</td>
+    <td style="text-align:right;"><span class="sec-badge">位次分析</span></td>
+  </tr></table>
+  <div class="card text-justify">
+    考生本省高考总分为 <span class="hl-blue">\${tScore} 分</span>，全省排位为 <span class="hl-blue">\${rnk}</span> 名。<br/>
+    \${ai.scoreRankAnalysis.levelEvaluation!""}
+  </div>
+</div>
+</#if>`,
+        dataSource: { type: 'AI', model: 'zy_rationality', resultKey: 'ai.scoreRankAnalysis' }
+    },
+
+    // ============================================================
+    //  卡4 — 填报批次解读
+    // ============================================================
+    {
+        id: 'dd-e1-card4',
+        label: '卡4·批次解读',
+        hint: '批次规则 + 本省填报提示',
+        category: 'E1·合理性',
+        typeCode: 'e1_batch_info',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#eff6ff" stroke="#2563eb"/><text x="6" y="16" font-size="10" fill="#2563eb">批</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_batch_info' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '批' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '4. 填报批次解读' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '批次规则' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['card', 'text-justify'],
+                    components: '${strategyGuide.provincialNote!"本省填报提示..."}<br/>${ai.batchInfo.suggestion!""}',
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff', 'text-align': 'justify' }
+                }
+            ]
+        },
+        freemarker: `<#if ai.batchInfo??>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">批</div></td>
+    <td class="sec-name">4. 填报批次解读</td>
+    <td style="text-align:right;"><span class="sec-badge">批次规则</span></td>
+  </tr></table>
+  <div class="card text-justify">
+    <#if strategyGuide?? && strategyGuide.provincialNote??>\${strategyGuide.provincialNote}<br/></#if>
+    \${ai.batchInfo.suggestion!""}
+  </div>
+</div>
+</#if>`,
+        dataSource: { type: 'AI', model: 'zy_rationality', resultKey: 'ai.batchInfo' }
+    },
+
+    // ============================================================
+    //  卡5 — 专业解读（Agent2b + recommendMajors）
+    // ============================================================
+    {
+        id: 'dd-e1-card5',
+        label: '卡5·专业解读',
+        hint: 'TOP专业 × AI解读（视力/体能/意向/评价）',
+        category: 'E1·就业',
+        typeCode: 'e1_major_insight',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fef3c7" stroke="#d97706"/><text x="6" y="16" font-size="10" fill="#d97706">专</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_major_insight' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '专' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '5. 专业解读' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '高频专业' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['card'],
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff' },
+                    components: [
+                        { tagName: 'div', components: '[#if recommendMajors?? && recommendMajors.majors??][#list recommendMajors.majors as m]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } },
+                        {
+                            tagName: 'table', classes: ['major-head-table'], attributes: { 'style': 'width:100%;border-collapse:collapse;margin-top:8px;' },
+                            components: [{ tagName: 'tr', components: [
+                                { tagName: 'td', attributes: { 'style': 'width:44px;' }, components: [{ tagName: 'span', classes: ['major-top'], components: 'TOP 1', style: { 'display': 'inline-block', 'background': '#2563eb', 'color': '#fff', 'border-radius': '4px', 'font-size': '12px', 'font-weight': 'bold', 'padding': '2px 8px' } }] },
+                                { tagName: 'td', classes: ['major-name'], components: '${m.majorName!"专业"}' },
+                                { tagName: 'td', classes: ['major-cat'], components: '${m.matchReason!""}' }
+                            ]}]
+                        },
+                        { tagName: 'div', classes: ['quote-box'], components: '${m.majorName!"专业"} 的个性化解读（视力/体能/意向/评价）将在生成时填充', style: { 'margin': '8px 0 0 26px', 'padding': '8px 12px', 'background': '#f8fafc', 'border-left': '3px solid #2563eb', 'border-radius': '0 8px 8px 0', 'color': '#555', 'font-size': '12px' } },
+                        { tagName: 'div', components: '[/#list][/#if]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } }
+                    ]
+                }
+            ]
+        },
+        freemarker: `<#if recommendMajors?? && recommendMajors.majors??>
+<#assign topMajors = recommendMajors.majors>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">专</div></td>
+    <td class="sec-name">5. 专业解读</td>
+    <td style="text-align:right;"><span class="sec-badge">TOP\${topMajors?size} 高频专业</span></td>
+  </tr></table>
+  <#list topMajors as m>
+  <div class="card">
+    <table class="major-head-table"><tr>
+      <td style="width:44px;"><span class="major-top">TOP \${m_index + 1}</span></td>
+      <td class="major-name">\${m.majorName!"-"}</td>
+      <td class="major-cat">\${m.matchReason!""}</td>
+    </tr></table>
+    <#if ai?? && ai.majorInsights??>
+      <#list ai.majorInsights as mi>
+        <#if (mi.majorName!"") == (m.majorName!"")>
+          <#if mi.visionText??><div class="quote-box">\${mi.visionText}</div></#if>
+          <#if mi.bodyText??><div class="quote-box">\${mi.bodyText}</div></#if>
+          <#if mi.intentText??><div class="quote-box">\${mi.intentText}</div></#if>
+          <#if mi.evalText??><div class="quote-box" style="border-left-color:#22c55e;">\${mi.evalText}</div></#if>
+        </#if>
+      </#list>
+    </#if>
+  </div>
+  </#list>
+</div>
+</#if>`,
+        dataSource: { type: 'AI', model: 'zy_major_insight', resultKey: 'ai.majorInsights' }
+    },
+
+    // ============================================================
+    //  卡6 — 薪酬趋势（SVG图表 + 数据卡片）
+    // ============================================================
+    {
+        id: 'dd-e1-card6',
+        label: '卡6·薪酬趋势',
+        hint: 'SVG折线图 + 各专业年薪对比',
+        category: 'E1·就业',
+        typeCode: 'e1_salary_chart',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fef3c7" stroke="#d97706"/><text x="6" y="16" font-size="10" fill="#d97706">薪</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_salary_chart' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '薪' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '6. 薪酬趋势' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '折线图对比' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['chart-box'],
+                    style: { 'border': '1px solid #eef1f6', 'border-radius': '10px', 'padding': '12px', 'margin-top': '10px', 'background': '#fff', 'text-align': 'center', 'color': '#9ca3af', 'font-size': '12px', 'min-height': '160px' },
+                    components: '薪酬折线图（由 AI 生成 SVG 数据后自动填充）'
+                },
+                {
+                    tagName: 'div', classes: ['card'],
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff' },
+                    components: [
+                        { tagName: 'div', components: '[#if recommendMajors?? && recommendMajors.majors??][#list recommendMajors.majors as m]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } },
+                        {
+                            tagName: 'table', classes: ['mdata-head-table'], attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                            components: [{ tagName: 'tr', components: [
+                                { tagName: 'td', attributes: { 'style': 'width:12px;' }, components: [{ tagName: 'div', classes: ['mdata-dot'], style: { 'width': '10px', 'height': '10px', 'border-radius': '5px', 'background': '#2563eb' } }] },
+                                { tagName: 'td', classes: ['mdata-name'], components: '${m.majorName!"专业"}' },
+                                { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['mdata-tag'], components: '五年增幅 +xx%' }] }
+                            ]}]
+                        },
+                        {
+                            tagName: 'table', classes: ['data-3col'], attributes: { 'style': 'width:100%;border-collapse:collapse;margin-top:8px;' },
+                            components: [{ tagName: 'tr', components: [
+                                { tagName: 'td', attributes: { 'style': 'width:33%;text-align:center;padding:4px 0;' }, components: [{ tagName: 'div', classes: ['data-label'], components: '应届起薪(年薪)' }, { tagName: 'div', classes: ['data-value'], components: '${m.avgSalary!"-"}' }] },
+                                { tagName: 'td', attributes: { 'style': 'width:33%;text-align:center;padding:4px 0;' }, components: [{ tagName: 'div', classes: ['data-label'], components: '毕业三年(年薪)' }, { tagName: 'div', classes: ['data-value'], components: '${m.avgThreeSalary!"-"}' }] },
+                                { tagName: 'td', attributes: { 'style': 'width:33%;text-align:center;padding:4px 0;' }, components: [{ tagName: 'div', classes: ['data-label'], components: '毕业五年(年薪)' }, { tagName: 'div', classes: ['data-value'], components: '${m.avgFiveSalary!"-"}' }] }
+                            ]}]
+                        },
+                        { tagName: 'div', components: '[/#list][/#if]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } }
+                    ]
+                }
+            ]
+        },
+        freemarker: `<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">薪</div></td>
+    <td class="sec-name">6. 薪酬趋势</td>
+    <td style="text-align:right;"><span class="sec-badge">折线图对比</span></td>
+  </tr></table>
+  <#if topMajors??>
+  <#if ai.salaryChart??>
+  <#assign sc = ai.salaryChart>
+  <div class="chart-box svg-chart">
+    <div class="chart-legend"><#list sc.lines as l><span class="legend-dot" style="background:\${l.color};"></span>\${l.name}</#list></div>
+    <svg width="\${sc.width}" height="\${sc.height}" viewBox="0 0 \${sc.width} \${sc.height}">
+      <#list sc.yTicks as t><line x1="60" y1="\${t.y}" x2="680" y2="\${t.y}" stroke="#e5e9f0" stroke-width="1"/><text x="45" y="\${t.y + 4}" font-size="10" fill="#9ca3af" text-anchor="end">\${t.label}</text></#list>
+      <#list sc.xLabels as xl><text x="\${xl.x}" y="\${sc.xLabelY}" font-size="11" fill="#6b7280" text-anchor="middle">\${xl.label}</text></#list>
+      <#list sc.lines as l><polyline points="\${l.points}" fill="none" stroke="\${l.color}" stroke-width="2.5"/><#list l.dots as d><circle cx="\${d.x}" cy="\${d.y}" r="4" fill="\${l.color}"/></#list></#list>
+    </svg>
+  </div>
+  <#elseif ai.chart_salary_png??>
+  <div class="chart-box png-chart"><img src="data:image/png;base64,\${ai.chart_salary_png}" style="width:100%;display:block" alt="薪酬趋势图"/></div>
+  </#if>
+  <#list topMajors as m>
+  <div class="card">
+    <table class="mdata-head-table"><tr>
+      <td style="width:12px;"><div class="mdata-dot" style="background:\${palette[m_index % 5]};"></div></td>
+      <td class="mdata-name">\${m.majorName!"-"}</td>
+      <td style="text-align:right;"><#if (m.avgSalary!0)?number gt 0><span class="mdata-tag">五年增幅 +\${(((m.avgFiveSalary?number / m.avgSalary?number) - 1) * 100)?round}%</span></#if></td>
+    </tr></table>
+    <table class="data-3col"><tr>
+      <td><div class="data-label">应届起薪(年薪)</div><div class="data-value">\${fmtWan(m.avgSalary!0)}</div></td>
+      <td><div class="data-label">毕业三年(年薪)</div><div class="data-value">\${fmtWan(m.avgThreeSalary!0)}</div></td>
+      <td><div class="data-label">毕业五年(年薪)</div><div class="data-value">\${fmtWan(m.avgFiveSalary!0)}</div></td>
+    </tr></table>
+  </div>
+  </#list>
+  </#if>
+</div>`,
+        dataSource: { type: 'AI', model: 'zy_employment', resultKey: 'ai.salaryChart' }
+    },
+
+    // ============================================================
+    //  卡7 — 就业趋势（SVG图表 + 就业率卡片）
+    // ============================================================
+    {
+        id: 'dd-e1-card7',
+        label: '卡7·就业趋势',
+        hint: 'SVG折线图 + 各专业就业率',
+        category: 'E1·就业',
+        typeCode: 'e1_employment_chart',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fef3c7" stroke="#d97706"/><text x="6" y="16" font-size="10" fill="#d97706">业</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_employment_chart' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '业' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '7. 就业趋势' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '折线图对比' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['chart-box'],
+                    style: { 'border': '1px solid #eef1f6', 'border-radius': '10px', 'padding': '12px', 'margin-top': '10px', 'background': '#fff', 'text-align': 'center', 'color': '#9ca3af', 'font-size': '12px', 'min-height': '160px' },
+                    components: '就业趋势折线图（由 AI 生成 SVG 数据后自动填充）'
+                },
+                {
+                    tagName: 'div', classes: ['card'],
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff' },
+                    components: [
+                        { tagName: 'div', components: '[#if recommendMajors?? && recommendMajors.majors??][#list recommendMajors.majors as m]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } },
+                        {
+                            tagName: 'table', classes: ['mdata-head-table'], attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                            components: [{ tagName: 'tr', components: [
+                                { tagName: 'td', classes: ['mdata-name'], components: '${m.majorName!"专业"} 就业率: ${m.employmentRate!"-"}' },
+                                { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['mdata-tag'], components: '近三年 增长 ${m.empGrowth!"-"}' }] }
+                            ]}]
+                        },
+                        { tagName: 'div', classes: ['note-box'], components: '*${ai.employmentTrend.overallTrend!""}', style: { 'margin-top': '10px', 'background': '#eff6ff', 'border-radius': '8px', 'padding': '8px 12px', 'font-size': '11px', 'color': '#3b6fd4' } },
+                        { tagName: 'div', components: '[/#list][/#if]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } }
+                    ]
+                }
+            ]
+        },
+        freemarker: `<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">业</div></td>
+    <td class="sec-name">7. 就业趋势</td>
+    <td style="text-align:right;"><span class="sec-badge">折线图对比</span></td>
+  </tr></table>
+  <#if topMajors??>
+  <#if ai.empChart??>
+  <#assign ec = ai.empChart>
+  <div class="chart-box svg-chart">
+    <div class="chart-legend"><#list ec.lines as l><span class="legend-dot" style="background:\${l.color};"></span>\${l.name}</#list></div>
+    <svg width="\${ec.width}" height="\${ec.height}" viewBox="0 0 \${ec.width} \${ec.height}">
+      <#list ec.yTicks as t><line x1="60" y1="\${t.y}" x2="680" y2="\${t.y}" stroke="#e5e9f0" stroke-width="1"/><text x="45" y="\${t.y + 4}" font-size="10" fill="#9ca3af" text-anchor="end">\${t.label}</text></#list>
+      <#list ec.xLabels as xl><text x="\${xl.x}" y="\${ec.xLabelY}" font-size="11" fill="#6b7280" text-anchor="middle">\${xl.label}</text></#list>
+      <#list ec.lines as l><polyline points="\${l.points}" fill="none" stroke="\${l.color}" stroke-width="2.5"/><#list l.dots as d><circle cx="\${d.x}" cy="\${d.y}" r="4" fill="\${l.color}"/></#list></#list>
+    </svg>
+  </div>
+  <#elseif ai.chart_employment_png??>
+  <div class="chart-box png-chart"><img src="data:image/png;base64,\${ai.chart_employment_png}" style="width:100%;display:block" alt="就业趋势图"/></div>
+  </#if>
+  <#list topMajors as m>
+  <div class="card">
+    <table class="mdata-head-table"><tr>
+      <td class="mdata-name">\${m.majorName!"-"} <span style="font-size:11px;color:#6b7280;">就业率: <b>\${m.employmentRate!"-"}</b></span></td>
+      <td style="text-align:right;"><#if m.empGrowth??><span class="mdata-tag">近三年 增长 \${m.empGrowth}</span></#if></td>
+    </tr></table>
+  </div>
+  </#list>
+  <#if ai.employmentTrend?? && ai.employmentTrend.overallTrend??>
+  <div class="note-box">*\${ai.employmentTrend.overallTrend}</div>
+  </#if>
+  </#if>
+</div>`,
+        dataSource: { type: 'AI', model: 'zy_employment', resultKey: 'ai.empChart' }
+    },
+
+    // ============================================================
+    //  卡8 — 就业行业分布
+    // ============================================================
+    {
+        id: 'dd-e1-card8',
+        label: '卡8·行业分布',
+        hint: '各专业毕业生行业去向条形图',
+        category: 'E1·就业',
+        typeCode: 'e1_industry_bar',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fef3c7" stroke="#d97706"/><text x="6" y="16" font-size="10" fill="#d97706">行</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_industry_bar' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '行' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '8. 就业行业分布' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '行业去向图解' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['card'],
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff' },
+                    components: [
+                        { tagName: 'div', components: '[#if recommendMajors?? && recommendMajors.majors??][#list recommendMajors.majors as m]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } },
+                        { tagName: 'div', components: '【${m.majorName!"专业"}】毕业去向分布', style: { 'font-size': '13px', 'font-weight': 'bold', 'color': '#1f2937', 'margin': '8px 0' } },
+                        {
+                            tagName: 'div', classes: ['bar-row'], style: { 'margin-top': '10px' },
+                            components: [
+                                { tagName: 'table', classes: ['bar-label-table'], attributes: { 'style': 'width:100%;border-collapse:collapse;' }, components: [{ tagName: 'tr', components: [
+                                    { tagName: 'td', classes: ['bar-label'], components: '行业名称' },
+                                    { tagName: 'td', classes: ['bar-pct'], components: 'xx%' }
+                                ]}]},
+                                { tagName: 'div', classes: ['bar-track'], style: { 'background': '#f1f3f7', 'border-radius': '6px', 'height': '12px', 'margin-top': '4px' }, components: [{ tagName: 'div', classes: ['bar-fill'], style: { 'height': '12px', 'border-radius': '6px', 'width': '50%', 'background': '#2563eb' } }] }
+                            ]
+                        },
+                        { tagName: 'div', components: '[/#list][/#if]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } }
+                    ]
+                }
+            ]
+        },
+        freemarker: `<#if topMajors?? && topMajors?filter(m -> m.industries?? && (m.industries?size gt 0))?size gt 0>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">行</div></td>
+    <td class="sec-name">8. 就业行业分布</td>
+    <td style="text-align:right;"><span class="sec-badge">行业去向图解</span></td>
+  </tr></table>
+  <#list topMajors as m>
+    <#if m.industries?? && (m.industries?size gt 0)>
+    <div class="card">
+      <table class="mdata-head-table"><tr><td class="mdata-name" style="padding-left:0;">【\${m.majorName!"-"}】毕业去向分布</td></tr></table>
+      <#list m.industries as ind>
+      <div class="bar-row">
+        <table class="bar-label-table"><tr><td class="bar-label">\${ind.name!""}</td><td class="bar-pct">\${ind.pct!0}%</td></tr></table>
+        <div class="bar-track"><div class="bar-fill" style="width:\${ind.pct!0}%; background:\${palette[ind_index % 5]};"></div></div>
+      </div>
+      </#list>
+    </div>
+    </#if>
+  </#list>
+</div>
+</#if>`,
+        dataSource: { type: 'REMOTE', dataView: 'recommend_majors', resultKey: 'recommendMajors.majors.industries' }
+    },
+
+    // ============================================================
+    //  卡9 — 适合的职位
+    // ============================================================
+    {
+        id: 'dd-e1-card9',
+        label: '卡9·适合职位',
+        hint: '每个专业对口的推荐岗位（2列网格）',
+        category: 'E1·就业',
+        typeCode: 'e1_job_grid',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fef3c7" stroke="#d97706"/><text x="6" y="16" font-size="10" fill="#d97706">职</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_job_grid' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '职' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '9. 适合的职位' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '专业 × 职位方向' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['card'],
+                    style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '14px 16px', 'margin-top': '10px', 'background': '#fff' },
+                    components: [
+                        { tagName: 'div', components: '[#if recommendMajors?? && recommendMajors.majors??][#list recommendMajors.majors as m]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } },
+                        { tagName: 'div', components: '【${m.majorName!"专业"}】对口推荐岗位', style: { 'margin-top': '8px', 'font-size': '12px', 'color': '#2563eb', 'font-weight': 'bold' } },
+                        {
+                            tagName: 'table', classes: ['job-grid'], attributes: { 'style': 'width:100%;border-collapse:separate;border-spacing:8px 8px;' },
+                            components: [{ tagName: 'tr', components: [
+                                { tagName: 'td', classes: ['job-cell'], attributes: { 'style': 'width:50%;vertical-align:top;' }, components: [
+                                    { tagName: 'div', classes: ['job-card'], style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '12px 14px', 'background': '#fff' }, components: [
+                                        { tagName: 'div', classes: ['job-name'], components: '职位名称' },
+                                        { tagName: 'div', classes: ['job-salary'], components: 'xxk - xxk' }
+                                    ]}
+                                ]},
+                                { tagName: 'td', classes: ['job-cell'], attributes: { 'style': 'width:50%;vertical-align:top;' }, components: [
+                                    { tagName: 'div', classes: ['job-card'], style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'padding': '12px 14px', 'background': '#fff' }, components: [
+                                        { tagName: 'div', classes: ['job-name'], components: '职位名称' },
+                                        { tagName: 'div', classes: ['job-salary'], components: 'xxk - xxk' }
+                                    ]}
+                                ]}
+                            ]}]
+                        },
+                        { tagName: 'div', components: '[/#list][/#if]', style: { 'font-family': 'monospace', 'font-size': '11px', 'color': '#9ca3af' } }
+                    ]
+                }
+            ]
+        },
+        freemarker: `<#if topMajors??>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">职</div></td>
+    <td class="sec-name">9. 适合的职位</td>
+    <td style="text-align:right;"><span class="sec-badge">\${topMajors?size}专业 × 职位方向</span></td>
+  </tr></table>
+  <#list topMajors as m>
+  <div style="margin-top:8px; font-size:12px; color:#2563eb; font-weight:bold;">【\${m.majorName!"-"}】对口推荐岗位</div>
+    <#if m.jobs?? && (m.jobs?size gt 0)>
+    <table class="job-grid">
+      <#list m.jobs?chunk(2) as row>
+      <tr>
+        <#list row as j>
+        <td class="job-cell">
+          <div class="job-card">
+            <div class="job-name">\${j.name!""}<#if j.badge??><span class="job-badge">\${j.badge}</span></#if></div>
+            <#if j.salary??><div class="job-salary">\${j.salary}<#if j.demand??><span class="job-req">需求: \${j.demand}</span></#if></div></#if>
+            <#if j.desc??><div class="job-desc">\${j.desc}</div></#if>
+            <#if j.tags??><div><#list j.tags as t><span class="tag">\${t}</span></#list></div></#if>
+          </div>
+        </td>
+        </#list>
+        <#if row?size == 1><td class="job-cell"></td></#if>
+      </tr>
+      </#list>
+    </table>
+    <#elseif m.careers?? && (m.careers?size gt 0)>
+    <div style="margin-top:6px;"><#list m.careers as c><span class="tag" style="font-size:12px;line-height:22px;">\${c}</span></#list></div>
+    </#if>
+  </#list>
+</div>
+</#if>`,
+        dataSource: { type: 'REMOTE', dataView: 'recommend_majors', resultKey: 'recommendMajors.majors.jobs' }
+    },
+
+    // ============================================================
+    //  卡10 — 最有机会投档志愿（冲稳保三卡片）
+    // ============================================================
+    {
+        id: 'dd-e1-card10',
+        label: '卡10·冲稳保',
+        hint: '冲/稳/保 三档推荐 + 录取历史对比',
+        category: 'E1·推荐',
+        typeCode: 'e1_recommendation',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#fef2f2" stroke="#ef4444"/><text x="6" y="16" font-size="10" fill="#ef4444">投</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_recommendation' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '投' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '10. 最有机会投档志愿' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '冲稳保梯队' }] }
+                    ]}]
+                },
+                { tagName: 'div', classes: ['zny-card'], style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'margin-top': '12px', 'background': '#fff', 'border-left': '4px solid #ef4444' }, components: [
+                    { tagName: 'div', classes: ['zny-head'], style: { 'padding': '12px 14px 8px 14px;' }, components: [
+                        { tagName: 'table', classes: ['zny-head-table'], attributes: { 'style': 'width:100%;border-collapse:collapse;' }, components: [{ tagName: 'tr', components: [
+                            { tagName: 'td', attributes: { 'style': 'width:64px;' }, components: [{ tagName: 'span', classes: ['zny-level'], components: '冲 · 层次标杆', style: { 'background': '#ef4444', 'border-radius': '6px', 'color': '#fff', 'font-size': '12px', 'font-weight': 'bold', 'padding': '3px 10px' } }] },
+                            { tagName: 'td', classes: ['zny-school'], components: '${recommendation.rush.universityName!"院校"}' },
+                            { tagName: 'td', classes: ['zny-prob'], components: '录取概率约 xx%', style: { 'color': '#ef4444', 'font-size': '12px', 'font-weight': 'bold', 'text-align': 'right' } }
+                        ]}]}
+                    ]},
+                    { tagName: 'div', classes: ['zny-major'], components: '投档意向专业：${recommendation.rush.majorName!"专业"}', style: { 'margin': '0 14px', 'background': '#f8fafc', 'border-radius': '8px', 'padding': '6px 12px', 'font-size': '12px', 'color': '#374151' } },
+                    { tagName: 'div', classes: ['zny-body'], style: { 'padding': '10px 14px 12px 14px', 'border-top': '1px dashed #eef1f6' }, components: [
+                        { tagName: 'div', classes: ['zny-analysis'], components: '位次对比分析：${recommendation.rush.comment!"-"}' }
+                    ]}
+                ]},
+                { tagName: 'div', classes: ['zny-card'], style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'margin-top': '12px', 'background': '#fff', 'border-left': '4px solid #2563eb' }, components: [
+                    { tagName: 'div', classes: ['zny-head'], style: { 'padding': '12px 14px 8px 14px;' }, components: [
+                        { tagName: 'table', classes: ['zny-head-table'], attributes: { 'style': 'width:100%;border-collapse:collapse;' }, components: [{ tagName: 'tr', components: [
+                            { tagName: 'td', attributes: { 'style': 'width:64px;' }, components: [{ tagName: 'span', classes: ['zny-level'], components: '稳 · 层次标杆', style: { 'background': '#2563eb', 'border-radius': '6px', 'color': '#fff', 'font-size': '12px', 'font-weight': 'bold', 'padding': '3px 10px' } }] },
+                            { tagName: 'td', classes: ['zny-school'], components: '${recommendation.steady.universityName!"院校"}' },
+                            { tagName: 'td', classes: ['zny-prob'], components: '录取概率约 xx%', style: { 'color': '#2563eb', 'font-size': '12px', 'font-weight': 'bold', 'text-align': 'right' } }
+                        ]}]}
+                    ]},
+                    { tagName: 'div', classes: ['zny-major'], components: '投档意向专业：${recommendation.steady.majorName!"专业"}', style: { 'margin': '0 14px', 'background': '#f8fafc', 'border-radius': '8px', 'padding': '6px 12px', 'font-size': '12px', 'color': '#374151' } },
+                    { tagName: 'div', classes: ['zny-body'], style: { 'padding': '10px 14px 12px 14px', 'border-top': '1px dashed #eef1f6' }, components: [
+                        { tagName: 'div', classes: ['zny-analysis'], components: '位次对比分析：${recommendation.steady.comment!"-"}' }
+                    ]}
+                ]},
+                { tagName: 'div', classes: ['zny-card'], style: { 'border': '1px solid #e5e9f0', 'border-radius': '10px', 'margin-top': '12px', 'background': '#fff', 'border-left': '4px solid #22c55e' }, components: [
+                    { tagName: 'div', classes: ['zny-head'], style: { 'padding': '12px 14px 8px 14px;' }, components: [
+                        { tagName: 'table', classes: ['zny-head-table'], attributes: { 'style': 'width:100%;border-collapse:collapse;' }, components: [{ tagName: 'tr', components: [
+                            { tagName: 'td', attributes: { 'style': 'width:64px;' }, components: [{ tagName: 'span', classes: ['zny-level'], components: '保 · 层次标杆', style: { 'background': '#22c55e', 'border-radius': '6px', 'color': '#fff', 'font-size': '12px', 'font-weight': 'bold', 'padding': '3px 10px' } }] },
+                            { tagName: 'td', classes: ['zny-school'], components: '${recommendation.safety.universityName!"院校"}' },
+                            { tagName: 'td', classes: ['zny-prob'], components: '录取概率约 xx%', style: { 'color': '#22c55e', 'font-size': '12px', 'font-weight': 'bold', 'text-align': 'right' } }
+                        ]}]}
+                    ]},
+                    { tagName: 'div', classes: ['zny-major'], components: '投档意向专业：${recommendation.safety.majorName!"专业"}', style: { 'margin': '0 14px', 'background': '#f8fafc', 'border-radius': '8px', 'padding': '6px 12px', 'font-size': '12px', 'color': '#374151' } },
+                    { tagName: 'div', classes: ['zny-body'], style: { 'padding': '10px 14px 12px 14px', 'border-top': '1px dashed #eef1f6' }, components: [
+                        { tagName: 'div', classes: ['zny-analysis'], components: '位次对比分析：${recommendation.safety.comment!"-"}' }
+                    ]}
+                ]}
+            ]
+        },
+        freemarker: `<#if recommendation??>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">投</div></td>
+    <td class="sec-name">10. 最有机会投档志愿</td>
+    <td style="text-align:right;"><span class="sec-badge">冲稳保梯队</span></td>
+  </tr></table>
+  <#macro znyCard rv level levelColor>
+    <#assign ar = (rv.admissionRate!"0")?number>
+    <div class="zny-card">
+      <div class="zny-head">
+        <table class="zny-head-table"><tr>
+          <td style="width:64px;"><span class="zny-level" style="background:\${levelColor};">\${level} · 层次标杆</span></td>
+          <td class="zny-school">\${rv.universityName!"-"}</td>
+          <td class="zny-prob" style="color:\${levelColor};">录取概率约 <#if ar lt 1>\${(ar * 100)?round}<#else>\${ar}</#if>%</td>
+        </tr></table>
+      </div>
+      <div class="zny-major">投档意向专业：<b>\${rv.majorName!"-"}</b></div>
+      <div class="zny-body"><div class="zny-analysis">位次对比分析：\${rv.comment!""}</div></div>
+    </div>
+  </#macro>
+  <#if recommendation.rush?? && recommendation.rush?is_hash><@znyCard rv=recommendation.rush level="冲" levelColor="#ef4444"/></#if>
+  <#if recommendation.steady?? && recommendation.steady?is_hash><@znyCard rv=recommendation.steady level="稳" levelColor="#2563eb"/></#if>
+  <#if recommendation.safety?? && recommendation.safety?is_hash><@znyCard rv=recommendation.safety level="保" levelColor="#22c55e"/></#if>
+</div>
+</#if>`,
+        dataSource: { type: 'AI', model: 'zy_recommend', resultKey: 'recommendation' }
+    },
+
+    // ============================================================
+    //  卡11 — 总结与核心建议（评分卡 + 结论 + 建议）
+    // ============================================================
+    {
+        id: 'dd-e1-card11',
+        label: '卡11·总结建议',
+        hint: '综合评级评分卡 + 诊断结论 + 操作建议',
+        category: 'E1·推荐',
+        typeCode: 'e1_conclusion',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="18" rx="3" fill="#1f3d7a"/><text x="6" y="16" font-size="10" fill="#ffd34d">结</text></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['sec'],
+            attributes: { 'data-section-type': 'e1_conclusion' },
+            components: [
+                {
+                    tagName: 'table', classes: ['sec-title-table'],
+                    attributes: { 'style': 'width:100%;border-collapse:collapse;' },
+                    components: [{ tagName: 'tr', components: [
+                        { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '结' }] },
+                        { tagName: 'td', classes: ['sec-name'], components: '11. 总结与核心建议' },
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '终审评估' }] }
+                    ]}]
+                },
+                {
+                    tagName: 'div', classes: ['score-card'],
+                    style: { 'background': '#1f3d7a', 'border-radius': '12px', 'padding': '20px 18px', 'margin-top': '10px', 'color': '#ffffff', 'text-align': 'center' },
+                    components: [
+                        { tagName: 'div', classes: ['score-title'], components: '高考志愿表综合评分与评估结果', style: { 'font-size': '14px', 'letter-spacing': '1px', 'color': '#dbe4f5' } },
+                        { tagName: 'div', classes: ['score-grade'], components: '综合评级：${ai.conclusionAdvice.grade!"A+ 级"}', style: { 'font-size': '26px', 'font-weight': 'bold', 'color': '#ffd34d', 'margin-top': '4px' } },
+                        {
+                            tagName: 'table', classes: ['score-3col'], attributes: { 'style': 'width:100%;border-collapse:separate;border-spacing:8px 0;margin-top:14px;' },
+                            components: [{ tagName: 'tr', components: [
+                                { tagName: 'td', attributes: { 'style': 'width:33%;background:#2a4d92;border-radius:8px;padding:10px 6px;text-align:center;' }, components: [{ tagName: 'div', classes: ['score-num'], components: '${student.score!"-"} 分 / ${student.rank!"-"}' }, { tagName: 'div', classes: ['score-cap'], components: '考生成绩 / 全省位次' }] },
+                                { tagName: 'td', attributes: { 'style': 'width:33%;background:#2a4d92;border-radius:8px;padding:10px 6px;text-align:center;' }, components: [{ tagName: 'div', classes: ['score-num'], components: '超越 ${student.beatPercent!"-"} 考生' }, { tagName: 'div', classes: ['score-cap'], components: '全省竞争力水位' }] },
+                                { tagName: 'td', attributes: { 'style': 'width:33%;background:#2a4d92;border-radius:8px;padding:10px 6px;text-align:center;' }, components: [{ tagName: 'div', classes: ['score-num'], components: '${batch!"-"}' }, { tagName: 'div', classes: ['score-cap'], components: '目标院校梯队定位' }] }
+                            ]}]
+                        },
+                        { tagName: 'div', components: '专家总评：${ai.conclusionAdvice.overallSummary!""}', style: { 'margin-top': '14px', 'font-size': '11px', 'color': '#dbe4f5', 'line-height': '1.7', 'text-align': 'justify' } }
+                    ]
+                }
+            ]
+        },
+        freemarker: `<#if ai.conclusionAdvice??>
+<#assign ca = ai.conclusionAdvice>
+<div class="sec">
+  <table class="sec-title-table"><tr>
+    <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">结</div></td>
+    <td class="sec-name">11. 总结与核心建议</td>
+    <td style="text-align:right;"><span class="sec-badge">终审评估</span></td>
+  </tr></table>
+  <div class="score-card">
+    <div class="score-title">高考志愿表综合评分与评估结果</div>
+    <div class="score-grade">综合评级：\${ca.grade!"评估中"}</div>
+    <table class="score-3col"><tr>
+      <td><div class="score-num">\${tScore} 分 / \${rnk}</div><div class="score-cap">考生成绩 / 全省位次</div></td>
+      <td><div class="score-num"><#if student.beatPercent??>超越 \${student.beatPercent}% 考生<#else>-</#if></div><div class="score-cap">全省竞争力水位</div></td>
+      <td><div class="score-num">\${batch!"-"}</div><div class="score-cap">目标院校梯队定位</div></td>
+    </tr></table>
+    <div style="margin-top:14px; font-size:11px; color:#dbe4f5; line-height:1.7; text-align:justify;">专家总评：\${ca.overallSummary!""}</div>
+  </div>
+  <#if ca.conclusions?? && (ca.conclusions?size gt 0)>
+  <div style="margin-top:14px; font-size:13px; font-weight:bold; color:#1f2937;">● 关键性诊断结论</div>
+  <#list ca.conclusions as c>
+  <div class="check-item">
+    <table class="check-table"><tr><td style="width:20px;"><div class="concl-num">\${c_index + 1}</div></td><td class="check-head">\${c.title!""}</td></tr></table>
+    <div class="check-body">\${c.text!""}</div>
+  </div>
+  </#list>
+  </#if>
+  <#if ca.tips?? && (ca.tips?size gt 0)>
+  <div style="margin-top:14px; font-size:13px; font-weight:bold; color:#1f2937;">! 关键性提交与操作建议</div>
+  <#list ca.tips as t>
+  <div class="check-item">
+    <table class="check-table"><tr><td style="width:20px;"><div class="tip-icon">✓</div></td><td class="check-head" style="color:#2563eb;">\${t.title!""}</td></tr></table>
+    <div class="check-body">\${t.text!""}</div>
+  </div>
+  </#list>
+  </#if>
+</div>
+</#if>`,
+        dataSource: { type: 'AI', model: 'zy_recommend', resultKey: 'ai.conclusionAdvice' }
+    },
+
+    // ============================================================
+    //  报告页脚
+    // ============================================================
+    {
+        id: 'dd-e1-footer',
+        label: '报告页脚',
+        hint: '底部免责声明',
+        category: 'E1·结构',
+        typeCode: 'e1_footer',
+        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="17" width="20" height="3" rx="1" fill="#9ca3af"/><line x1="6" y1="14" x2="18" y2="14" stroke="#d1d5db" stroke-width="1"/></svg>',
+        content: {
+            tagName: 'div',
+            classes: ['footer-note'],
+            attributes: { 'data-section-type': 'e1_footer' },
+            components: '点点升学 · 志愿填报分析报告 | 本报告基于历史录取数据与公开就业数据生成，仅供志愿填报参考',
+            style: { 'text-align': 'center', 'color': '#9ca3af', 'font-size': '10px', 'border-top': '1px solid #eef1f6', 'padding-top': '12px', 'margin-top': '30px' }
+        },
+        freemarker: `<div class="footer-note">
+  点点升学 · 志愿填报分析报告 | 本报告基于历史录取数据与公开就业数据生成，仅供志愿填报参考
 </div>`,
         dataSource: null
-    },
-    {
-        id: 'dd-student-info',
-        label: '学生信息卡',
-        hint: '姓名/学校/年级等',
-        category: '数据展示',
-        typeCode: 'data_table',
-        categoryType: 'data',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="3" width="18" height="20" rx="2" fill="#dbeafe"/><circle cx="12" cy="9" r="3" fill="#2563eb"/><path d="M6 18c0-3.3 2.7-6 6-6s6 2.7 6 6" fill="#2563eb"/></svg>',
-        content: {
-            tagName: 'div',
-            classes: ['section', 'student-info-card'],
-            attributes: { 'data-section-type': 'data_table', 'data-table-type': 'student' },
-            components: [
-                { tagName: 'h2', components: '学生基本信息', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
-                {
-                    tagName: 'div',
-                    style: { 'display': 'grid', 'grid-template-columns': '1fr 1fr', 'gap': '10px' },
-                    components: [
-                        { tagName: 'div', components: [{ tagName: 'span', components: '姓名: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.name!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', components: '学校: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.schoolName!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', components: '省份: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.province!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', components: '选科: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.subjectCombination!"-"}', style: { 'font-weight': '500' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', components: '总分: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.totalScore!"-"}', style: { 'font-weight': '500', 'color': '#c9a96e' } }] },
-                        { tagName: 'div', components: [{ tagName: 'span', components: '位次: ', style: { 'color': '#64748b' } }, { tagName: 'span', components: '${student.rank!"-"}', style: { 'font-weight': '500', 'color': '#c9a96e' } }] }
-                    ]
-                }
-            ]
-        },
-        freemarker: `<div class="section student-info-card" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
-  <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">学生基本信息</h2>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-    <div><span style="color:#64748b;">姓名:</span> <strong>\${student.name!"-"}</strong></div>
-    <div><span style="color:#64748b;">学校:</span> <strong>\${student.schoolName!"-"}</strong></div>
-    <div><span style="color:#64748b;">省份:</span> <strong>\${student.province!"-"}</strong></div>
-    <div><span style="color:#64748b;">选科:</span> <strong>\${student.subjectCombination!"-"}</strong></div>
-    <div><span style="color:#64748b;">总分:</span> <strong style="color:#c9a96e;">\${student.totalScore!"-"}</strong></div>
-    <div><span style="color:#64748b;">位次:</span> <strong style="color:#c9a96e;">\${student.rank!"-"}</strong></div>
-  </div>
-</div>`,
-        dataSource: { type: 'BUILTIN', function: 'demoStudent', resultKey: 'student' }
-    },
-    {
-        id: 'dd-score-table',
-        label: '成绩表格',
-        hint: '各科分数一览',
-        category: '数据展示',
-        typeCode: 'data_table',
-        categoryType: 'data',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="4" width="18" height="16" rx="2" fill="#dbeafe"/><rect x="6" y="7" width="12" height="2" fill="#2563eb" opacity="0.5"/><rect x="6" y="11" width="8" height="2" fill="#2563eb" opacity="0.3"/><rect x="6" y="15" width="10" height="2" fill="#2563eb" opacity="0.3"/></svg>',
-        content: {
-            tagName: 'div',
-            classes: ['section', 'score-table'],
-            attributes: { 'data-section-type': 'data_table', 'data-table-type': 'scores' },
-            components: [
-                { tagName: 'h2', components: '成绩记录', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
-                {
-                    tagName: 'table',
-                    style: { 'width': '100%', 'border-collapse': 'collapse', 'font-size': '13px' },
-                    components: [
-                        {
-                            tagName: 'thead',
-                            components: [{
-                                tagName: 'tr',
-                                style: { 'background': '#e2e8f0' },
-                                components: [
-                                    { tagName: 'th', components: '考试类型', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', components: '日期', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', components: '总分', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', components: '校排名', style: { 'padding': '8px 10px', 'text-align': 'left' } }
-                                ]
-                            }]
-                        },
-                        {
-                            tagName: 'tbody',
-                            components: [{
-                                tagName: 'tr',
-                                style: { 'border-bottom': '1px solid #e2e8f0' },
-                                components: [
-                                    { tagName: 'td', attributes: { 'colspan': '4' }, components: '<span style="color:#94a3b8;font-size:12px;">成绩列表（生成报告时按学生成绩自动填充）</span>', style: { 'padding': '8px 10px', 'text-align': 'center' } }
-                                ]
-                            }]
-                        }
-                    ]
-                }
-            ]
-        },
-        freemarker: `<div class="section score-table" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
-  <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">成绩记录</h2>
-  <table style="width:100%;border-collapse:collapse;font-size:13px;">
-    <thead><tr style="background:#e2e8f0;">
-      <th style="padding:8px 10px;text-align:left;">考试类型</th>
-      <th style="padding:8px 10px;text-align:left;">日期</th>
-      <th style="padding:8px 10px;text-align:left;">总分</th>
-      <th style="padding:8px 10px;text-align:left;">校排名</th>
-    </tr></thead>
-    <tbody>
-      [#list scores as s]
-      <tr style="border-bottom:1px solid #e2e8f0;">
-        <td style="padding:8px 10px;">\${s.examType!"-"}</td>
-        <td style="padding:8px 10px;">\${s.examDate!"-"}</td>
-        <td style="padding:8px 10px;font-weight:600;color:#c9a96e;">\${s.totalScore!"-"}</td>
-        <td style="padding:8px 10px;">\${s.schoolRank!"-"}</td>
-      </tr>
-      [/#list]
-    </tbody>
-  </table>
-</div>`,
-        dataSource: { type: 'BUILTIN', function: 'demoScores', resultKey: 'scores' }
-    },
-    {
-        id: 'dd-ai-advice',
-        label: 'AI 升学建议',
-        hint: 'AI 生成的建议文字',
-        category: 'AI生成',
-        typeCode: 'ai_advice',
-        categoryType: 'ai',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="3" width="20" height="18" rx="2" fill="#fef3c7"/><circle cx="12" cy="10" r="3" fill="#d97706"/><path d="M8 16h8M9 18h6" stroke="#d97706" stroke-width="1.5" stroke-linecap="round"/></svg>',
-        content: {
-            tagName: 'div',
-            classes: ['section', 'ai-advice'],
-            attributes: { 'data-section-type': 'ai_advice' },
-            components: [
-                { tagName: 'h2', components: '🎯 升学建议', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
-                {
-                    tagName: 'div',
-                    style: { 'padding': '15px', 'background': '#fef9ef', 'border-radius': '8px', 'border': '1px solid #fde68a' },
-                    components: [
-                        { tagName: 'div', classes: ['ai-summary'], components: '${aiAdvice.summary!"AI建议生成中..."}', style: { 'font-size': '14px', 'font-weight': '500', 'margin-bottom': '12px', 'color': '#92400e' } },
-                        { tagName: 'div', classes: ['ai-recommendations'], components: '<span style="color:#94a3b8;font-size:12px;">AI 建议列表（生成报告时自动填充）</span>', style: { 'font-size': '13px', 'line-height': '1.8' } }
-                    ]
-                }
-            ]
-        },
-        freemarker: `<div class="section ai-advice" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
-  <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#127919; 升学建议</h2>
-  <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;">
-    <div style="font-size:14px;font-weight:500;margin-bottom:12px;color:#92400e;">\${aiAdvice.summary!"AI建议生成中..."}</div>
-    [#if aiAdvice.recommendations??]
-    [#list aiAdvice.recommendations as r]
-    <div style="margin:8px 0;padding:8px;background:white;border-radius:6px;">
-      <strong style="color:#b45309;">\${r.category!""}</strong>
-      <p style="margin:4px 0;font-size:13px;line-height:1.6;">\${r.content!""}</p>
-      <span style="font-size:11px;color:#92400e;">置信度: \${r.confidence!"medium"}</span>
-    </div>
-    [/#list]
-    [/#if]
-  </div>
-</div>`,
-        dataSource: { type: 'AI', model: 'qwen-max', resultKey: 'aiAdvice' }
-    },
-    {
-        id: 'dd-ai-analysis',
-        label: 'AI 数据分析',
-        hint: 'AI 生成的分析文字',
-        category: 'AI生成',
-        typeCode: 'ai_analysis',
-        categoryType: 'ai',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="2" y="3" width="20" height="18" rx="2" fill="#fef3c7"/><rect x="6" y="14" width="3" height="4" fill="#d97706" rx="1"/><rect x="11" y="10" width="3" height="8" fill="#d97706" rx="1" opacity="0.7"/><rect x="16" y="7" width="3" height="11" fill="#d97706" rx="1" opacity="0.4"/></svg>',
-        content: {
-            tagName: 'div',
-            classes: ['section', 'ai-analysis'],
-            attributes: { 'data-section-type': 'ai_analysis' },
-            components: [
-                { tagName: 'h2', components: '📊 数据分析', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
-                {
-                    tagName: 'div',
-                    style: { 'padding': '15px', 'background': '#fef9ef', 'border-radius': '8px', 'border': '1px solid #fde68a', 'line-height': '1.8' },
-                    components: [
-                        { tagName: 'p', components: '${aiAnalysis.trendAnalysis!"数据分析生成中..."}', style: { 'font-size': '13px', 'margin-bottom': '10px' } },
-                        {
-                            tagName: 'div',
-                            style: { 'display': 'grid', 'grid-template-columns': '1fr 1fr', 'gap': '10px', 'margin-top': '10px' },
-                            components: [
-                                { tagName: 'div', components: [{ tagName: 'span', components: '优势学科: ', style: { 'color': '#64748b', 'font-size': '12px' } }, { tagName: 'span', components: '${aiAnalysis.strengthSubjects?join(", ")!"-"}', style: { 'font-weight': '500', 'color': '#10b981' } }] },
-                                { tagName: 'div', components: [{ tagName: 'span', components: '薄弱学科: ', style: { 'color': '#64748b', 'font-size': '12px' } }, { tagName: 'span', components: '${aiAnalysis.weakSubjects?join(", ")!"-"}', style: { 'font-weight': '500', 'color': '#ef4444' } }] }
-                            ]
-                        }
-                    ]
-                }
-            ]
-        },
-        freemarker: `<div class="section ai-analysis" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
-  <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#128202; 数据分析</h2>
-  <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;line-height:1.8;">
-    <p style="font-size:13px;margin-bottom:10px;">\${aiAnalysis.trendAnalysis!"数据分析生成中..."}</p>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
-      <div><span style="color:#64748b;font-size:12px;">优势学科:</span> <strong style="color:#10b981;">\${aiAnalysis.strengthSubjects?join(", ")!"-"}</strong></div>
-      <div><span style="color:#64748b;font-size:12px;">薄弱学科:</span> <strong style="color:#ef4444;">\${aiAnalysis.weakSubjects?join(", ")!"-"}</strong></div>
-    </div>
-  </div>
-</div>`,
-        dataSource: { type: 'AI', model: 'qwen-plus', resultKey: 'aiAnalysis' }
-    },
-    {
-        id: 'dd-recommend-list',
-        label: '推荐院校表',
-        hint: '推荐院校清单',
-        category: '数据展示',
-        typeCode: 'data_table',
-        categoryType: 'data',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="4" width="18" height="16" rx="2" fill="#dbeafe"/><rect x="6" y="7" width="4" height="4" rx="1" fill="#2563eb" opacity="0.6"/><rect x="12" y="7" width="6" height="2" rx="1" fill="#2563eb" opacity="0.4"/><rect x="6" y="13" width="4" height="4" rx="1" fill="#2563eb" opacity="0.6"/><rect x="12" y="13" width="6" height="2" rx="1" fill="#2563eb" opacity="0.4"/></svg>',
-        content: {
-            tagName: 'div',
-            classes: ['section', 'recommend-list'],
-            attributes: { 'data-section-type': 'data_table', 'data-table-type': 'recommend' },
-            components: [
-                { tagName: 'h2', components: '🎓 推荐院校', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
-                {
-                    tagName: 'table',
-                    style: { 'width': '100%', 'border-collapse': 'collapse', 'font-size': '13px' },
-                    components: [
-                        {
-                            tagName: 'thead',
-                            components: [{
-                                tagName: 'tr',
-                                style: { 'background': '#e2e8f0' },
-                                components: [
-                                    { tagName: 'th', components: '院校', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', components: '匹配度', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', components: '档位', style: { 'padding': '8px 10px', 'text-align': 'left' } },
-                                    { tagName: 'th', components: '2025录取分', style: { 'padding': '8px 10px', 'text-align': 'left' } }
-                                ]
-                            }]
-                        },
-                        {
-                            tagName: 'tbody',
-                            components: [{
-                                tagName: 'tr',
-                                style: { 'border-bottom': '1px solid #e2e8f0' },
-                                components: [
-                                    { tagName: 'td', components: '示例院校', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', components: '85%', style: { 'padding': '8px 10px', 'color': '#10b981' } },
-                                    { tagName: 'td', components: '冲', style: { 'padding': '8px 10px' } },
-                                    { tagName: 'td', components: '612', style: { 'padding': '8px 10px' } }
-                                ]
-                            }]
-                        }
-                    ]
-                }
-            ]
-        },
-        freemarker: `<div class="section recommend-list" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
-  <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#127891; 推荐院校</h2>
-  <table style="width:100%;border-collapse:collapse;font-size:13px;">
-    <thead><tr style="background:#e2e8f0;">
-      <th style="padding:8px 10px;text-align:left;">院校</th>
-      <th style="padding:8px 10px;text-align:left;">匹配度</th>
-      <th style="padding:8px 10px;text-align:left;">档位</th>
-      <th style="padding:8px 10px;text-align:left;">2025录取分</th>
-    </tr></thead>
-    <tbody>
-      [#list recommendList as r]
-      <tr style="border-bottom:1px solid #e2e8f0;">
-        <td style="padding:8px 10px;font-weight:500;">\${r.uniName!"-"}</td>
-        <td style="padding:8px 10px;color:#10b981;">\${r.probability!"-"}</td>
-        <td style="padding:8px 10px;">
-          <span style="padding:2px 8px;border-radius:10px;font-size:11px;background:">
-            [#if r.tier == "冲"]#fde68a;color:#92400e;
-            [#elseif r.tier == "稳"]#dbeafe;color:#1e40af;
-            [#else]#dcfce7;color:#166534;[/#if]
-            \${r.tier!"-"}</span>
-        </td>
-        <td style="padding:8px 10px;">\${r.admissionScore!"-"}</td>
-      </tr>
-      [/#list]
-    </tbody>
-  </table>
-</div>`,
-        dataSource: { type: 'REMOTE', dataView: 'chongWenBao', resultKey: 'recommendList' }
-    },
-    {
-        id: 'dd-ai-policy',
-        label: 'AI 政策解读',
-        hint: 'AI 生成的政策解读',
-        category: 'AI生成',
-        typeCode: 'ai_policy',
-        categoryType: 'ai',
-        icon: '<svg viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="4" width="18" height="16" rx="2" fill="#fef3c7"/><path d="M12 7v6M9 10h6" stroke="#d97706" stroke-width="1.5" stroke-linecap="round"/></svg>',
-        content: {
-            tagName: 'div',
-            classes: ['section', 'ai-policy'],
-            attributes: { 'data-section-type': 'ai_policy' },
-            components: [
-                { tagName: 'h2', components: '📋 政策解读', style: { 'font-size': '16px', 'color': '#1a1a2e', 'border-left': '4px solid #c9a96e', 'padding-left': '10px', 'margin-bottom': '15px' } },
-                {
-                    tagName: 'div',
-                    style: { 'padding': '15px', 'background': '#fef9ef', 'border-radius': '8px', 'border': '1px solid #fde68a' },
-                    components: [
-                        { tagName: 'p', components: '${aiPolicy.summary!"政策解读生成中..."}', style: { 'font-size': '13px', 'line-height': '1.8' } }
-                    ]
-                }
-            ]
-        },
-        freemarker: `<div class="section ai-policy" style="margin:20px 0;padding:15px;background:#f8fafc;border-radius:8px;">
-  <h2 style="font-size:16px;color:#1a1a2e;border-left:4px solid #c9a96e;padding-left:10px;margin-bottom:15px;">&#128203; 政策解读</h2>
-  <div style="padding:15px;background:#fef9ef;border-radius:8px;border:1px solid #fde68a;">
-    <p style="font-size:13px;line-height:1.8;">\${aiPolicy.summary!"政策解读生成中..."}</p>
-    [#if aiPolicy.policyChanges??]
-    [#list aiPolicy.policyChanges as p]
-    <div style="margin:10px 0;padding:10px;background:white;border-radius:6px;border-left:3px solid #c9a96e;">
-      <strong style="color:#1a1a2e;">\${p.title!""}</strong>
-      <p style="margin:4px 0;font-size:12px;color:#64748b;">\${p.impact!""}</p>
-      <p style="margin:4px 0;font-size:12px;color:#92400e;">建议: \${p.suggestion!""}</p>
-    </div>
-    [/#list]
-    [/#if]
-  </div>
-</div>`,
-        dataSource: { type: 'AI', model: 'qwen-plus', resultKey: 'aiPolicy' }
     }
 ];
 
-// 基础布局块（GrapesJS内置扩展）
-const BASIC_BLOCKS = [
+// ============================================================
+//  基础布局块（通用，保留不变）
+// ============================================================
+var BASIC_BLOCKS = [
     {
         id: 'container',
         label: '容器',

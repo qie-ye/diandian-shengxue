@@ -18,6 +18,113 @@ const state = {
     apiBase: '' // 同域部署
 };
 
+// E1 完整报告样式（从 V19 迁移提取），保存模板时注入 htmlContent，保证发版后报告带完整样式
+var E1_TEMPLATE_CSS = `
+  @page { size: A4; margin: 14mm 12mm; @bottom-center { content: counter(page); font-size:10px; color:#9ca3af; } }
+  * { margin:0; padding:0; }
+  body { font-family:"PingFang SC","Microsoft YaHei","SimSun",sans-serif; color:#333; font-size:13px; line-height:1.8; }
+  .page { width:794px; margin:0 auto; background:#ffffff; padding:28px 26px 40px 26px; }
+
+  .report-header { background:#1f3d7a; border-radius:10px; padding:20px 24px; position:relative; }
+  .report-header .rh-title { color:#ffffff; font-size:20px; font-weight:bold; letter-spacing:2px; }
+  .report-header .rh-sub { color:#b9c8e8; font-size:11px; margin-top:6px; letter-spacing:1px; }
+  .rh-badge { position:absolute; right:20px; top:20px; padding:3px 14px; border-radius:14px; font-size:12px; font-weight:bold; }
+  .badge-ok { background:#22c55e; color:#fff; }
+  .badge-risk { background:#f59e0b; color:#fff; }
+  .badge-pending { background:#64748b; color:#fff; }
+
+  .sec { margin-top:26px; page-break-inside:auto; }
+  .card, .zny-card, .score-card, .chart-box { page-break-inside:avoid; }
+  .sec-title-table { width:100%; border-collapse:collapse; }
+  .sec-icon { width:26px; height:26px; border-radius:6px; color:#fff; font-size:13px; font-weight:bold; text-align:center; line-height:26px; }
+  .sec-name { font-size:15px; font-weight:bold; color:#1f2937; padding-left:8px; }
+  .sec-badge { display:inline-block; font-size:11px; color:#3b82f6; border:1px solid #93c5fd; border-radius:10px; padding:1px 10px; background:#eff6ff; line-height:18px; }
+
+  .card { border:1px solid #e5e9f0; border-radius:10px; padding:14px 16px; margin-top:10px; background:#fff; }
+  .text-justify { text-align:justify; }
+  .hl-blue { color:#2563eb; font-weight:bold; }
+
+  .check-item { margin-top:10px; }
+  .check-table { width:100%; border-collapse:collapse; }
+  .check-icon { width:22px; height:22px; border-radius:11px; color:#fff; text-align:center; line-height:22px; font-size:12px; font-weight:bold; }
+  .ci-ok { background:#22c55e; } .ci-warn { background:#f59e0b; } .ci-risk { background:#ef4444; }
+  .check-head { font-size:13px; font-weight:bold; color:#1f2937; padding-left:8px; }
+  .check-body { margin:6px 0 0 30px; padding:8px 12px; background:#f8fafc; border:1px solid #eef1f6; border-radius:8px; color:#555; font-size:12px; }
+
+  .major-head-table { width:100%; border-collapse:collapse; }
+  .major-top { display:inline-block; background:#2563eb; color:#fff; border-radius:4px; font-size:12px; font-weight:bold; padding:2px 8px; white-space:nowrap; }
+  .major-name { font-size:14px; font-weight:bold; color:#111827; padding-left:10px; }
+  .major-cat { font-size:11px; color:#6b7280; padding-left:8px; }
+  .major-freq { font-size:11px; color:#2563eb; text-align:right; }
+  .sub-title-table { width:100%; border-collapse:collapse; margin-top:12px; }
+  .sub-icon { width:20px; height:20px; border-radius:10px; color:#fff; text-align:center; line-height:20px; font-size:11px; }
+  .sub-title { font-size:13px; font-weight:bold; color:#1f2937; padding-left:6px; }
+  .quote-box { margin:8px 0 0 26px; padding:8px 12px; background:#f8fafc; border-left:3px solid #2563eb; border-radius:0 8px 8px 0; color:#555; font-size:12px; }
+
+  .chart-box { border:1px solid #eef1f6; border-radius:10px; padding:12px; margin-top:10px; background:#fff; }
+  .chart-legend { text-align:center; font-size:11px; color:#555; margin-bottom:6px; }
+  .legend-dot { display:inline-block; width:16px; height:3px; border-radius:2px; vertical-align:middle; margin:0 4px 2px 12px; }
+
+  .mdata-head-table { width:100%; border-collapse:collapse; }
+  .mdata-dot { width:10px; height:10px; border-radius:5px; }
+  .mdata-name { font-size:13px; font-weight:bold; padding-left:8px; color:#1f2937; }
+  .mdata-tag { font-size:11px; color:#16a34a; border:1px solid #bbf7d0; background:#f0fdf4; border-radius:8px; padding:1px 8px; text-align:right; white-space:nowrap; }
+  .data-3col { width:100%; border-collapse:collapse; margin-top:8px; }
+  .data-3col td { width:33%; text-align:center; padding:4px 0; }
+  .data-label { font-size:11px; color:#9ca3af; }
+  .data-value { font-size:13px; font-weight:bold; color:#1f2937; }
+  .note-box { margin-top:10px; background:#eff6ff; border-radius:8px; padding:8px 12px; font-size:11px; color:#3b6fd4; line-height:1.7; }
+
+  .bar-row { margin-top:10px; }
+  .bar-label-table { width:100%; border-collapse:collapse; }
+  .bar-label { font-size:12px; color:#374151; }
+  .bar-pct { font-size:12px; color:#6b7280; text-align:right; }
+  .bar-track { background:#f1f3f7; border-radius:6px; height:12px; margin-top:4px; }
+  .bar-fill { height:12px; border-radius:6px; }
+
+  .job-grid { width:100%; border-collapse:separate; border-spacing:8px 8px; margin:2px -8px 0 -8px; }
+  .job-cell { width:50%; vertical-align:top; }
+  .job-card { border:1px solid #e5e9f0; border-radius:10px; padding:12px 14px; background:#fff; height:100%; }
+  .job-name { font-size:13px; font-weight:bold; color:#1f2937; }
+  .job-badge { font-size:10px; color:#2563eb; background:#eff6ff; border-radius:4px; padding:1px 6px; margin-left:6px; white-space:nowrap; }
+  .job-salary { font-size:13px; font-weight:bold; color:#dc2626; margin-top:6px; }
+  .job-req { font-size:11px; color:#6b7280; margin-left:8px; }
+  .job-desc { font-size:11px; color:#555; margin-top:4px; line-height:1.6; }
+  .tag { display:inline-block; font-size:10px; color:#4b5563; background:#f3f4f6; border-radius:4px; padding:0 6px; margin:6px 4px 0 0; line-height:16px; }
+
+  .zny-card { border:1px solid #e5e9f0; border-radius:10px; margin-top:12px; background:#fff; }
+  .zny-head { padding:12px 14px 8px 14px; }
+  .zny-head-table { width:100%; border-collapse:collapse; }
+  .zny-level { border-radius:6px; color:#fff; font-size:12px; font-weight:bold; padding:3px 10px; white-space:nowrap; }
+  .zny-school { font-size:15px; font-weight:bold; color:#1f2937; padding-left:10px; }
+  .zny-prob { font-size:12px; font-weight:bold; text-align:right; white-space:nowrap; }
+  .zny-major { margin:0 14px; background:#f8fafc; border-radius:8px; padding:6px 12px; font-size:12px; color:#374151; }
+  .rank-table { width:100%; border-collapse:collapse; margin-top:6px; }
+  .rank-table td { text-align:center; border:1px solid #eef1f6; padding:5px 2px; background:#fff; }
+  .rank-label { font-size:10px; color:#9ca3af; }
+  .rank-value { font-size:12px; font-weight:bold; color:#1f2937; }
+  .rank-cur .rank-value { color:#2563eb; }
+  .zny-analysis { margin:8px 14px 12px 14px; font-size:11px; color:#6b7280; line-height:1.7; }
+  .zny-body { padding:10px 14px 12px 14px; border-top:1px dashed #eef1f6; }
+
+  .score-card { background:#1f3d7a; border-radius:12px; padding:20px 18px; margin-top:10px; color:#fff; text-align:center; }
+  .score-title { font-size:14px; letter-spacing:1px; color:#dbe4f5; }
+  .score-grade { font-size:26px; font-weight:bold; color:#ffd34d; margin-top:4px; }
+  .score-3col { width:100%; border-collapse:separate; border-spacing:8px 0; margin-top:14px; }
+  .score-3col td { width:33%; background:#2a4d92; border-radius:8px; padding:10px 6px; text-align:center; vertical-align:middle; }
+  .score-num { font-size:15px; font-weight:bold; color:#ffffff; }
+  .score-cap { font-size:10px; color:#b9c8e8; margin-top:2px; }
+  .concl-num { width:20px; height:20px; border-radius:10px; background:#2563eb; color:#fff; font-size:11px; text-align:center; line-height:20px; font-weight:bold; }
+  .tip-icon { width:20px; height:20px; border-radius:4px; background:#2563eb; color:#fff; font-size:11px; text-align:center; line-height:20px; }
+  .footer-note { margin-top:30px; text-align:center; color:#9ca3af; font-size:10px; border-top:1px solid #eef1f6; padding-top:12px; }
+
+  .fallback-card { background:#fff; border:1px solid #e5e9f0; border-radius:10px; padding:20px; margin-top:12px; page-break-inside:avoid; }
+  .fallback-text { font-size:13px; color:#94a3b8; text-align:center; padding:12px 0; }
+  .fallback-table { width:100%; border-collapse:collapse; margin-top:12px; }
+  .fallback-table th { background:#f1f5f9; padding:8px 12px; text-align:left; font-size:12px; color:#475569; font-weight:bold; border-bottom:1px solid #e2e8f0; }
+  .fallback-table td { padding:8px 12px; font-size:12px; border-bottom:1px solid #e2e8f0; color:#333; }
+`;
+
 // ============ Toast通知 ============
 function showToast(message, type = 'info') {
     const container = document.getElementById('toastContainer');
@@ -63,7 +170,7 @@ function initEditor() {
         },
         deviceManager: {
             devices: [
-                { name: 'A4纸张', width: '794px', height: '1123px' },
+                { name: 'A4纸张', width: '794px', height: '6000px' },
                 { name: '手机', width: '375px' },
                 { name: '平板', width: '768px' }
             ]
@@ -278,6 +385,34 @@ function initEditor() {
 
     // 初始化数据源面板（显示总览）
     updateDataSourcePanel();
+
+    // 画布滚轮穿透：GrapesJS 注入 iframe body overflow:hidden，
+    // 鼠标滚轮在画布上无法触发外层滚动。把 iframe 的滚轮事件转发到 frames 容器。
+    enableCanvasWheelScroll();
+}
+
+// ============ 画布滚轮穿透 ============
+function enableCanvasWheelScroll() {
+    setTimeout(() => {
+        let iframe = null;
+        try {
+            iframe = state.editor.Canvas.getFrameEl();
+        } catch (e) { /* Canvas API 不可用 */ }
+        if (!iframe) iframe = document.querySelector('#gjs-editor iframe');
+        const frames = document.querySelector('.gjs-cv-canvas__frames');
+        if (!iframe || !frames) { setTimeout(enableCanvasWheelScroll, 800); return; }
+        try {
+            iframe.contentWindow.addEventListener('wheel', (e) => {
+                // Ctrl/⌘+滚轮保留给 GrapesJS 画布缩放
+                if (e.ctrlKey || e.metaKey) return;
+                e.preventDefault();
+                frames.scrollTop += e.deltaY;
+            }, { passive: false });
+            console.log('[Editor] 画布滚轮穿透已启用');
+        } catch (err) {
+            console.warn('[Editor] 画布滚轮穿透绑定失败:', err.message);
+        }
+    }, 600);
 }
 
 // ============ 块hint映射表（label -> hint） ============
@@ -374,7 +509,21 @@ function registerComponentBehaviors(editor) {
                             { value: 'data_table', name: '数据表格' },
                             { value: 'ai_advice', name: 'AI升学建议' },
                             { value: 'ai_analysis', name: 'AI数据分析' },
-                            { value: 'ai_policy', name: 'AI政策解读' }
+                            { value: 'ai_policy', name: 'AI政策解读' },
+                            // E1 志愿AI诊断系列
+                            { value: 'e1_header', name: 'E1·报告头' },
+                            { value: 'e1_footer', name: 'E1·报告脚注' },
+                            { value: 'e1_rationality_text', name: 'E1·合理性解读(卡1)' },
+                            { value: 'e1_rationality_check', name: 'E1·6项检查(卡2)' },
+                            { value: 'e1_score_rank', name: 'E1·位次解读(卡3)' },
+                            { value: 'e1_batch_info', name: 'E1·批次解读(卡4)' },
+                            { value: 'e1_major_insight', name: 'E1·专业解读(卡5)' },
+                            { value: 'e1_salary_chart', name: 'E1·薪酬趋势(卡6)' },
+                            { value: 'e1_employment_chart', name: 'E1·就业趋势(卡7)' },
+                            { value: 'e1_industry_bar', name: 'E1·行业分布(卡8)' },
+                            { value: 'e1_job_grid', name: 'E1·适合职位(卡9)' },
+                            { value: 'e1_recommendation', name: 'E1·冲稳保(卡10)' },
+                            { value: 'e1_conclusion', name: 'E1·总结建议(卡11)' }
                         ]
                     },
                     {
@@ -663,11 +812,11 @@ function updateDataSourcePanel(component) {
                 '<div class="ds-card-icon">' + (b.icon || '') + '</div>' +
                 '<div class="ds-card-body">' +
                     '<div class="ds-card-name">' + b.label + '</div>' +
-                    '<div class="ds-card-detail">' + detail + '</div>' +
+                    '<div class="ds-card-detail" title="' + detail + '">' + detail + '</div>' +
                 '</div>' +
                 '<div class="ds-card-meta">' +
                     '<span class="ds-card-type" style="color:' + typeColor + '">' + typeLabel + '</span>' +
-                    (resultKey ? '<span class="ds-card-key">' + resultKey + '</span>' : '') +
+                    (resultKey ? '<span class="ds-card-key" title="' + resultKey + '">' + resultKey + '</span>' : '') +
                 '</div>' +
             '</div>';
         }).join('');
@@ -900,9 +1049,43 @@ async function saveTemplate() {
     await doSave(state.currentTemplate);
 }
 
+/**
+ * 移动卡片顺序后，按画布上的实际渲染顺序重新编号 E1 卡片的标题。
+ * 只处理带编号的卡片块（跳过 e1_header / e1_footer），
+ * 把 .sec-name 开头的数字（如 "5. 专业解读"）改为按顺序递增的序号。
+ */
+function renumberE1Cards() {
+    if (!state.editor) return;
+    const comps = state.editor.getWrapper().find('[data-section-type]');
+    let num = 0;
+    comps.forEach(comp => {
+        const typeCode = comp.getAttributes()['data-section-type'];
+        if (!typeCode || !typeCode.startsWith('e1_')) return;
+        if (typeCode === 'e1_header' || typeCode === 'e1_footer') return;
+        num++;
+        comp.find('.sec-name').forEach(el => {
+            const children = el.components();
+            if (!children || !children.length) return;
+            const first = children.at(0);
+            if (!first) return;
+            const txt = first.get('content');
+            if (typeof txt === 'string' && /^\s*\d+\.\s*/.test(txt)) {
+                first.set('content', txt.replace(/^\s*\d+\.\s*/, num + '. '));
+            }
+        });
+    });
+}
+
 async function doSave(config) {
+    renumberE1Cards(); // 移动卡片后按画布顺序重新编号，再取 HTML
     const html = state.editor.getHtml();
     const css = state.editor.getCss();
+    // 渲染管线只用 htmlContent，忽略 css_content。
+    // 因此把 CSS 内联进 htmlContent，使保存的模板自包含样式，发版后报告不丢样式。
+    // html 形如 <body>...</body>，直接拼接成完整文档。
+    // 注入完整 E1 报告样式（保证发版后报告是 E1 完整视觉），再叠加画布上的组件样式
+    const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><style>${E1_TEMPLATE_CSS}
+${css}</style></head>${html}</html>`;
 
     // 收集Section信息
     const sections = [];
@@ -919,32 +1102,28 @@ async function doSave(config) {
             typeCode: typeCode,
             minLevel: parseInt(attrs['min-level'] || attrs['data-min-level'] || '1'),
             renderOrder: idx,
-            aiGenerated: typeCode.startsWith('ai_') ? 1 : 0,
+            aiGenerated: (typeCode.startsWith('ai_') || typeCode.startsWith('e1_')) ? 1 : 0,
             aiWeight: block?.content?.attributes?.['data-ai-weight'] || 0,
             dataSource: dsConfig ? JSON.parse(dsConfig) : block?.dataSource,
             freemarker: block?.freemarker || ''
         });
     });
 
-    // 构建数据源配置
-    const dataSourceConfig = {
-        sources: sections.filter(s => s.dataSource).map(s => ({
-            id: s.sectionCode,
-            type: s.dataSource.type,
-            config: s.dataSource,
-            resultKey: s.dataSource.resultKey
-        })),
-        executionOrder: sections.filter(s => s.dataSource).map(s => s.sectionCode)
-    };
+    // 构建数据源配置 — 后端期望 JSON 数组 (List<Map>)
+    const dataSourceConfig = sections
+        .filter(s => s.dataSource)
+        .map(s => s.dataSource);
 
     const payload = {
+        // 更新已有模板时携带 id，后端才能走"更新"而非"新建同名"判断
+        id: config.id,
         templateCode: config.templateCode,
         templateName: config.templateName,
         category: config.category,
-        htmlContent: html,
+        htmlContent: fullHtml,
         cssContent: css,
         dataSourceConfig: JSON.stringify(dataSourceConfig),
-        status: 0 // 草稿
+        status: config.id ? undefined : 0 // 已有模板不覆盖状态，新建模板才置草稿
     };
 
     try {
@@ -956,7 +1135,8 @@ async function doSave(config) {
         const result = await resp.json();
 
         if (result.code === 0) {
-            state.currentTemplate = config;
+            // 保存成功时记录返回的模板 id，发布时需要用到
+            state.currentTemplate = Object.assign({}, config, result.data ? { id: result.data.id } : {});
             state.isModified = false;
             document.getElementById('currentTemplateName').textContent = config.templateName;
             updateSaveStatus('saved');
@@ -1014,13 +1194,55 @@ async function loadTemplate() {
                         '<span class="open-item-status ' + statusCls + '">' + statusText + '</span>' +
                     '</div>' +
                 '</div>' +
+                '<button class="open-item-delete" data-id="' + t.id + '" data-code="' + t.templateCode + '" title="删除模板">' +
+                    '<i class="mdi mdi-trash-can-outline"></i>' +
+                '</button>' +
                 '</div>';
         }).join('');
 
         // 点击列表项 → 加载模板
         list.querySelectorAll('.open-item').forEach(function(item) {
-            item.addEventListener('click', function() { openTemplate(item.dataset.id); });
+            item.addEventListener('click', function(e) {
+                // 点击删除按钮时不触发打开
+                if (e.target.closest('.open-item-delete')) return;
+                openTemplate(item.dataset.id);
+            });
         });
+        // 点击删除按钮 → 删除模板
+        list.querySelectorAll('.open-item-delete').forEach(function(btn) {
+            btn.addEventListener('click', function(e) {
+                e.stopPropagation();
+                deleteTemplate(btn.dataset.id, btn.dataset.code);
+            });
+        });
+    }
+
+    // 删除模板
+    async function deleteTemplate(id, code) {
+        if (!confirm('确认删除模板「' + code + '」？删除后不可恢复。')) return;
+        try {
+            const resp = await fetch(`${state.apiBase}/api/admin/template/${id}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const result = await resp.json();
+            if (result.code === 0) {
+                showToast('模板已删除: ' + code, 'success');
+                // 如果删除的是当前打开的模板，清空状态
+                if (state.currentTemplate && state.currentTemplate.id == id) {
+                    state.currentTemplate = null;
+                    document.getElementById('currentTemplateName').textContent = '未命名模板';
+                    state.isModified = false;
+                    updateSaveStatus('saved');
+                }
+                // 刷新列表
+                loadTemplate();
+            } else {
+                showToast('删除失败: ' + result.message, 'error');
+            }
+        } catch (e) {
+            showToast('删除失败: ' + e.message, 'error');
+        }
     }
 
     renderList(templates);
@@ -1064,22 +1286,28 @@ async function openTemplate(id) {
 }
 
 async function previewTemplate() {
+    renumberE1Cards(); // 预览前同样按画布顺序重新编号
     const html = state.editor.getHtml();
+    const css = state.editor.getCss();
+    // 与保存一致：注入完整 E1 报告样式，否则预览无样式
+    const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><style>${E1_TEMPLATE_CSS}
+${css}</style></head>${html}</html>`;
 
     // 调后端无状态预览（无需先保存），用 mock 数据渲染 FreeMarker
     try {
         const resp = await fetch(`${state.apiBase}/api/admin/template/preview`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ htmlContent: html })
+            body: JSON.stringify({ htmlContent: fullHtml })
         });
         const result = await resp.json();
-        const rendered = (result.code === 0 && result.data) ? result.data : html;
+        const rendered = (result.code === 0 && result.data) ? result.data : fullHtml;
 
         const modal = document.getElementById('previewModal');
         modal.classList.add('active');
         const frame = document.getElementById('previewFrame');
-        frame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>body{font-family:'SimSun',serif;padding:20px;color:#1e293b;background:white;}</style></head><body>${rendered}</body></html>`;
+        // rendered 已是完整 HTML 文档（含 head/style），直接作为 iframe 内容
+        frame.srcdoc = rendered;
     } catch (e) {
         showToast('预览渲染失败: ' + e.message, 'error');
     }
@@ -1214,22 +1442,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // 加载默认模板内容
+    // 加载默认模板内容 — E1 11卡片骨架
     setTimeout(() => {
         state.editor.setComponents(`
-            <div style="max-width:700px;margin:0 auto;padding:40px 20px;background:white;min-height:1000px;">
-                <div style="text-align:center;padding:80px 0;">
-                    <div style="font-size:48px;margin-bottom:20px;color:#c9a96e;">&#x1F4CB;</div>
-                    <h2 style="font-size:20px;color:#1a1a2e;margin-bottom:12px;">&#x4ECE;&#x8FD9;&#x91CC;&#x5F00;&#x59CB;&#x521B;&#x5EFA;&#x62A5;&#x544A;&#x6A21;&#x677F;</h2>
-                    <div style="font-size:13px;color:#64748b;line-height:2;margin-bottom:24px;">
-                        &#x2460; &#x4ECE;&#x5DE6;&#x4FA7;&#x62D6;&#x5165;&#x5185;&#x5BB9;&#x5757;&#xFF08;&#x62A5;&#x544A;&#x9875;&#x5934;&#x3001;&#x5B66;&#x751F;&#x4FE1;&#x606F;&#x5361;&#x3001;&#x6210;&#x7EE9;&#x8868;&#x683C;&#x2026;&#xFF09;<br/>
-                        &#x2461; &#x62D6;&#x62FD;&#x8C03;&#x6574;&#x987A;&#x5E8F;&#xFF0C;&#x70B9;&#x51FB;&#x53EF;&#x7F16;&#x8F91;<br/>
-                        &#x2462; &#x5728;&#x53F3;&#x4FA7;&#x300C;&#x6570;&#x636E;&#x6E90;&#x300D;&#x914D;&#x7F6E;&#x6570;&#x636E;&#x6765;&#x6E90;<br/>
-                        &#x2463; &#x4FDD;&#x5B58;&#x5E76;&#x53D1;&#x5E03;
+            <div style="max-width:794px;margin:0 auto;padding:28px 26px 40px 26px;background:white;min-height:1000px;">
+                <div style="text-align:center;padding:60px 0;">
+                    <div style="font-size:36px;margin-bottom:16px;color:#c9a96e;">&#x1F4CB;</div>
+                    <h2 style="font-size:18px;color:#1a1a2e;margin-bottom:10px;">&#x5FD7;&#x613F;&#x586B;&#x62A5;&#x5206;&#x6790;&#x62A5;&#x544A;&#x6A21;&#x677F;&#x7F16;&#x8F91;&#x5668;</h2>
+                    <div style="font-size:13px;color:#64748b;line-height:2;margin-bottom:20px;">
+                        &#x2460; &#x4ECE;&#x5DE6;&#x4FA7; "E1&#x00B7;&#x7ED3;&#x6784;" &#x62D6;&#x5165;&#x62A5;&#x544A;&#x9875;&#x5934;<br/>
+                        &#x2461; &#x6309;&#x987A;&#x5E8F;&#x62D6;&#x5165; 11 &#x5F20;&#x5361;&#x7247;&#xFF08;&#x5361;1 &#x5230;&#x5361;11&#xFF09;<br/>
+                        &#x2462; &#x62D6;&#x5165;&#x62A5;&#x544A;&#x9875;&#x811A;<br/>
+                        &#x2463; &#x4FDD;&#x5B58;&#x5E76;&#x70B9;&#x51FB;&#x9884;&#x89C8;&#x67E5;&#x770B;&#x6E32;&#x67D3;&#x6548;&#x679C;
                     </div>
                     <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
-                        <div style="background:var(--accent,#c9a96e);color:white;padding:10px 24px;border-radius:8px;font-size:14px;font-weight:500;">&#x2190; &#x4ECE;&#x5DE6;&#x4FA7;&#x62D6;&#x5165;&#x7B2C;&#x4E00;&#x4E2A;&#x5757;</div>
-                        <div style="background:#f1f5f9;color:#64748b;padding:10px 24px;border-radius:8px;font-size:13px;">&#x70B9;&#x53F3;&#x4E0A;&#x89D2; ? &#x67E5;&#x770B;&#x4F7F;&#x7528;&#x5E2E;&#x52A9;</div>
+                        <div style="background:#1f3d7a;color:white;padding:10px 24px;border-radius:8px;font-size:14px;font-weight:500;">&#x2190; &#x4ECE;&#x5DE6;&#x4FA7; "E1&#x00B7;&#x7ED3;&#x6784;" &#x5F00;&#x59CB;</div>
+                        <div style="background:#f1f5f9;color:#64748b;padding:10px 24px;border-radius:8px;font-size:13px;">Ctrl+S &#x4FDD;&#x5B58; / Ctrl+P &#x9884;&#x89C8;</div>
                     </div>
                 </div>
             </div>
