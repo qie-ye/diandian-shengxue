@@ -36,6 +36,8 @@ public class ReportWxController {
         engineReq.setProvince(req.getProvince());
         engineReq.setSubjectType(req.getSubjectType());
         engineReq.setBatch(req.getBatch());
+        engineReq.setSchoolName(req.getSchoolName());
+        engineReq.setSubjectCombination(req.getSubjectCombination());
         engineReq.setGkInfoId(req.getGkInfoId());
         return reportEngineClient.submitGenerate(engineReq);
     }
@@ -66,6 +68,16 @@ public class ReportWxController {
                 ResponseEntity.status(404).build()));
     }
 
+    @GetMapping(value = "/html/{taskId}", produces = {MediaType.TEXT_HTML_VALUE, MediaType.APPLICATION_JSON_VALUE, "text/html;charset=UTF-8"})
+    public Mono<ResponseEntity<String>> getHtml(@PathVariable String taskId) {
+        return reportEngineClient.getHtml(taskId)
+            .map(html -> ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.valueOf("text/html;charset=UTF-8"))
+                .body(html))
+            .onErrorResume(e -> Mono.just(
+                ResponseEntity.status(404).body("报告未生成或不存在")));
+    }
+
     @PostMapping("/rate")
     public Mono<ApiResponse<Void>> submitRating(@Valid @RequestBody RateReq req) {
         return reportEngineClient.submitRating(req.getTaskId(), req.getRating());
@@ -93,6 +105,9 @@ public class ReportWxController {
         engineReq.setProvince(req.getProvince());
         engineReq.setSubjectType(req.getSubjectType());
         engineReq.setBatch(req.getBatch());
+        engineReq.setSchoolName(req.getSchoolName());
+        engineReq.setSubjectCombination(req.getSubjectCombination());
+        engineReq.setGkInfoId(req.getGkInfoId());
         return reportEngineClient.generateBatch(engineReq);
     }
 
@@ -110,6 +125,10 @@ public class ReportWxController {
         private String province;
         private String subjectType;
         private String batch;
+        /** 高中学校名称 */
+        private String schoolName;
+        /** 选科组合，如"物理+化学+生物" */
+        private String subjectCombination;
     }
 
     @Data
@@ -134,5 +153,8 @@ public class ReportWxController {
         private String province;
         private String subjectType;
         private String batch;
+        private String schoolName;
+        private String subjectCombination;
+        private Long gkInfoId;
     }
 }

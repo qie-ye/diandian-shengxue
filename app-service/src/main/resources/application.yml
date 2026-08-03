@@ -49,8 +49,6 @@ spring:
     activate:
       on-profile: dev
 
-spring.freemarker.cache: false
-
 logging:
   level:
     com.fkw.appservice: DEBUG

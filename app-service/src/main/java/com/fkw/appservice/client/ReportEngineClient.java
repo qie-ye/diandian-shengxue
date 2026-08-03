@@ -49,15 +49,18 @@ public class ReportEngineClient {
         return webClient.post()
                 .uri("/api/report/generate")
                 .contentType(JSON_UTF8)
-                .bodyValue(Map.of(
-                        "templateCode", req.getTemplateCode(),
-                        "studentId", req.getStudentId(),
-                        "userId", req.getUserId(),
-                        "gkInfoId", req.getGkInfoId(),
-                        "level", req.getLevel() != null ? req.getLevel() : 1,
-                        "province", req.getProvince(),
-                        "subjectType", req.getSubjectType(),
-                        "batch", req.getBatch()))
+                .bodyValue(new java.util.HashMap<String, Object>() {{
+                        put("templateCode", req.getTemplateCode());
+                        put("studentId", req.getStudentId());
+                        put("userId", req.getUserId());
+                        put("gkInfoId", req.getGkInfoId());
+                        put("level", req.getLevel() != null ? req.getLevel() : 1);
+                        put("province", req.getProvince());
+                        put("subjectType", req.getSubjectType());
+                        put("batch", req.getBatch());
+                        put("schoolName", req.getSchoolName());
+                        put("subjectCombination", req.getSubjectCombination());
+                    }})
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
                 .timeout(READ_TIMEOUT)
@@ -92,6 +95,16 @@ public class ReportEngineClient {
                 .timeout(READ_TIMEOUT)
                 .doOnError(e -> log.error("[ReportEngine] PDF下载失败: fileId={}, error={}",
                         fileId, e.getMessage()));
+    }
+
+    /** 获取 HTML 页面 (供小程序 web-view 加载) */
+    public Mono<String> getHtml(String taskId) {
+        return webClient.get()
+            .uri("/api/report/html/{taskId}", taskId)
+            .retrieve()
+            .bodyToMono(String.class)
+            .timeout(READ_TIMEOUT)
+            .doOnError(e -> log.error("[ReportEngine] HTML获取失败: taskId={}, error={}", taskId, e.getMessage()));
     }
 
     /** 下载 PDF 字节流 (代理给小程序) */
@@ -149,14 +162,18 @@ public class ReportEngineClient {
         return webClient.post()
                 .uri("/api/report/generate-batch")
                 .contentType(JSON_UTF8)
-                .bodyValue(Map.of(
-                        "templateCode", req.getTemplateCode(),
-                        "studentIds", req.getStudentIds(),
-                        "userId", req.getUserId(),
-                        "level", req.getLevel() != null ? req.getLevel() : 1,
-                        "province", req.getProvince(),
-                        "subjectType", req.getSubjectType(),
-                        "batch", req.getBatch()))
+                .bodyValue(new java.util.HashMap<String, Object>() {{
+                        put("templateCode", req.getTemplateCode());
+                        put("studentIds", req.getStudentIds());
+                        put("userId", req.getUserId());
+                        put("level", req.getLevel() != null ? req.getLevel() : 1);
+                        put("province", req.getProvince());
+                        put("subjectType", req.getSubjectType());
+                        put("batch", req.getBatch());
+                        put("schoolName", req.getSchoolName());
+                        put("subjectCombination", req.getSubjectCombination());
+                        put("gkInfoId", req.getGkInfoId());
+                    }})
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<List>>() {})
                 .timeout(READ_TIMEOUT)
@@ -173,6 +190,8 @@ public class ReportEngineClient {
         private String province;
         private String subjectType;
         private String batch;
+        private String schoolName;
+        private String subjectCombination;
     }
 
     @Data
@@ -184,5 +203,8 @@ public class ReportEngineClient {
         private String province;
         private String subjectType;
         private String batch;
+        private String schoolName;
+        private String subjectCombination;
+        private Long gkInfoId;
     }
 }
