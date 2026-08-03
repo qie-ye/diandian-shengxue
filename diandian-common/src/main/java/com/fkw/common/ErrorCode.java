@@ -43,7 +43,7 @@ public enum ErrorCode {
 
     // ========== PDF相关 103xx ==========
     PDF_GENERATE_FAILED(10301, "PDF生成失败"),
-    ASPIRATION_EMPTY(10902, "志愿表为空，请先填报志愿再生成分析报告"),
+    ASPIRATION_EMPTY(10906, "志愿表为空，请先填报志愿再生成分析报告"),
     PDF_GENERATE_TIMEOUT(10302, "PDF生成超时"),
     PDF_FONT_MISSING(10303, "PDF字体缺失"),
 
@@ -54,7 +54,7 @@ public enum ErrorCode {
 
     // ========== 数据源相关 105xx ==========
     SQL_NOT_SELECT(10501, "SQL_LOCAL仅支持SELECT语句"),
-    SQL_TABLE_PREFIX_FORBIDDEN(10502, "SQL_LOCAL仅允许t_report_/v_report_前缀表"),
+    SQL_TABLE_PREFIX_FORBIDDEN(10502, "SQL_LOCAL仅允许t_report_/t_template_/t_section_前缀表"),
     DATASOURCE_EXECUTE_FAILED(10503, "数据源执行失败"),
     DATASOURCE_TIMEOUT(10504, "数据源调用超时"),
     DATASOURCE_CONFIG_INVALID(10505, "数据源配置非法"),

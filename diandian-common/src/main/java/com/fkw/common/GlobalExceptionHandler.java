@@ -95,8 +95,13 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(NoResourceFoundException.class)
     public ApiResponse<Void> handleNoResourceFound(NoResourceFoundException e, HttpServletRequest request) {
-        log.warn("资源未找到: uri={}", request.getRequestURI());
-        return ApiResponse.fail(ErrorCode.PARAM_INVALID.getCode(), "请求的资源不存在: " + request.getRequestURI());
+        String uri = request.getRequestURI();
+        // 浏览器自动请求的 favicon 等静态资源噪音，不记录日志
+        if (uri.equals("/favicon.ico")) {
+            return ApiResponse.fail(ErrorCode.PARAM_INVALID.getCode(), "请求的资源不存在: " + uri);
+        }
+        log.warn("资源未找到: uri={}", uri);
+        return ApiResponse.fail(ErrorCode.PARAM_INVALID.getCode(), "请求的资源不存在: " + uri);
     }
 
     /**

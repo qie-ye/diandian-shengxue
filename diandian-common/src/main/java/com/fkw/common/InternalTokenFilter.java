@@ -28,7 +28,7 @@ import java.util.Set;
 @Component
 @Order(2)
 @ConditionalOnProperty(name = "diandian.security.internal-token-filter-enabled",
-                       havingValue = "true", matchIfMissing = true)
+                       havingValue = "true", matchIfMissing = false)
 public class InternalTokenFilter implements Filter {
 
     private static final Logger log = LoggerFactory.getLogger(InternalTokenFilter.class);
@@ -55,9 +55,13 @@ public class InternalTokenFilter implements Filter {
                 token = authHeader.substring(7);
             }
         }
-        String expectedToken = System.getenv().getOrDefault("INTERNAL_TOKEN", "your-internal-token");
+        // fail-closed: 启用过滤器时必须通过环境变量 INTERNAL_TOKEN 显式配置有效token，
+        // 未配置或请求头不匹配一律拒绝（不再使用内置弱口令兜底）
+        String expectedToken = System.getenv().getOrDefault("INTERNAL_TOKEN", "");
 
-        if (expectedToken.isEmpty() || expectedToken.equals(token)) {
+        boolean authorized = !expectedToken.isEmpty() && expectedToken.equals(token);
+
+        if (authorized) {
             chain.doFilter(request, response);
         } else {
             log.warn("[InternalTokenFilter] 无效token: path={}, from={}", path, req.getRemoteAddr());
