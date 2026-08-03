@@ -13,12 +13,29 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * 高考模块数据编排器
+ *
+ * 负责高考志愿分析报告所需的全量数据编排，并行获取5组数据：
+ * 1. 志愿列表（REMOTE/aspiration_list）
+ * 2. 冲稳保推荐（REMOTE/chong_wen_bao）
+ * 3. 梯度评估（REMOTE/gradient_assessment）
+ * 4. 填报策略（REMOTE/strategy_guide）
+ * 5. 录取概率（REMOTE/probability_estimate）
+ *
+ * 编排策略:
+ * - 5组数据并行获取（Mono.zip），每组独立超时10s
+ * - 任意一组失败不影响整体（降级为空数据）
+ * - 使用 boundedElastic 调度器执行同步 block 调用
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class GaokaoOrchestrator implements ModuleDataOrchestrator {
 
+    /** 模块编码 */
     private static final String MODULE_CODE = "GAOKAO";
+    /** 单次数据获取超时时间 */
     private static final Duration FETCH_TIMEOUT = Duration.ofSeconds(10);
 
     private final DataSourceAdapterRegistry adapterRegistry;
@@ -29,11 +46,18 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
         return MODULE_CODE;
     }
 
+    /**
+     * 执行高考数据编排
+     *
+     * 并行获取7组数据，合并为统一上下文Map。
+     * 每组数据独立超时和降级，互不影响。
+     *
+     * @param params 请求参数（含 studentId 等）
+     * @return 合并后的数据上下文Mono
+     */
     @Override
     public Mono<Map<String, Object>> orchestrate(Map<String, Object> params) {
         return Mono.zip(
-                Mono.fromCallable(() -> fetchStudentProfile(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
-                Mono.fromCallable(() -> fetchScoreHistory(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
                 Mono.fromCallable(() -> fetchAspirationList(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
                 Mono.fromCallable(() -> fetchChongWenBao(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
                 Mono.fromCallable(() -> fetchGradientAssessment(params)).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()),
@@ -46,38 +70,25 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
             merge(merged, tuple.getT3());
             merge(merged, tuple.getT4());
             merge(merged, tuple.getT5());
-            merge(merged, tuple.getT6());
-            merge(merged, tuple.getT7());
             merged.put("moduleCode", MODULE_CODE);
             log.info("[GaokaoOrchestrator] 编排完成, 上下文变量数={}", merged.size());
             return merged;
         });
     }
 
+    /**
+     * 合并两个Map，source覆盖target中的同名key
+     */
     private void merge(Map<String, Object> target, Map<String, Object> source) {
         if (source != null) {
             target.putAll(source);
         }
     }
 
-    private Map<String, Object> fetch(String adapterType, String function, String resultKey, Map<String, Object> params) {
-        try {
-            Map<String, Object> config = Map.of("function", function, "resultKey", resultKey);
-            return adapterRegistry.resolve(adapterType).fetch(config, params).block(FETCH_TIMEOUT);
-        } catch (Exception e) {
-            log.warn("[GaokaoOrchestrator] {}查询失败(降级): {}", resultKey, e.getMessage());
-            return Map.of(resultKey, function.contains("Score") ? Collections.emptyList() : Collections.emptyMap());
-        }
-    }
-
-    private Map<String, Object> fetchStudentProfile(Map<String, Object> params) {
-        return fetch("BUILTIN", "demoStudent", "studentProfile", params);
-    }
-
-    private Map<String, Object> fetchScoreHistory(Map<String, Object> params) {
-        return fetch("BUILTIN", "demoScores", "scoreHistory", params);
-    }
-
+    /**
+     * 获取志愿列表（REMOTE/aspiration_list）
+     * 失败时降级返回空列表
+     */
     private Map<String, Object> fetchAspirationList(Map<String, Object> params) {
         try {
             DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");
@@ -89,6 +100,10 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
         }
     }
 
+    /**
+     * 获取冲稳保推荐（REMOTE/chong_wen_bao）
+     * 失败时降级返回空列表
+     */
     private Map<String, Object> fetchChongWenBao(Map<String, Object> params) {
         try {
             DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");
@@ -100,6 +115,10 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
         }
     }
 
+    /**
+     * 获取梯度评估（REMOTE/gradient_assessment）
+     * 失败时降级返回空Map
+     */
     private Map<String, Object> fetchGradientAssessment(Map<String, Object> params) {
         try {
             DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");
@@ -111,6 +130,10 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
         }
     }
 
+    /**
+     * 获取填报策略（REMOTE/strategy_guide）
+     * 失败时降级返回空Map
+     */
     private Map<String, Object> fetchStrategyGuide(Map<String, Object> params) {
         try {
             DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");
@@ -122,6 +145,10 @@ public class GaokaoOrchestrator implements ModuleDataOrchestrator {
         }
     }
 
+    /**
+     * 获取录取概率预估（REMOTE/probability_estimate）
+     * 失败时降级返回空Map
+     */
     private Map<String, Object> fetchProbabilityEstimate(Map<String, Object> params) {
         try {
             DataSourceAdapter adapter = adapterRegistry.resolve("REMOTE");

@@ -9,6 +9,7 @@ import com.fkw.reportengine.client.EnergyBeanClient;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import com.fkw.reportengine.config.ReportProperties;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.fkw.reportengine.controller.ReportUserController;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
 import com.fkw.reportengine.entity.ReportTemplate;
@@ -65,38 +66,48 @@ public class ReportGenerationService {
     private final StringRedisTemplate redisTemplate;
     private final PdfGenerator pdfGenerator;
 
+    /** 文件存储服务（MinIO，可选） */
     @Autowired(required = false)
     private FileStorageService fileStorageService;
 
+    /** 生成日志仓库（可选） */
     @Autowired(required = false)
     private ReportGenerationLogRepository generationLogRepository;
 
+    /** AgentScope桥接（可选，用于AI推理） */
     @Autowired(required = false)
     private AgentScopeBridge agentScopeBridge;
 
+    /** 能量豆客户端（可选） */
     @Autowired(required = false)
     private EnergyBeanClient energyBeanClient;
 
+    /** Redisson分布式锁客户端（可选） */
     @Autowired(required = false)
     private RedissonClient redissonClient;
 
+    /** 审计服务（可选） */
     @Autowired(required = false)
     private ReportAuditService auditService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final TemplateRenderer templateRenderer;
+    private final JdbcTemplate jdbcTemplate;
 
+    /** 生成任务线程池 */
     @Qualifier("generateExecutor")
     private final Executor generateExecutor;
 
+    /** PDF生成线程池 */
     @Qualifier("pdfExecutor")
     private final Executor pdfExecutor;
 
-    // 任务状态Redis Key前缀 + 过期时间(7天)
+    /** 任务状态Redis Key前缀 */
     private static final String TASK_KEY_PREFIX = "report:task:";
+    /** 任务状态过期时间（7天） */
     private static final long TASK_TTL_DAYS = 7;
 
-    // 内存L1缓存(仅加速读，1小时过期，避免长期OOM)
+    /** 内存L1缓存(仅加速读, 1小时过期, 避免长期OOM) */
     private final com.github.benmanes.caffeine.cache.Cache<String, ReportUserController.TaskStatus> taskCache =
         com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
             .maximumSize(10000)
@@ -130,6 +141,9 @@ public class ReportGenerationService {
         return taskId;
     }
 
+    /**
+     * 构建幂等Key: templateCode:studentId:level
+     */
     private String buildIdempotencyKey(ReportUserController.GenerateRequest request) {
         return String.format("generate:%s:%d:%d",
                 request.getTemplateCode(), request.getStudentId(), request.getLevel());
@@ -170,6 +184,9 @@ public class ReportGenerationService {
         }
     }
 
+    /**
+     * 能量豆预扣 + 任务状态初始化 + 异步派发生成任务
+     */
     private void deductAndDispatch(ReportUserController.GenerateRequest request, String taskId, int energyCost) {
         if (!tryDeductEnergy(request.getUserId(), energyCost, taskId) && energyCost > 0) {
             log.warn("[ReportGenerationService] 能量豆预扣失败(已降级跳过): userId={}, taskId={}",
@@ -190,6 +207,9 @@ public class ReportGenerationService {
                 );
     }
 
+    /**
+     * 生成失败回调：退款 + 更新状态 + 通知用户
+     */
     private void onGenerateFailed(String taskId, ReportUserController.GenerateRequest request,
                                   int energyCost, Throwable e) {
         log.error("[ReportGenerationService] 生成失败: taskId={}, error={}", taskId, e.getMessage(), e);
@@ -201,7 +221,7 @@ public class ReportGenerationService {
             fs.setProgressPercent(0);
             saveTaskStatus(taskId, fs);
         }
-        notifyUser(taskId, request.getStudentId(), false, "报告生成失败: " + e.getMessage());
+        notifyUser(taskId, request.getUserId(), false, "报告生成失败: " + e.getMessage());
     }
 
     private String checkIdempotencyOrThrow(String idempotencyKey) {
@@ -219,6 +239,18 @@ public class ReportGenerationService {
             throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "任务不存在: " + taskId);
         }
         return status;
+    }
+
+    public String getHtml(String taskId) {
+        ReportUserController.TaskStatus status = getTaskStatus(taskId);
+        if (status == null) {
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "任务不存在: " + taskId);
+        }
+        String html = status.getHtmlPreview();
+        if (html == null || html.isEmpty()) {
+            throw new ApiException(ErrorCode.DATASOURCE_EXECUTE_FAILED.getCode(), "HTML尚未生成: " + taskId);
+        }
+        return html;
     }
 
     private static final String PDF_URL_PREFIX = "pdf:url:";
@@ -459,7 +491,7 @@ public class ReportGenerationService {
      * 每阶段独立 onErrorResume，单阶段失败不阻断后续
      */
     private Mono<Void> executeGenerate(String taskId, ReportUserController.GenerateRequest request) {
-        GenContext ctx = new GenContext(taskId, request.getStudentId());
+        GenContext ctx = new GenContext(taskId, request.getStudentId(), request.getUserId());
 
         return Mono.fromCallable(() -> templateService.findByCode(request.getTemplateCode()))
             .subscribeOn(Schedulers.boundedElastic())
@@ -556,6 +588,9 @@ public class ReportGenerationService {
      * 完成阶段 — 持久化状态 + 通知
      */
     // shortcut: 在PDF之前保存HTML到状态，方便调试
+    /**
+     * 解析AI输出的JSON，失败时降级为raw字符串
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> parseAiJson(String json) {
         try {
@@ -566,6 +601,9 @@ public class ReportGenerationService {
         }
     }
 
+    /**
+     * 将渲染后的HTML保存到任务状态（供前端预览）
+     */
     private void saveHtmlToStatus(String taskId, String html) {
         ReportUserController.TaskStatus s = getTaskStatus(taskId);
         if (s != null && html != null) {
@@ -574,6 +612,9 @@ public class ReportGenerationService {
         }
     }
 
+    /**
+     * 任务最终完成：更新状态 → 快照数据 → 审计 → 通知用户
+     */
     private void finalizeTask(String taskId, GenContext ctx) {
         String status = ctx.pdfUrl != null ? "SUCCESS" : "SUCCESS_HTML_ONLY";
         updateProgress(taskId, status, 100);
@@ -591,13 +632,15 @@ public class ReportGenerationService {
             auditService.logSuccessEvent(null, ctx.template.getId(),
                     ctx.template.getTemplateCode(), String.valueOf(0), 0);
         }
-        notifyUser(taskId, ctx.studentId, ctx.pdfUrl != null,
+        notifyUser(taskId, ctx.userId, ctx.pdfUrl != null,
             ctx.pdfUrl != null ? "报告生成成功" : "报告生成成功(HTML查看)");
     }
 
+    /**
+     * 保存数据上下文快照到MySQL（用于审计和问题复现）
+     */
     private void snapshotDataContext(String taskId, GenContext ctx) {
         try {
-            if (ds == null) return;
             String snapshot = objectMapper.writeValueAsString(ctx.dataContext);
             String sql = """
                 INSERT INTO t_report_generation_log
@@ -613,7 +656,7 @@ public class ReportGenerationService {
                     ? ((Number) ctx.dataContext.getOrDefault("userId", 0L)).longValue() : 0L;
             int level = ctx.dataContext != null
                     ? ((Number) ctx.dataContext.getOrDefault("level", 1)).intValue() : 1;
-            new org.springframework.jdbc.core.JdbcTemplate(ds)
+            jdbcTemplate
                 .update(sql, taskId, ctx.template.getTemplateCode(),
                     studentId, userId, level, snapshot);
             log.info("[ReportGenerationService] taskId={} 数据快照已保存, size={} chars",
@@ -623,6 +666,9 @@ public class ReportGenerationService {
         }
     }
 
+    /**
+     * 更新任务进度（状态 + 百分比）
+     */
     private void updateProgress(String taskId, String status, int percent) {
         ReportUserController.TaskStatus s = getTaskStatus(taskId);
         if (s != null) {
@@ -632,17 +678,29 @@ public class ReportGenerationService {
         }
     }
 
+    /**
+     * 生成流水线上下文（线程安全，单任务单实例）
+     */
     private static class GenContext {
+        /** 任务ID */
         final String taskId;
+        /** 学生ID */
         final Long studentId;
+        /** 账号用户ID（用于通知/能量豆归属） */
+        final Long userId;
+        /** 模板 */
         ReportTemplate template;
+        /** 数据上下文 */
         Map<String, Object> dataContext;
+        /** 渲染后的HTML */
         String html;
+        /** PDF URL */
         String pdfUrl;
 
-        GenContext(String taskId, Long studentId) {
+        GenContext(String taskId, Long studentId, Long userId) {
             this.taskId = taskId;
             this.studentId = studentId;
+            this.userId = userId;
         }
     }
 
@@ -668,46 +726,12 @@ public class ReportGenerationService {
             log.error("[ReportGenerationService] 数据源执行异常: {}", e.getMessage());
         }
 
-        restoreRequestParams(context);
-
         return context;
     }
 
     /**
-     * 兜底修复: Jackson 3.x 可能丢失中文参数。
-     * 从已查询到的 student 数据中恢复 province/batch/subjectType。
+     * 构建基础数据上下文（含studentId、province、subjectType等请求参数）
      */
-    /**
-     * 兜底修复: Jackson 3.x 可能丢失中文参数。
-     * 从已查询到的 student 数据中恢复 province。
-     */
-    @SuppressWarnings("unchecked")
-    private void restoreRequestParams(Map<String, Object> context) {
-        Long gkInfoId = toLong(context.get("gkInfoId"));
-        if (gkInfoId == null || ds == null) return;
-        try {
-            String dbProvince = new org.springframework.jdbc.core.JdbcTemplate(ds)
-                .queryForObject("SELECT enroll_area FROM gk_user_info WHERE id = ? AND deleted = 0",
-                    String.class, gkInfoId);
-            if (dbProvince != null && !dbProvince.isEmpty() && !"?".equals(dbProvince.replace("?", ""))) {
-                context.put("province", dbProvince);
-                log.info("[ReportGenerationService] province已从DB恢复: {}", dbProvince);
-            }
-        } catch (Exception e) {
-            log.warn("[ReportGenerationService] province DB查询降级: {}", e.getMessage());
-        }
-    }
-
-    @Autowired(required = false)
-    private javax.sql.DataSource ds;
-
-    private static Long toLong(Object v) {
-        if (v instanceof Long l) return l;
-        if (v instanceof Integer i) return i.longValue();
-        if (v instanceof String s) { try { return Long.parseLong(s); } catch (Exception e) {} }
-        return null;
-    }
-
     private Map<String, Object> baseContext(ReportUserController.GenerateRequest request, String reportTitle) {
         Map<String, Object> context = new HashMap<>();
         context.put("studentId", request.getStudentId());
@@ -717,6 +741,8 @@ public class ReportGenerationService {
         context.put("subjectType", request.getSubjectType());
         context.put("batch", request.getBatch());
         context.put("reportTitle", reportTitle);
+        context.put("schoolName", request.getSchoolName());
+        context.put("subjectCombination", request.getSubjectCombination());
         if (request.getGkInfoId() != null) {
             context.put("gkInfoId", request.getGkInfoId());
         } else {
@@ -728,6 +754,9 @@ public class ReportGenerationService {
         return context;
     }
 
+    /**
+     * 解析数据源配置JSON（支持数组格式和{sources:[...]}对象格式）
+     */
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> parseDataSourceConfigs(String dsConfig) throws Exception {
         if (dsConfig == null || dsConfig.isEmpty()) {
@@ -747,17 +776,19 @@ public class ReportGenerationService {
         throw new IllegalArgumentException("无法解析 data_source_config, 必须以 [ 或 { 开头");
     }
 
+    /**
+     * 默认数据源配置（仅日期函数）
+     */
     private List<Map<String, Object>> defaultDataSourceConfigs() {
         return List.of(
-                Map.of("type", "BUILTIN", "function", "getCurrentDate", "resultKey", "generateDate"),
-                Map.of("type", "BUILTIN", "function", "demoStudent", "resultKey", "student"),
-                Map.of("type", "BUILTIN", "function", "demoScores", "resultKey", "scores")
+                Map.of("type", "BUILTIN", "function", "getCurrentDate", "resultKey", "generateDate")
         );
     }
 
     private static final Set<String> PROTECTED_KEYS = Set.of(
         "studentId", "userId", "level", "province", "subjectType",
-        "batch", "reportTitle", "gkInfoId", "templateCode");
+        "batch", "reportTitle", "gkInfoId", "templateCode",
+        "schoolName", "subjectCombination");
 
     /**
      * 安全执行单个数据源适配器（做空检查防止NPE）
@@ -844,6 +875,9 @@ public class ReportGenerationService {
         }
     }
 
+    /**
+     * 获取本地降级存储路径（MinIO不可用时保存到本地）
+     */
     private java.nio.file.Path desktopPath(String taskId, String ext) {
         String fallbackDir = System.getProperty("diandian.report.fallback-dir", "/opt/diandian/fallback");
         try {
@@ -854,6 +888,9 @@ public class ReportGenerationService {
         return java.nio.file.Path.of(fallbackDir, "report-" + taskId + ext);
     }
 
+    /**
+     * 保存文本内容到本地降级目录
+     */
     private void saveLocalFile(String taskId, String content, String ext, String label) {
         try {
             java.nio.file.Files.writeString(desktopPath(taskId, ext), content);
@@ -908,6 +945,9 @@ public class ReportGenerationService {
 
     // ========== 能量豆 ==========
 
+    /**
+     * 根据报告等级解析能量豆消耗
+     */
     private static int resolveEnergyCost(Integer level) {
         return switch (level != null ? level : 1) {
             case 2 -> 50;
@@ -917,6 +957,9 @@ public class ReportGenerationService {
         };
     }
 
+    /**
+     * 预扣能量豆（失败时降级跳过，不阻断生成流程）
+     */
     private boolean tryDeductEnergy(Long userId, int amount, String taskId) {
         if (energyBeanClient == null || amount <= 0) return true;
         try {
@@ -932,6 +975,9 @@ public class ReportGenerationService {
         return false;
     }
 
+    /**
+     * 退还能量豆（异步，失败不阻断主流程）
+     */
     private void tryRefundEnergy(Long userId, int amount, String taskId) {
         if (energyBeanClient == null || amount <= 0) return;
         try {

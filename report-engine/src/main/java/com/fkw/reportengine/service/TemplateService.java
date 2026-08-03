@@ -16,6 +16,8 @@ import com.fkw.reportengine.variable.VariableContractService;
 import com.fkw.reportengine.variable.VariableContractValidator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
@@ -57,23 +59,31 @@ public class TemplateService {
     private final SqlSecurityValidator sqlSecurityValidator;
     private final ReportProperties reportProperties;
     private final VariableContractService variableContractService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    /** 支持 LocalDateTime 序列化（Redis L2 缓存用），需显式注册 jsr310 模块 */
+    private final ObjectMapper objectMapper = new ObjectMapper()
+            .registerModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private final GrayWhiteListService grayWhiteListService;
 
+    /** Redis模板（可选，未配置时仅使用L1缓存） */
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
 
+    /** 版本快照仓库（可选，未配置时跳过快照功能） */
     @Autowired(required = false)
     private TemplateVersionRepository versionRepository;
 
-    // L1缓存: Caffeine本地缓存
+    /** L1缓存: Caffeine本地缓存（100条, TTL可配置） */
     private Cache<String, ReportTemplate> localCache;
 
-    // L2互斥锁前缀
+    /** L2互斥锁Redis Key前缀 */
     private static final String LOCK_PREFIX = "lock:template:";
-    // L2缓存前缀
+    /** L2缓存Redis Key前缀 */
     private static final String REDIS_PREFIX = "template:cache:";
 
+    /**
+     * 初始化L1本地缓存（Caffeine）
+     */
     @PostConstruct
     public void init() {
         int l1Ttl = reportProperties.getCache().getL1TtlMinutes();
@@ -96,6 +106,9 @@ public class TemplateService {
                         .orElseThrow(() -> new TemplateNotFoundException(id)));
     }
 
+    /**
+     * 按模板编码查询（带三级缓存）
+     */
     public ReportTemplate findByCode(String templateCode) {
         return loadWithCache("template:code:" + templateCode,
                 () -> templateRepository.findByTemplateCode(templateCode)
@@ -183,8 +196,10 @@ public class TemplateService {
      */
     @Transactional
     public ReportTemplate saveTemplate(ReportTemplate template) {
-        if (template.getId() == null && templateRepository.existsByTemplateCode(template.getTemplateCode())) {
-            throw new ApiException(ErrorCode.TEMPLATE_CODE_EXISTS);
+        // 无 id 时若 code 已存在，自动绑定现有记录走更新（编辑器"保存已有模板"语义）
+        if (template.getId() == null) {
+            templateRepository.findByTemplateCode(template.getTemplateCode())
+                .ifPresent(existing -> template.setId(existing.getId()));
         }
 
         validateDataSourceConfig(template.getDataSourceConfig());
@@ -206,12 +221,16 @@ public class TemplateService {
         ReportTemplate saved = templateRepository.save(template);
 
         evictCache(saved.getTemplateCode());
+        evictById(saved.getId());
 
         log.info("[TemplateService] 模板保存成功: code={}, id={}, varStatus={}",
             saved.getTemplateCode(), saved.getId(), varReport.getStatus());
         return saved;
     }
 
+    /**
+     * 保存模板修改前的版本快照（用于版本回滚）
+     */
     private void snapshotPreviousVersion(Long templateId) {
         if (versionRepository == null) return;
         templateRepository.findById(templateId).ifPresent(old -> {
@@ -232,6 +251,9 @@ public class TemplateService {
         });
     }
 
+    /**
+     * 获取模板的版本快照历史
+     */
     public List<TemplateVersion> getVersionHistory(Long templateId) {
         if (versionRepository == null) return List.of();
         return versionRepository.findByTemplateIdOrderBySnapshotAtDesc(templateId);
@@ -394,6 +416,26 @@ public class TemplateService {
         }
 
         log.debug("[TemplateService] 缓存清除: {}", templateCode);
+    }
+
+    /**
+     * 清除模板缓存（按ID维度，L1 + L2）。
+     * findById 使用 template:id:{id} 作为缓存 key，必须单独清除，
+     * 否则保存后 findById 仍命中旧缓存。
+     */
+    public void evictById(Long templateId) {
+        if (templateId == null) return;
+        // 清除L1
+        localCache.invalidate("template:id:" + templateId);
+        // 清除L2
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.delete(REDIS_PREFIX + "template:id:" + templateId);
+            } catch (Exception e) {
+                log.warn("[TemplateService] Redis缓存清除失败(id): {}", e.getMessage());
+            }
+        }
+        log.debug("[TemplateService] 缓存清除(id): {}", templateId);
     }
 
     // ========== L2 Redis缓存私有方法 ==========

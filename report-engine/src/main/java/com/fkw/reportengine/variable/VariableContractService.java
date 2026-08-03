@@ -380,21 +380,35 @@ public class VariableContractService {
 
     // ========== DTO ==========
 
+    /**
+     * 模板变量分析报告
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class TemplateVariableReport {
+        /** 模板编码 */
         private String templateCode;
+        /** 模板名称 */
         private String templateName;
-        private String status;                    // PASS / WARN / FAIL / EMPTY
+        /** 整体状态: PASS / WARN / FAIL / EMPTY */
+        private String status;
+        /** 变量总数 */
         private int totalVariables;
+        /** 必填变量数 */
         private int requiredCount;
+        /** 可选变量数 */
         private int optionalCount;
+        /** 循环变量数 */
         private int loopVariableCount;
+        /** 校验报告 */
         private VariableContractValidator.ValidationReport validationReport;
+        /** 按根变量分组 */
         private List<VariableGroup> variableGroups;
+        /** 变量-数据源依赖矩阵 */
         private DependencyMatrix dependencyMatrix;
+        /** 分析耗时(ms) */
         private long costMs;
 
         public boolean isHealthy() {
@@ -402,81 +416,129 @@ public class VariableContractService {
         }
     }
 
+    /**
+     * 变量分组（按根变量聚合）
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class VariableGroup {
+        /** 根变量名 */
         private String rootVariable;
+        /** 子变量数量 */
         private int variableCount;
+        /** 数据来源 */
         private String source;
+        /** 是否必填 */
         private boolean required;
+        /** 推断类型 */
         private String type;
+        /** 子变量列表 */
         private List<VariableContract> variables;
     }
 
+    /**
+     * 变量-数据源依赖矩阵
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class DependencyMatrix {
+        /** 变量总数 */
         private int totalVariables;
+        /** 按来源分组的数据行 */
         private List<DependencyRow> rows;
+        /** 数据源配置JSON */
         private String dataSourceConfig;
     }
 
+    /**
+     * 依赖矩阵的一行（一个数据源 → 其提供的变量列表）
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class DependencyRow {
+        /** 数据来源 (BUILTIN/SQL_LOCAL/REMOTE/AGENT等) */
         private String source;
+        /** 该来源提供的变量名列表 */
         private List<String> variables;
+        /** 变量数量 */
         private int count;
     }
 
+    /**
+     * 单个章节的变量分析报告
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class SectionVariableReport {
+        /** 章节ID */
         private Long sectionId;
+        /** 章节名称 */
         private String sectionName;
+        /** 章节类型 */
         private String sectionType;
+        /** 变量数量 */
         private int variableCount;
+        /** 变量契约列表 */
         private List<VariableContract> variables;
+        /** 校验状态 */
         private String validationStatus;
     }
 
     // ========== 变量目录 DTO（阶段三） ==========
 
+    /**
+     * 变量目录响应（供编辑器动态拉取）
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class VariableCatalogResponse {
+        /** 变量分类列表 */
         private List<VariableCategory> categories;
     }
 
+    /**
+     * 变量分类（如"学生信息"、"成绩数据"等）
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class VariableCategory {
+        /** 分类名称 */
         private String name;
+        /** Material Design图标class */
         private String icon;
+        /** 该分类下的变量列表 */
         private List<CatalogVariable> variables;
     }
 
+    /**
+     * 目录中的单个变量条目
+     */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class CatalogVariable {
+        /** 变量代码（如"student.name"） */
         private String code;
+        /** 中文标签 */
         private String label;
+        /** 变量类型 */
         private String type;
+        /** FreeMarker语法示例 */
         private String syntax;
+        /** 示例值 */
         private String exampleValue;
     }
 }

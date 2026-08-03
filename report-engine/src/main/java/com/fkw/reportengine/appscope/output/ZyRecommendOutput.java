@@ -6,7 +6,10 @@ public record ZyRecommendOutput(
         List<AdmissionTrend> admissionTrendList,
         RecommendedVolunteer recommendedVolunteer,
         RecommendationSet recommendationSet,
-        ConclusionAdvice conclusionAdvice
+        ConclusionAdvice conclusionAdvice,
+        String grade,
+        List<TitledText> conclusions,
+        List<TitledText> tips
 ) {
     public record AdmissionTrend(
             String universityName,
@@ -46,4 +49,9 @@ public record ZyRecommendOutput(
             return suggestions.toString();
         }
     }
+
+    public record TitledText(
+            String title,
+            String text
+    ) {}
 }

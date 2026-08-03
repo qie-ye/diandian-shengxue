@@ -27,7 +27,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TemplateVersionService {
 
+    /** 章节仓库 */
     private final SectionRepository sectionRepository;
+    /** 模板服务（用于缓存刷新） */
     private final TemplateService templateService;
 
     /**
@@ -89,19 +91,33 @@ public class TemplateVersionService {
         return report;
     }
 
+    /**
+     * 章节重建分析报告
+     */
     @Data
     public static class RebuildReport {
+        /** 模板编码 */
         private String templateCode;
+        /** 当前章节数 */
         private int currentSectionCount;
+        /** 章节顺序列表 */
         private List<SectionInfo> sectionOrder = new ArrayList<>();
 
+        /**
+         * 单个章节的摘要信息
+         */
         @Data
         @AllArgsConstructor
         public static class SectionInfo {
+            /** 章节编码 */
             private String code;
+            /** 章节名称 */
             private String name;
+            /** 章节类型 */
             private String type;
+            /** 最低可见等级 */
             private Integer minLevel;
+            /** 渲染顺序 */
             private Integer order;
         }
     }

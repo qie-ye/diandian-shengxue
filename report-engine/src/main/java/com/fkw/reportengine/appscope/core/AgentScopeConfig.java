@@ -1,7 +1,7 @@
 package com.fkw.reportengine.appscope.core;
 
 import com.fkw.reportengine.appscope.tools.DataQueryTools;
-import com.fkw.reportengine.appscope.tools.UniversityTools;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
@@ -60,11 +60,10 @@ public class AgentScopeConfig {
     }
 
     @Bean
-    public Toolkit reportToolkit(DataQueryTools dataQueryTools, UniversityTools universityTools) {
+    public Toolkit reportToolkit(DataQueryTools dataQueryTools) {
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(dataQueryTools);
-        toolkit.registerTool(universityTools);
-        log.info("[AgentScope] Toolkit registered with DataQueryTools + UniversityTools");
+        log.info("[AgentScope] Toolkit registered with DataQueryTools");
         return toolkit;
     }
 

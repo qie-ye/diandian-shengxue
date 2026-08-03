@@ -8,16 +8,17 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 /**
  * REMOTE数据源适配器
- * 
+ *
  * 通过HTTP调用data-asset服务获取远程数据。
- * 使用WebClient响应式调用，返回Mono<Map>避免阻塞Netty线程。
- * 
+ * 使用WebClient响应式调用，返回Mono&lt;Map&gt;避免阻塞Netty线程。
+ *
  * 约定: 始终将结果包裹在 resultKey 下返回单键 Map，与 SqlLocalAdapter/BuiltinFunctionAdapter 一致。
- * 
+ *
  * 超时配置: connect=5s, read=10s（application.yml）
  * 降级策略: 超时/失败 → 返回空Map → 模板用 ?? 判断缺失
  */
@@ -43,12 +44,22 @@ public class RemoteHttpAdapter implements DataSourceAdapter {
         return true;
     }
 
+    /**
+     * 执行远程HTTP数据获取
+     *
+     * 调用 data-asset 服务查询远程数据视图，结果包裹在 resultKey 下返回单键Map。
+     * 超时或失败时降级返回空Map，模板可通过 ?? 运算符判断数据缺失。
+     *
+     * @param config 数据源配置，需包含 "dataView"（数据视图名称）和可选的 "resultKey"
+     * @param params 请求参数，透传给data-asset服务
+     * @return 包含查询结果的Mono，失败时返回空Map
+     */
     @Override
     @SuppressWarnings("unchecked")
     public Mono<Map<String, Object>> fetch(Map<String, Object> config, Map<String, Object> params) {
         String dataView = (String) config.get("dataView");
         String resultKey = (String) config.getOrDefault("resultKey", "data");
-        
+
         if (dataView == null || dataView.isEmpty()) {
             log.error("[REMOTE] dataView为空, config={}", config);
             return Mono.just(Collections.singletonMap(resultKey, (Object) Collections.emptyMap()));
@@ -59,6 +70,17 @@ public class RemoteHttpAdapter implements DataSourceAdapter {
                 if (result == null || result.isEmpty()) {
                     log.warn("[REMOTE] 查询返回空: dataView={}", dataView);
                     return Collections.singletonMap(resultKey, (Object) Collections.emptyMap());
+                }
+                // 对 recommend_majors / major_admission_history 打印首条数据结构，便于排查模板数据错位
+                if ("recommend_majors".equals(dataView) || "major_admission_history".equals(dataView)) {
+                    Object majorsObj = result.get("majors");
+                    if (majorsObj instanceof List<?> list && !list.isEmpty()) {
+                        Object first = list.get(0);
+                        if (first instanceof Map<?, ?> firstMap) {
+                            log.info("[REMOTE] dataView={}, resultKey={}, majors.size={}, firstKeys={}",
+                                dataView, resultKey, list.size(), firstMap.keySet());
+                        }
+                    }
                 }
                 log.debug("[REMOTE] 查询成功: dataView={}", dataView);
                 return Collections.singletonMap(resultKey, (Object) result);

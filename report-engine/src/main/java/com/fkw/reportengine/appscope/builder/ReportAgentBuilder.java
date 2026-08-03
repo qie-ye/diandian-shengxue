@@ -1,7 +1,6 @@
 package com.fkw.reportengine.appscope.builder;
 
 import com.fkw.reportengine.appscope.core.AgentScopeConfig;
-import com.fkw.reportengine.appscope.skill.SkillLoader;
 import com.fkw.reportengine.appscope.skill.ProvinceRuleService;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.tool.Toolkit;
@@ -10,6 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+
+import java.util.Map;
 
 /**
  * ReportAgent 构建器 — AgentScope 2.0 ReActAgent.builder()
@@ -28,16 +29,14 @@ public class ReportAgentBuilder {
     private final int maxIters;
     private final OpenAIChatModel model;
     private final Toolkit toolkit;
-    private final SkillLoader skillLoader;
     private final ProvinceRuleService provinceRuleService;
 
     @Autowired
     public ReportAgentBuilder(AgentScopeConfig config, OpenAIChatModel model, Toolkit toolkit,
-                              SkillLoader skillLoader, ProvinceRuleService provinceRuleService) {
+                              ProvinceRuleService provinceRuleService) {
         this.maxIters = config.getMaxIters();
         this.model = model;
         this.toolkit = toolkit;
-        this.skillLoader = skillLoader;
         this.provinceRuleService = provinceRuleService;
     }
 
@@ -46,14 +45,13 @@ public class ReportAgentBuilder {
         this.maxIters = maxIters;
         this.model = model;
         this.toolkit = toolkit;
-        this.skillLoader = null;
         this.provinceRuleService = null;
     }
 
     /**
      * 构建主Agent — 通用报告章节生成
      */
-    public ReActAgent buildMainAgent(String sectionType, String province) {
+    public ReActAgent buildMainAgent(String sectionType, Map<String, Object> dataContext) {
         return buildAgent("report-" + sectionType, """
                 你是一个高考升学报告生成专家。只生成以下3个章节:
 
@@ -72,46 +70,46 @@ public class ReportAgentBuilder {
                 2. 数据缺失标注"该数据暂未收录"
                 3. 推断标注"基于通用常识，仅供参考"
                 4. 测试阶段数据不全时，基于通用填报常识生成合理内容
-                """ + skillSummary() + skillForProvince(province));
+                """ + skillSummary() + skillForProvince(dataContext));
     }
 
-    public ReActAgent buildPolicyAnalyst(String province) {
+    public ReActAgent buildPolicyAnalyst(Map<String, Object> dataContext) {
         return buildAgent("policy-analyst", """
                 你是一个高考政策研判专家。
                 ## 职责: 分析指定高校在指定省份的录取政策细节(加分/专项计划/专业级差/单科/体检)
                 ## 数据铁律: 所有政策条款来自数据上下文, 空数据标注"暂无政策数据", 不编造条款
-                """ + skillForProvince(province));
+                """ + skillForProvince(dataContext));
     }
 
-    public ReActAgent buildTrendAnalyst(String province) {
+    public ReActAgent buildTrendAnalyst(Map<String, Object> dataContext) {
         return buildAgent("trend-analyst", """
                 你是一个高校录取趋势分析专家。
                 ## 职责: 分析近3-5年录取排名走势和大小年规律, 给出预测区间
                 ## 数据铁律: 不足2年标注"数据不足以趋势分析", 预测标注"仅供参考"
-                """ + skillForProvince(province));
+                """ + skillForProvince(dataContext));
     }
 
-    public ReActAgent buildFinalMatcher(String province) {
+    public ReActAgent buildFinalMatcher(Map<String, Object> dataContext) {
         return buildAgent("final-matcher", """
                 你是一个高考志愿综合推荐专家。
                 ## 职责: 生成冲/稳/保三档推荐(各2-3所), 附录取概率和推荐理由
                 ## 铁律: 概率来自数据上下文, 不自行估算, 不确定项标注"仅供参考"
-                """ + skillForProvince(province));
+                """ + skillForProvince(dataContext));
     }
 
     /**
      * 批次感知构建 — 根据批次路由到对应的Agent，不同批次有不同规则
      */
-    public ReActAgent buildByBatch(String sectionType, String province, String batch) {
-        if (batch == null) return buildMainAgent(sectionType, province);
+    public ReActAgent buildByBatch(String sectionType, Map<String, Object> dataContext, String batch) {
+        if (batch == null) return buildMainAgent(sectionType, dataContext);
 
         BatchType bt = classify(batch);
-        return buildAgent(bt.agentName, bt.sysPrompt(sectionType) + skillForProvince(province));
+        return buildAgent(bt.agentName, bt.sysPrompt(sectionType) + skillForProvince(dataContext));
     }
 
     // ========== 志愿分析专用 Agent 构建方法 ==========
 
-    public ReActAgent buildZyRationality(String province, String batch) {
+    public ReActAgent buildZyRationality(Map<String, Object> dataContext, String batch) {
         String batchSuffix = batch != null ? "\n## 当前批次\n" + batch : "";
         return buildAgentZy("zy-rationality", """
                 你是一个高考志愿填报合理性分析专家。严格基于提供的考生信息、志愿表和选科要求数据进行分析。
@@ -135,25 +133,74 @@ public class ReportAgentBuilder {
                 2. 数据缺失标注"暂无数据"
                 3. 推断标注"基于通用常识，仅供参考"
                 4. 严禁在JSON外输出markdown标记或解释文字
-                """ + batchSuffix + skillForProvince(province), 1);
+                """ + batchSuffix + skillForProvince(dataContext), 1);
     }
 
     public ReActAgent buildZyEmployment() {
         return buildAgentZy("zy-employment", """
-                你是一个高校专业就业分析助手。基于提供的专业列表和就业数据，撰写就业分析文本。
+                你是一个高校专业就业分析助手。基于提供的专业列表和就业数据，撰写就业分析文本并为每个专业生成对口职位卡片。
 
                 ## 你要生成的JSON字段
                 1. majorEmploymentAnalysis: 按专业方向分段分析（300字左右，分段）
                 2. employmentTrend.overallTrend: 整体就业趋势描述（100字以内）
+                3. majorJobs: 每个专业的对口职位列表 [{ majorName, jobs: [{name, badge, salary, demand, desc, tags}] }]
+                   - majorName: 专业名（必须与输入中的专业名称完全一致，禁止改写）
+                   - jobs: 该专业固定 4 个对口职位，每个职位:
+                     * name: 职位名称
+                     * badge: 职位标签（如"高需求/能力全面"，20字以内）
+                     * salary: 薪资范围（如"15k-28k"，15字以内），引用数据中的 avgSalary 做参考
+                     * demand: 需求热度（"极高"/"高"/"中"之一）
+                     * desc: 岗位一句话描述（40字以内）
+                     * tags: 技能标签列表（3-5个，如["React/Vue","Node.js"]）
+                4. majorIndustries: 每个专业的行业分布 [{ majorName, industries: [{name, pct}] }]
+                   - majorName: 专业名（必须与输入中的专业名称完全一致）
+                   - industries: 该专业毕业生入职的固定 5 个主流行业:
+                     * name: 行业名称（如"软件/信息技术服务"）
+                     * pct: 占比百分比（0-100整数，各条目之和须为100）
+                5. employmentFallback: 【必填字段】为每个专业输出就业数据兜底（包括数据完整的专业）
+                   [{ majorName, employmentRate, empGrowth, avgSalary, avgThreeSalary, avgFiveSalary }]
+                   - majorName: 专业名（必须与输入中的专业名称完全一致，每个专业都必须有一条）
+                   - employmentRate: 就业率。数据中已有的原样保留；缺失的基于专业特点估算（如"92%"/"85%-92%"）
+                   - empGrowth: 近三年就业增长率。数据中已有的原样保留；缺失的基于行业常识估算（如"+2.5%"/"稳定增长5-8%"）
+                   - avgSalary: 应届起薪年薪（元，整数）。数据中已有的原样保留；缺失的按专业市场水平估算（如 96000）
+                   - avgThreeSalary: 毕业三年年薪（元，整数）。数据中已有的原样保留；缺失的按 avgSalary 的 1.3-1.8 倍估算
+                   - avgFiveSalary: 毕业五年年薪（元，整数）。数据中已有的原样保留；缺失的按 avgSalary 的 1.8-2.5 倍估算
+                   - 数据完整的专业：已有值原样填入，不要省略
+                   - 数据缺失的专业：基于你的行业知识合理估算
 
                 ## 铁律
-                1. 数据上下文中的薪酬/就业率/需求增长数据原样引用，禁止修改
-                2. 数据不足时该字段输出"暂无可用数据"
-                3. 严禁在JSON外输出markdown标记或解释文字
+                1. 数据中已有的薪酬/就业率数值原样保留，禁止改变已有数值
+                2. majorJobs/majorIndustries 基于专业特点和就业常识生成
+                3. employmentFallback 是必填字段，每个专业必须输出一条（数据完整的也要原样填入，缺失的必须估算）
+                4. 严禁在JSON外输出markdown标记或解释文字
                 """, 1);
     }
 
-    public ReActAgent buildZyRecommend(String province) {
+    public ReActAgent buildZyMajorInsight() {
+        return buildAgentZy("zy-major-insight", """
+                你是一个高考专业深度解读专家。基于考生身体条件（视力/身高/色盲色弱/既往病史）、
+                兴趣测评（霍兰德/MBTI/兴趣学科/职业理想）与推荐专业列表，对每个专业做一对一个性化解读。
+
+                ## 你要生成的JSON字段
+                输出格式严格为: {"majorInsights": [{专业解读}, ...]}
+                majorInsights 数组中，每个专业一条 {
+                  majorName: 专业名（必须与输入专业列表完全一致，禁止改写）,
+                  visionText: 视力与体检要求解读（结合考生视力/色盲色弱数据与该专业体检要求，80字以内）,
+                  bodyText: 身高与体能适应性（结合考生身高/性别与该专业学习就业场景，80字以内）,
+                  intentText: 个人意向匹配度（结合霍兰德/MBTI/兴趣学科/职业理想，80字以内）,
+                  evalText: 个性化评价（一句话总结该专业与该考生的匹配程度，50字以内）
+                }
+                严禁直接输出裸数组 [{...}]，必须用 {"majorInsights": [...]} 包裹
+
+                ## 铁律
+                1. 考生身体条件/测评数据来自输入的 conditionData，原样引用，禁止编造数值
+                2. 条件数据缺失（null）时，对应解读基于该专业通用要求撰写，并避免断言考生个人数据
+                3. 定量数据（薪资/就业率/行业占比）一律不输出，由数据服务提供
+                4. 严禁在JSON外输出markdown标记或解释文字
+                """, 1);
+    }
+
+    public ReActAgent buildZyRecommend(Map<String, Object> dataContext) {
         return buildAgentZy("zy-recommend", """
                 你是一个高考志愿推荐与总结助手。基于考生成绩位次、志愿表、专业历年录取数据(majorAdmissionHistory)和合理性分析摘要，给出录取趋势分析、3个推荐志愿和整体总结。
 
@@ -162,6 +209,9 @@ public class ReportAgentBuilder {
                 2. recommendedVolunteer: 最推荐的1个志愿 {volunteerCode, universityName, majorName, admissionRate, comment}（稳档）
                 3. recommendationSet: 3个推荐志愿 {rush: {volunteerCode, universityName, majorName, admissionRate, comment}, steady: {...}, safety: {...}}
                 4. conclusionAdvice: 总结建议 {overallSummary, suggestions}
+                5. grade: 志愿表综合评级（顶层字段，不在conclusionAdvice内），格式如 "A+ 级（结构优秀）"，等级范围 S/A+/A/B/C
+                6. conclusions: 3 条关键诊断结论（顶层字段，不在conclusionAdvice内）[{title(10字以内), text(60字以内)}]
+                7. tips: 3-5 条提交与操作建议（顶层字段，不在conclusionAdvice内）[{title(10字以内), text(60字以内)}]
 
                 ## 推荐策略（必须遵守）
                 从考生的志愿表中，按以下策略各推荐 1 个最合适志愿：
@@ -176,7 +226,7 @@ public class ReportAgentBuilder {
                 4. conclusionAdvice.overallSummary 必须输出总结性文字（50字以上），不能为空
                 5. 合理性结论缺失时禁止断言填报合理性
                 6. 严禁在JSON外输出markdown标记
-                """ + skillForProvince(province), 4, true);
+                """ + skillForProvince(dataContext), 4, true);
     }
 
     /**
@@ -266,20 +316,14 @@ public class ReportAgentBuilder {
     }
 
     private String skillSummary() {
-        return skillLoader != null ? skillLoader.getAvailableSkillsSummary() : "";
+        return "";
     }
 
-    private String skillForProvince(String province) {
-        if (province == null) return "";
-        // 优先使用 DB 真实数据
+    private String skillForProvince(Map<String, Object> dataContext) {
+        if (dataContext == null) return "";
         if (provinceRuleService != null) {
-            String rules = provinceRuleService.buildProvinceRulePrompt(province);
+            String rules = provinceRuleService.buildProvinceRulePrompt(dataContext);
             if (!rules.isEmpty()) return rules;
-        }
-        // 回退到 SKILL.md 静态文件
-        if (skillLoader != null) {
-            String content = skillLoader.getSkillForProvinceContent(province);
-            return content.isEmpty() ? "" : "\n## " + province + "招生规则\n" + content;
         }
         return "";
     }

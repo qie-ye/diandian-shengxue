@@ -391,11 +391,14 @@ public class VariableContractExtractor {
     }
 
     /**
-     * 解析结果内部类
+     * FreeMarker表达式解析结果
      */
     private static class ParsedExpr {
-        String varName;       // 变量名
-        String defaultValue;  // 默认值
-        String functions;     // 内置函数 (?size, ?string等)
+        /** 变量名（如 student.name） */
+        String varName;
+        /** 默认值（如 "-"、"0"） */
+        String defaultValue;
+        /** 内置函数调用（如 ?size, ?string("yyyy-MM-dd")） */
+        String functions;
     }
 }

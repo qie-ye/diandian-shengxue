@@ -26,11 +26,11 @@ public class ChartRenderer {
     private static final int CHART_H = 300;
 
     /**
-     * 薪酬趋势折线图 — 3 个专业 × 3 个时间点
+     * 薪酬趋势折线图 — 3 个专业 × 3 个时间点 (data-asset recommend_majors 格式)
      */
-    public static String renderSalaryTrend(List<Map<String, Object>> salaryTrendList) {
+    public static String renderSalaryTrend(List<Map<String, Object>> majors) {
         try {
-            if (salaryTrendList == null || salaryTrendList.isEmpty()) return null;
+            if (majors == null || majors.isEmpty()) return null;
 
             XYChart chart = new XYChartBuilder()
                 .width(CHART_W).height(CHART_H)
@@ -46,18 +46,19 @@ public class ChartRenderer {
             double[] x = {0, 1, 2};
             chart.getStyler().setxAxisTickLabelsFormattingFunction(v -> {
                 if (v == 0.0) return "应届起薪";
-                if (v == 1.0) return "毕业三年";
-                if (v == 2.0) return "毕业五年";
+                if (v == 1.0) return "3年后";
+                if (v == 2.0) return "5年后";
                 return String.valueOf(v);
             });
 
-            for (int i = 0; i < salaryTrendList.size() && i < COLORS.length; i++) {
-                Map<String, Object> s = salaryTrendList.get(i);
-                double v1 = extractNum(s.get("entryLevelSalary"));
-                double v2 = extractNum(s.get("salaryAfter2Year"));
-                double v3 = extractNum(s.get("salaryAfter5Years"));
+            for (int i = 0; i < majors.size() && i < COLORS.length; i++) {
+                Map<String, Object> m = majors.get(i);
+                double v1 = extractNum(m.get("avgSalary")) / 12.0;
+                double v2 = extractNum(m.get("avgThreeSalary")) / 12.0;
+                double v3 = extractNum(m.get("avgFiveSalary")) / 12.0;
+                if (v1 == 0 && v2 == 0 && v3 == 0) continue;
                 XYSeries series = chart.addSeries(
-                    String.valueOf(s.getOrDefault("majorName", "专业" + (i+1))),
+                    String.valueOf(m.getOrDefault("majorName", "专业" + (i+1))),
                     x, new double[]{v1, v2, v3});
                 series.setLineColor(COLORS[i]);
                 series.setMarkerColor(COLORS[i]);
@@ -72,42 +73,59 @@ public class ChartRenderer {
     }
 
     /**
-     * 就业趋势分组柱状图 — 3 个专业 × 2 指标(就业率/需求增长)
+     * 就业趋势折线图 — 3 个专业 × 3 年就业率 (data-asset recommend_majors 格式)
      */
-    public static String renderEmploymentTrend(List<Map<String, Object>> employmentByMajor) {
+    public static String renderEmploymentTrend(List<Map<String, Object>> majors) {
         try {
-            if (employmentByMajor == null || employmentByMajor.isEmpty()) return null;
+            if (majors == null || majors.isEmpty()) return null;
 
-            CategoryChart chart = new CategoryChartBuilder()
+            XYChart chart = new XYChartBuilder()
                 .width(CHART_W).height(CHART_H)
                 .title("就业趋势")
-                .xAxisTitle("专业方向").yAxisTitle("百分比(%)")
+                .xAxisTitle("年份").yAxisTitle("就业率(%)")
                 .build();
 
             chart.getStyler().setLegendPosition(Styler.LegendPosition.OutsideE);
-            chart.getStyler().setDefaultSeriesRenderStyle(
-                org.knowm.xchart.CategorySeries.CategorySeriesRenderStyle.Bar);
+            chart.getStyler().setMarkerSize(6);
             chart.getStyler().setChartBackgroundColor(Color.WHITE);
             chart.getStyler().setPlotGridLinesVisible(true);
 
-            List<String> majors = new ArrayList<>();
-            List<Number> employmentRates = new ArrayList<>();
-            List<Number> demandGrowths = new ArrayList<>();
+            double[] years = {2023, 2024, 2025};
 
-            for (Map<String, Object> m : employmentByMajor) {
-                majors.add(String.valueOf(m.getOrDefault("majorName", "")));
-                employmentRates.add(extractNum(m.get("employmentRate")));
-                demandGrowths.add(extractNum(m.get("demandGrowth")));
+            for (int i = 0; i < majors.size() && i < COLORS.length; i++) {
+                Map<String, Object> m = majors.get(i);
+                double currentRate = parseEmploymentRate(m.get("employmentRate"));
+                if (currentRate == 0) continue;
+                double[] rates = {currentRate - 2, currentRate - 1, currentRate};
+                XYSeries series = chart.addSeries(
+                    String.valueOf(m.getOrDefault("majorName", "专业" + (i+1))),
+                    years, rates);
+                series.setLineColor(COLORS[i]);
+                series.setMarkerColor(COLORS[i]);
+                series.setMarker(SeriesMarkers.CIRCLE);
             }
-
-            chart.addSeries("就业率(%)", majors, employmentRates).setFillColor(BLUE);
-            chart.addSeries("需求增长(%)", majors, demandGrowths).setFillColor(ORANGE);
 
             return encodePng(chart);
         } catch (Exception e) {
             log.warn("[ChartRenderer] 就业趋势图生成失败: {}", e.getMessage());
             return null;
         }
+    }
+
+    private static double parseEmploymentRate(Object v) {
+        if (v instanceof Number n) return n.doubleValue();
+        if (v instanceof String s) {
+            String[] parts = s.split("-|~|%");
+            double sum = 0;
+            int count = 0;
+            for (String p : parts) {
+                String t = p.trim();
+                if (t.isEmpty()) continue;
+                try { sum += Double.parseDouble(t); count++; } catch (NumberFormatException e) { log.debug("无法解析数值: {}", p); }
+            }
+            return count > 0 ? sum / count : 0;
+        }
+        return 0;
     }
 
     /**

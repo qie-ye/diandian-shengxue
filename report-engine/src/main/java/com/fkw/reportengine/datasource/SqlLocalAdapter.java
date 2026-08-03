@@ -2,6 +2,7 @@ package com.fkw.reportengine.datasource;
 
 import com.fkw.common.DataSourceExecuteException;
 import com.fkw.common.ErrorCode;
+import com.fkw.common.HexUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -17,7 +18,7 @@ import java.util.regex.Pattern;
 /**
  * SQL_LOCAL data source adapter.
  *
- * Direct query on report-engine local DB (t_report_* / v_report_* tables and views).
+ * Direct query on report-engine local DB (t_report_* tables).
  * Security:
  * - NamedParameterJdbcTemplate (precompiled anti-injection)
  * - SqlSecurityValidator triple check (SELECT-only + table prefix whitelist)
@@ -53,6 +54,17 @@ public class SqlLocalAdapter implements DataSourceAdapter {
         return Mono.fromCallable(() -> doFetch(config, params));
     }
 
+    /**
+     * 执行SQL查询的核心逻辑
+     *
+     * 从config中提取SQL和resultKey，将 #{param} 转换为命名参数后执行。
+     * 自动判断查询类型（单条/列表）并调用对应的执行方法。
+     *
+     * @param config 数据源配置，需包含 "sql" 和可选的 "resultKey"
+     * @param params 请求参数，用于替换SQL中的 #{param} 占位符
+     * @return 包含查询结果的单键Map
+     * @throws DataSourceExecuteException SQL执行失败时抛出
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> doFetch(Map<String, Object> config, Map<String, Object> params) {
         String sql = (String) config.get("sql");
@@ -86,13 +98,17 @@ public class SqlLocalAdapter implements DataSourceAdapter {
         }
     }
 
+    /**
+     * 字节数组转十六进制字符串（诊断用）
+     */
     private String bytesToHex(byte[] bytes) {
-        if (bytes == null) return "null";
-        StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) sb.append(String.format("%02X ", b));
-        return sb.toString().trim();
+        return HexUtils.bytesToHex(bytes);
     }
 
+    /**
+     * 执行单条结果查询（queryForMap）
+     * 无数据时返回空Map而非抛异常
+     */
     private Map<String, Object> executeSingleQuery(String sql, Map<String, Object> params) {
         try {
             Map<String, Object> result = jdbcTemplate.queryForMap(sql, params);
@@ -104,6 +120,9 @@ public class SqlLocalAdapter implements DataSourceAdapter {
         }
     }
 
+    /**
+     * 执行列表结果查询（queryForList）
+     */
     private List<Map<String, Object>> executeListQuery(String sql, Map<String, Object> params) {
         List<Map<String, Object>> results = jdbcTemplate.queryForList(sql, params);
         log.info("[SQL_LOCAL] 列表查询结果: 行数={}", results.size());
@@ -123,7 +142,7 @@ public class SqlLocalAdapter implements DataSourceAdapter {
     private Map<String, Object> extractParams(String sql, Map<String, Object> requestParams) {
         Map<String, Object> queryParams = new HashMap<>();
         Matcher matcher = PARAM_PATTERN.matcher(sql);
-        
+
         while (matcher.find()) {
             String paramName = matcher.group(1);
             Object value = requestParams.get(paramName);
@@ -131,7 +150,7 @@ public class SqlLocalAdapter implements DataSourceAdapter {
                 queryParams.put(paramName, value);
             }
         }
-        
+
         return queryParams;
     }
 

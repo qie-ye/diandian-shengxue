@@ -41,9 +41,11 @@ import java.util.concurrent.TimeUnit;
 @ConditionalOnProperty(prefix = "diandian.report.minio", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class FileStorageService {
 
+    /** MinIO客户端 */
     @Autowired
     private MinioClient minioClient;
 
+    /** 报告配置（含MinIO配置） */
     @Autowired
     private ReportProperties reportProperties;
 

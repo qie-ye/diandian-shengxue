@@ -60,7 +60,7 @@ public class AgentScopeBridge {
             String sectionType, Long userId, Long studentId,
             Map<String, Object> dataContext, String province, String batch) {
 
-        ReActAgent agent = resolveAgent(sectionType, province, batch);
+        ReActAgent agent = resolveAgent(sectionType, dataContext, batch);
         if (agent == null) return Mono.empty();
 
         String sessionId = "rpt_" + sectionType + "_" + studentId + "_" + System.currentTimeMillis();
@@ -80,13 +80,13 @@ public class AgentScopeBridge {
         });
     }
 
-    private ReActAgent resolveAgent(String sectionType, String province, String batch) {
-        if (sectionType == null) return agentBuilder.buildByBatch("general", province, batch);
+    private ReActAgent resolveAgent(String sectionType, Map<String, Object> dataContext, String batch) {
+        if (sectionType == null) return agentBuilder.buildByBatch("general", dataContext, batch);
         return switch (sectionType) {
-            case "ai_advice"  -> agentBuilder.buildByBatch("ai_advice", province, batch);
-            case "ai_policy"  -> agentBuilder.buildPolicyAnalyst(province);
-            case "ai_trend"   -> agentBuilder.buildTrendAnalyst(province);
-            default           -> agentBuilder.buildByBatch(sectionType, province, batch);
+            case "ai_advice"  -> agentBuilder.buildByBatch("ai_advice", dataContext, batch);
+            case "ai_policy"  -> agentBuilder.buildPolicyAnalyst(dataContext);
+            case "ai_trend"   -> agentBuilder.buildTrendAnalyst(dataContext);
+            default           -> agentBuilder.buildByBatch(sectionType, dataContext, batch);
         };
     }
 

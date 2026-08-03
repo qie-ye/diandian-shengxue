@@ -28,6 +28,10 @@ public class MultiLevelRenderer {
     private final TemplateService templateService;
     private final SectionRepository sectionRepository;
 
+    /**
+     * @param templateService 模板服务
+     * @param sectionRepository Section仓库
+     */
     public MultiLevelRenderer(TemplateService templateService,
                              SectionRepository sectionRepository) {
         this.templateService = templateService;

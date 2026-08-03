@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  * 
  * 模板保存时自动触发三关校验：
  * 1. 仅允许SELECT语句（拦截DELETE/INSERT/UPDATE/DROP等）
- * 2. 表前缀白名单（仅t_report_/v_report_）
+ * 2. 表前缀白名单（t_report_/t_template_/t_section_）
  * 3. 无WHERE子句告警（不阻断，仅WARN日志）
  * 
  * 违规后果：
@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 public class SqlSecurityValidator {
 
     /** 允许的表/视图前缀 */
-    private static final Set<String> ALLOWED_PREFIXES = Set.of("t_report_", "v_report_");
+    private static final Set<String> ALLOWED_PREFIXES = Set.of("t_report_", "t_template_", "t_section_");
 
     /** 提取FROM/JOIN后的表名 */
     private static final Pattern TABLE_PATTERN = Pattern.compile(
@@ -73,8 +73,8 @@ public class SqlSecurityValidator {
 
     /**
      * 规则2: 表前缀白名单
-     * 仅允许t_report_*和v_report_*前缀的表/视图
-     * 违规 → ErrorCode 10502
+     * 仅允许t_report_, t_template_, t_section_ 前缀的表
+     * 违规 ErrorCode 10502
      */
     public void validateTablePrefix(String sql) {
         Matcher matcher = TABLE_PATTERN.matcher(sql);
@@ -88,12 +88,12 @@ public class SqlSecurityValidator {
                 String tableName = tableRef.substring(tableRef.lastIndexOf('.') + 1);
                 if (!isAllowedPrefix(tableName)) {
                     throw new ApiException(ErrorCode.SQL_TABLE_PREFIX_FORBIDDEN.getCode(),
-                        "SQL_LOCAL仅允许t_report_/v_report_前缀表。违规表: " + tableName);
+                        "SQL_LOCAL仅允许t_report_/t_template_/t_section_前缀表。违规表: " + tableName);
                 }
             } else {
                 if (!isAllowedPrefix(tableRef)) {
                     throw new ApiException(ErrorCode.SQL_TABLE_PREFIX_FORBIDDEN.getCode(),
-                        "SQL_LOCAL仅允许t_report_/v_report_前缀表。违规表: " + tableRef);
+                        "SQL_LOCAL仅允许t_report_前缀表。违规表: " + tableRef);
                 }
             }
         }

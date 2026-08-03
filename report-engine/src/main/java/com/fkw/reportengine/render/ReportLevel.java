@@ -32,6 +32,12 @@ public enum ReportLevel {
         this.aiMaxChars = aiMaxChars;
     }
 
+    /**
+     * 根据级别数值获取对应的ReportLevel枚举
+     *
+     * @param level 级别数值（1-4）
+     * @return 对应的ReportLevel，无匹配时返回BASIC
+     */
     public static ReportLevel fromLevel(int level) {
         for (ReportLevel l : values()) {
             if (l.level == level) return l;
@@ -39,6 +45,12 @@ public enum ReportLevel {
         return BASIC;
     }
 
+    /**
+     * 根据名称获取对应的ReportLevel枚举（忽略大小写）
+     *
+     * @param name 枚举名称（如"STANDARD"）
+     * @return 对应的ReportLevel，无匹配时返回BASIC
+     */
     public static ReportLevel fromName(String name) {
         for (ReportLevel l : values()) {
             if (l.name().equalsIgnoreCase(name)) return l;

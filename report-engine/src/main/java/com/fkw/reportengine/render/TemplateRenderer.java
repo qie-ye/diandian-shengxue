@@ -37,9 +37,17 @@ public class TemplateRenderer {
     @Autowired
     private ReportProperties reportProperties;
 
+    /** FreeMarker配置实例 */
     private Configuration freemarkerConfig;
+    /** 字符串模板加载器（从数据库加载模板，非文件系统） */
     private StringTemplateLoader templateLoader;
 
+    /**
+     * 初始化FreeMarker配置
+     *
+     * 设置StringTemplateLoader、缓存策略（dev模式关闭缓存）、
+     * 安全限制（SAFER_RESOLVER、禁用API内置函数）、异常处理等。
+     */
     @PostConstruct
     public void init() {
         freemarkerConfig = new Configuration(Configuration.VERSION_2_3_34);

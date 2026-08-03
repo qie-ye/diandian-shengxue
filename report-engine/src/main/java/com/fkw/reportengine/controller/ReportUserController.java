@@ -2,6 +2,7 @@ package com.fkw.reportengine.controller;
 
 import com.fkw.common.ApiException;
 import com.fkw.common.ApiResponse;
+import com.fkw.common.HexUtils;
 import com.fkw.reportengine.service.ReportGenerationService;
 import com.fkw.reportengine.service.TemplateService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -26,13 +27,13 @@ import java.util.Map;
 
 /**
  * 报告用户端接口
- * 
- * 路径前缀: /api/report/*
+ *
+ * 路径前缀: /api/report/* 和 /app-api/report/* (兼容无app-service直连模式)
  * 功能: 提交生成、查询状态、获取PDF、用户评分
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/report")
+@RequestMapping({"/api/report", "/app-api/report"})
 @RequiredArgsConstructor
 @Tag(name = "报告生成", description = "用户端提交生成、查询状态、下载PDF")
 public class ReportUserController {
@@ -90,6 +91,24 @@ public class ReportUserController {
     public ApiResponse<String> getPdfUrl(@Parameter(description = "文件ID(objectKey)") @PathVariable String fileId) {
         String url = reportGenerationService.getPdfUrl(fileId);
         return ApiResponse.success(url);
+    }
+
+    /**
+     * 获取 HTML 内容 (供小程序 web-view 加载)
+     * GET /api/report/html/{taskId}
+     */
+    @GetMapping(value = "/html/{taskId}", produces = {MediaType.TEXT_HTML_VALUE, MediaType.APPLICATION_JSON_VALUE, "text/html;charset=UTF-8"})
+    public ResponseEntity<String> getHtml(@PathVariable String taskId) {
+        try {
+            String html = reportGenerationService.getHtml(taskId);
+            return ResponseEntity.ok()
+                .contentType(MediaType.valueOf("text/html;charset=UTF-8"))
+                .body(html);
+        } catch (ApiException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"code\":" + e.getCode() + ",\"message\":\"" + e.getMessage() + "\"}");
+        }
     }
 
     /**
@@ -167,6 +186,9 @@ public class ReportUserController {
             req.setProvince(request.getProvince());
             req.setSubjectType(request.getSubjectType());
             req.setBatch(request.getBatch());
+            req.setSchoolName(request.getSchoolName());
+            req.setSubjectCombination(request.getSubjectCombination());
+            req.setGkInfoId(request.getGkInfoId());
             try {
                 String taskId = reportGenerationService.submitGenerate(req);
                 results.add(new BatchGenerateResult(studentId, taskId, null));
@@ -196,8 +218,12 @@ public class ReportUserController {
         private String subjectType;
         /** 批次: 本科批/专科批/提前批 */
         private String batch;
-        /** 考生信息ID（gk_my_aspiration.gk_info_id），与 studentId(user_id) 不同，数据服务必需 */
+        /** 考生信息ID，与 studentId(userId) 不同，数据服务必需 */
         private Long gkInfoId;
+        /** 高中学校名称 */
+        private String schoolName;
+        /** 选科组合，如"物理+化学+生物" */
+        private String subjectCombination;
     }
 
     @Data
@@ -276,6 +302,9 @@ public class ReportUserController {
         private String province;
         private String subjectType;
         private String batch;
+        private String schoolName;
+        private String subjectCombination;
+        private Long gkInfoId;
     }
 
     @Data
@@ -287,8 +316,6 @@ public class ReportUserController {
     }
 
     private static String bytesToHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) sb.append(String.format("%02X ", b));
-        return sb.toString().trim();
+        return HexUtils.bytesToHex(bytes);
     }
 }

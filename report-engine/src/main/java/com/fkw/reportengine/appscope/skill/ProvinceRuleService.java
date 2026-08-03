@@ -1,136 +1,151 @@
 package com.fkw.reportengine.appscope.skill;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.List;
+import java.util.Map;
 
 /**
- * 省份招生规则服务 — 从 gk_aspiration_rule / zsgk_batch 表动态加载
+ * 省份招生规则服务 — 从 dataContext 读取数据服务返回的省份规则
  *
- * 数据来源: 数据库已有表，由运营/data-asset团队维护
- * 当前先实现广东，验证可行后扩展到全国
+ * <p>省份规则数据由 data-asset 数据服务通过 execute-query(dataView=score_rank) 返回，
+ * 经模板数据源配置写入 dataContext.student，字段结构见接口文档 4.0 §4.6：
+ * <pre>
+ *   student.provinceRule:         {batch, gkMode, aspirationType, aspirationNum, admissionMode, majorNum, isAdjust}
+ *   student.provinceControlLines: [{year, typeName, batchName, score, rank}]
+ *   student.topColleges:          [{name, level, typeName}]
+ * </pre>
+ * 不再直接调用数据服务 HTTP 接口。
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class ProvinceRuleService {
 
-    private final JdbcTemplate jdbcTemplate;
-
     /**
-     * 获取指定省份的招生规则（注入 Agent sysPrompt）
+     * 从 dataContext 中读取省份规则并构建 Agent sysPrompt 片段。
+     *
+     * @param dataContext 数据上下文（含 student.provinceRule 等省份规则）
+     * @return 省份规则 Prompt 片段，数据缺失时返回空串
      */
-    public String buildProvinceRulePrompt(String province) {
-        if (province == null) return "";
+    public String buildProvinceRulePrompt(Map<String, Object> dataContext) {
+        if (dataContext == null || dataContext.isEmpty()) return "";
 
-        StringBuilder sb = new StringBuilder();
-        sb.append(buildAspirationRules(province));
-        sb.append(buildScoreLines(province));
-        sb.append(buildKeyUniversities(province));
-        return sb.toString();
+        Object studentObj = dataContext.get("student");
+        if (!(studentObj instanceof Map<?, ?> student) || student.isEmpty()) {
+            log.warn("[ProvinceRule] dataContext.student 缺失，无法构建省份规则");
+            return "";
+        }
+
+        String province = String.valueOf(dataContext.getOrDefault("province", ""));
+        if (province.isBlank()) {
+            Object p = student.get("province");
+            if (p != null) province = p.toString();
+        }
+        if (province.isBlank()) return "";
+
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append(buildAspirationRules(province, student));
+            sb.append(buildScoreLines(student));
+            sb.append(buildKeyUniversities(student));
+            return sb.toString();
+        } catch (Exception e) {
+            log.warn("[ProvinceRule] 构建省份规则Prompt失败: province={}, error={}", province, e.getMessage());
+            return "";
+        }
     }
 
-    private String buildAspirationRules(String province) {
-        List<Map<String, Object>> rules = queryAspirationRules(province);
-        if (rules.isEmpty()) return "";
+    /**
+     * 填报规则（score_rank.provinceRule）
+     */
+    private String buildAspirationRules(String province, Map<?, ?> student) {
+        Object ruleObj = student.get("provinceRule");
+        if (!(ruleObj instanceof Map<?, ?> rule)) return "";
+
+        Object batch = rule.get("batch");
+        Object gkMode = rule.get("gkMode");
+        Object aspirationType = rule.get("aspirationType");
+        Object aspirationNum = rule.get("aspirationNum");
+        Object admissionMode = rule.get("admissionMode");
+        Object majorNum = rule.get("majorNum");
+        Object isAdjust = rule.get("isAdjust");
+
+        if (batch == null && gkMode == null && aspirationNum == null
+                && admissionMode == null && majorNum == null) return "";
 
         StringBuilder sb = new StringBuilder();
         sb.append("\n## ").append(province).append("省招生规则\n");
-        Map<String, Object> first = rules.get(0);
-        sb.append("- 高考模式: ").append(first.get("gk_mode")).append("\n");
-        sb.append("- 填报方式:\n");
-        for (Map<String, Object> r : rules) {
-            sb.append("  · ").append(r.get("batch"))
-              .append(": ").append(r.get("aspiration_num")).append("个志愿, ")
-              .append(r.get("aspiration_mode")).append(", 每志愿").append(r.get("major_num")).append("专业");
-            if (isTrue(r.get("is_adjust"))) sb.append(", 可调剂");
-            sb.append("\n");
+        if (gkMode != null) {
+            sb.append("- 高考模式: ").append(gkMode).append("\n");
         }
+        if (aspirationType != null) {
+            sb.append("- 招生类型: ").append(aspirationType).append("\n");
+        }
+        sb.append("- 填报方式: ");
+        if (batch != null) sb.append(batch).append(", ");
+        if (aspirationNum != null) sb.append(aspirationNum).append("个志愿");
+        if (admissionMode != null) sb.append(", ").append(admissionMode);
+        if (majorNum != null) sb.append(", 每志愿").append(majorNum).append("专业");
+        if (isTrue(isAdjust)) sb.append(", 可调剂");
+        sb.append("\n");
         return sb.toString();
     }
 
-    private String buildScoreLines(String province) {
-        List<Map<String, Object>> batches = queryBatches(province);
-        if (batches.isEmpty()) return "";
+    /**
+     * 近年省控线（score_rank.provinceControlLines）
+     */
+    private String buildScoreLines(Map<?, ?> student) {
+        Object linesObj = student.get("provinceControlLines");
+        if (!(linesObj instanceof List<?> lines) || lines.isEmpty()) return "";
 
         StringBuilder sb = new StringBuilder();
         sb.append("- 近年省控线:\n");
-        var byYear = batches.stream()
-                .collect(Collectors.groupingBy(b -> (Integer) b.get("enroll_year")));
-        for (var entry : byYear.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
-            sb.append("  · ").append(entry.getKey()).append("年: ");
-            entry.getValue().forEach(b ->
-                sb.append(b.get("classification")).append("类")
-                  .append(b.get("batch")).append(" ")
-                  .append(b.get("entering_score")).append("分; "));
+        for (Object item : lines) {
+            if (!(item instanceof Map<?, ?> line)) continue;
+            Object year = line.get("year");
+            Object typeName = line.get("typeName");
+            Object batchName = line.get("batchName");
+            Object score = line.get("score");
+            Object rank = line.get("rank");
+            if (year == null && score == null) continue;
+
+            sb.append("  · ");
+            if (year != null) sb.append(year).append("年: ");
+            if (typeName != null) sb.append(typeName).append("类");
+            if (batchName != null) sb.append(batchName).append(" ");
+            if (score != null) sb.append(score).append("分");
+            if (rank != null) sb.append(", 位次").append(rank);
             sb.append("\n");
         }
         return sb.toString();
     }
 
     /**
-     * 省内重点院校信息（985/211/双一流）
+     * 省内重点院校（score_rank.topColleges）
      */
-    private String buildKeyUniversities(String province) {
-        List<Map<String, Object>> colleges = queryKeyColleges(province);
-        if (colleges.isEmpty()) return "";
+    private String buildKeyUniversities(Map<?, ?> student) {
+        Object collegesObj = student.get("topColleges");
+        if (!(collegesObj instanceof List<?> colleges) || colleges.isEmpty()) return "";
 
         StringBuilder sb = new StringBuilder();
         sb.append("- 省内重点院校:\n");
-        for (Map<String, Object> c : colleges) {
-            sb.append("  · ").append(c.get("name"));
-            String tags = buildCollegeTags(c);
-            if (!tags.isEmpty()) sb.append(" (").append(tags).append(")");
-            sb.append(", ").append(c.get("type_name"));
+        for (Object item : colleges) {
+            if (!(item instanceof Map<?, ?> u)) continue;
+            Object name = u.get("name");
+            if (name == null) continue;
+            sb.append("  · ").append(name);
+            Object level = u.get("level");
+            if (level != null && !level.toString().isEmpty()) {
+                sb.append(" (").append(level).append(")");
+            }
+            Object typeName = u.get("typeName");
+            if (typeName != null && !typeName.toString().isEmpty()) {
+                sb.append(", ").append(typeName);
+            }
             sb.append("\n");
         }
         return sb.toString();
-    }
-
-    private String buildCollegeTags(Map<String, Object> c) {
-        List<String> tags = new ArrayList<>();
-        if ("1".equals(String.valueOf(c.get("f985")))) tags.add("985");
-        if ("1".equals(String.valueOf(c.get("f211")))) tags.add("211");
-        if ("38000".equals(String.valueOf(c.get("dual_class")))) tags.add("双一流");
-        return String.join("/", tags);
-    }
-
-    private List<Map<String, Object>> queryKeyColleges(String province) {
-        try {
-            return jdbcTemplate.queryForList(
-                    "SELECT name, f985, f211, dual_class, type_name FROM gk_college_info " +
-                    "WHERE deleted=0 AND province_name=? AND (f985='1' OR f211='1' OR dual_class='38000') " +
-                    "LIMIT 15", province);
-        } catch (Exception e) {
-            log.warn("[ProvinceRule] query colleges failed: {}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    private List<Map<String, Object>> queryAspirationRules(String province) {
-        try {
-            return jdbcTemplate.queryForList(
-                    "SELECT * FROM gk_aspiration_rule WHERE enroll_area = ? AND deleted = 0",
-                    province);
-        } catch (Exception e) {
-            log.warn("[ProvinceRule] query rules failed: {}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    private List<Map<String, Object>> queryBatches(String province) {
-        try {
-            return jdbcTemplate.queryForList(
-                    "SELECT * FROM zsgk_batch WHERE enroll_area = ? ORDER BY enroll_year DESC, batch",
-                    province);
-        } catch (Exception e) {
-            log.warn("[ProvinceRule] query batches failed: {}", e.getMessage());
-            return List.of();
-        }
     }
 
     private boolean isTrue(Object v) {

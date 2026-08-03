@@ -32,9 +32,11 @@ import java.util.stream.Collectors;
 @Component
 public class VariableContractValidator {
 
+    /** 数据源适配器注册中心 */
     @Autowired
     private DataSourceAdapterRegistry adapterRegistry;
 
+    /** 类型推断器 */
     @Autowired
     private VariableTypeInferencer typeInferencer;
 
@@ -67,6 +69,9 @@ public class VariableContractValidator {
             Set.of("rushProbability", "stableProbability", "safetyProbability", "slipRisk", "adjustmentRisk", "rejectionRisk", "countermeasures"));
     }
 
+    /**
+     * 注册已知数据源变量元数据（静态初始化）
+     */
     private static void registerKnownVar(String name, String type, String source, Set<String> properties) {
         KNOWN_SOURCE_VARS.put(name, new SourceVariableMeta(name, type, source, properties));
     }
