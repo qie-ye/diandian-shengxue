@@ -16,15 +16,14 @@ RUN apk add --no-cache \
     ttf-dejavu \
     && mkdir -p /opt/fonts
 
-# 复制中文字体
-COPY src/main/resources/fonts/*.ttf /opt/fonts/ 2>/dev/null || true
+# 复制中文字体（支持 .ttf 和 .ttc）
+COPY src/main/resources/fonts/ /opt/fonts/
 
 # 如果没有预置字体，下载开源中文字体
-RUN if [ ! -f /opt/fonts/SimSun.ttf ]; then \
+RUN if [ ! -f /opt/fonts/simsun.ttc ] && [ ! -f /opt/fonts/SimSun.ttf ]; then \
         apk add --no-cache wget \
-        && wget -q -O /tmp/wqy.zip https://github.com/anthonyfok/fonts-wqy-zenhei/raw/master/wqy-zenhei.ttc \
-        && cp /tmp/wqy.zip /opt/fonts/SimSun.ttf \
-        && rm /tmp/wqy.zip; \
+        && wget -q -O /opt/fonts/wqy-zenhei.ttc https://github.com/anthonyfok/fonts-wqy-zenhei/raw/master/wqy-zenhei.ttc \
+        && rm -f /tmp/wqy.zip; \
     fi
 
 # 创建应用目录

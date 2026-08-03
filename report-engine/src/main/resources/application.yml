@@ -38,7 +38,7 @@ spring:
     validate-on-migrate: false
 
 server:
-  port: ${PORT:8082}
+  port: ${PORT:8081}
   shutdown: graceful                    # 优雅停机
 
 # Actuator + Prometheus
@@ -102,7 +102,9 @@ spring:
 fkw:
   services:
     data-asset:
-      url: ${DATA_ASSET_URL:http://8.130.162.12:8082}
+      # 本地测试: dd-java-admin-zjh (sit配置端口8080, 含全部7个dataView)
+      url: ${DATA_ASSET_URL:http://localhost:8080}
+      # 远程SIT: url: ${DATA_ASSET_URL:http://8.130.162.12:8082}
       timeout: 10000
       api-version: "1.0"
       max-retries: 1
@@ -118,6 +120,8 @@ agentscope:
 
 # 点点升学·报告引擎业务配置
 diandian:
+  security:
+    internal-token-filter-enabled: false   # 本地测试关闭token校验
   report:
     template-cache-mode: caffeine
     pdf-thread-pool-size: 8
