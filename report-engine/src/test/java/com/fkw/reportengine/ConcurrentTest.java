@@ -55,7 +55,7 @@ class ConcurrentTest {
             final int id = i;
             executor.submit(() -> {
                 try {
-                    ReActAgent agent = builder.buildMainAgent("concurrent-test", "湖南");
+                    ReActAgent agent = builder.buildMainAgent("concurrent-test", Map.of("province", "湖南"));
                     String sessionId = "concurrent-session-" + id;
                     RuntimeContext ctx = RuntimeContextFactory.create("user-" + id, sessionId);
 
@@ -93,7 +93,7 @@ class ConcurrentTest {
     @Test
     @DisplayName("同一session串行执行 → AgentScope自动排队")
     void testSameSessionSerialization() throws Exception {
-        ReActAgent agent = builder.buildMainAgent("serial-test", "湖南");
+        ReActAgent agent = builder.buildMainAgent("serial-test", Map.of("province", "湖南"));
         String sessionId = "serial-session-" + System.currentTimeMillis();
 
         RuntimeContext ctx = RuntimeContextFactory.create("test-user", sessionId);

@@ -122,16 +122,4 @@ class ReportGenerationServiceTest {
         return req;
     }
 
-    @SuppressWarnings("unused")
-    private ReportTemplate createTemplate() {
-        ReportTemplate t = new ReportTemplate();
-        t.setId(1L);
-        t.setTemplateCode("gaokao_v1");
-        t.setTemplateName("Gaokao Report Template");
-        t.setHtmlContent("<html><body>${student.name}</body></html>");
-        t.setStatus(2);
-        t.setVersionGrayPercent(100);
-        t.setAgentGrayPercent(0);
-        return t;
-    }
 }

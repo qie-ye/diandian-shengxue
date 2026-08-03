@@ -74,38 +74,88 @@ public class ReportDemoRunner {
         ctx.put("province", "广东");
         ctx.put("batch", "本科批");
         ctx.put("subjectType", "物理类");
+        ctx.put("subjectCombination", "物理+化学+生物");
+        ctx.put("schoolName", "深圳实验学校");
 
         Map<String, Object> student = new LinkedHashMap<>();
-        student.put("studentId", 10086L);
-        student.put("name", "李华");
-        student.put("province", "广东");
-        student.put("totalScore", 600);
+        student.put("score", 600);
         student.put("rank", 25000);
-        student.put("subjectCombination", "物理+化学+生物");
-        student.put("schoolName", "深圳实验学校");
         ctx.put("student", student);
 
-        List<Map<String, Object>> aspirations = new ArrayList<>();
+        // major_admission_history (data-asset 格式)
+        List<Map<String, Object>> majors = new ArrayList<>();
         String[][] schools = {
-            {"中山大学", "101", "冲", "计算机类,软件工程", "true"},
-            {"华南理工大学", "102", "冲", "自动化,电子信息类", "true"},
-            {"暨南大学", "103", "冲", "临床医学,口腔医学", "false"},
-            {"深圳大学", "201", "稳", "计算机科学与技术,软件工程,人工智能", "true"},
-            {"广东工业大学", "202", "稳", "自动化,电气工程及其自动化", "true"},
-            {"华南师范大学", "203", "保", "数学与应用数学,物理学,统计学", "true"},
-            {"广州大学", "301", "保", "计算机科学与技术,数据科学与大数据技术", "true"},
-            {"南方医科大学", "302", "保", "临床医学,药学", "false"}
+            {"中山大学", "计算机科学与技术", "080901", "CHONG"},
+            {"华南理工大学", "软件工程", "080902", "WEN"},
+            {"暨南大学", "临床医学", "100201", "CHONG"},
+            {"深圳大学", "计算机科学与技术", "080901", "WEN"},
+            {"广东工业大学", "自动化", "080801", "WEN"},
+            {"华南师范大学", "数学与应用数学", "070101", "BAO"},
+            {"广州大学", "数据科学与大数据技术", "080910", "BAO"},
+            {"南方医科大学", "药学", "100701", "BAO"}
         };
-        for (String[] s : schools) {
-            Map<String, Object> a = new LinkedHashMap<>();
-            a.put("universityName", s[0]);
-            a.put("universityCode", s[1]);
-            a.put("cwbType", s[2]);
-            a.put("majors", s[3]);
-            a.put("isAdjust", s[4]);
-            aspirations.add(a);
+        int[][] rankHistory = {{18000,19000,20000},{21000,22000,23000},{15000,16000,17000},{22000,23000,23500},{24000,25000,25500},{28000,29000,30000},{32000,33000,34000},{35000,36000,37000}};
+        int[][] scoreHistory = {{645,640,635},{625,620,615},{660,655,650},{620,615,610},{610,605,600},{590,585,580},{570,565,560},{560,555,550}};
+        for (int i = 0; i < schools.length; i++) {
+            Map<String, Object> maj = new LinkedHashMap<>();
+            maj.put("collegeName", schools[i][0]);
+            maj.put("majorName", schools[i][1]);
+            maj.put("majorCode", schools[i][2]);
+            maj.put("cwbType", schools[i][3]);
+            List<Map<String, Object>> history = new ArrayList<>();
+            for (int y = 0; y < 3; y++) {
+                Map<String, Object> h = new LinkedHashMap<>();
+                h.put("year", 2025 - y);
+                h.put("planNum", 15 + y);
+                h.put("minRank", rankHistory[i][y]);
+                h.put("minScore", scoreHistory[i][y]);
+                history.add(h);
+            }
+            maj.put("history", history);
+            majors.add(maj);
         }
-        ctx.put("aspirations", aspirations);
+        ctx.put("majorHistory", Map.of("majors", majors));
+
+        // recommend_majors (Card 8)
+        ctx.put("recommendMajors", Map.of("majors", List.of(
+            Map.of("majorName", "计算机类", "majorCode", "A6",
+                "matchReason", "与感兴趣学科方向相关；契合职业理想",
+                "careers", List.of("软件工程师", "WEB前端开发", "软件测试", "IT技术支持"),
+                "employmentRate", "88%-94%",
+                "avgSalary", 96000.0, "avgThreeSalary", 144000.0, "avgFiveSalary", 240000.0),
+            Map.of("majorName", "电子信息类", "majorCode", "A7",
+                "matchReason", "综合志愿表与个人测评信息推荐",
+                "careers", List.of("电力工程师", "技术员", "电气工程师", "电工"),
+                "employmentRate", "86%-92%",
+                "avgSalary", 84000.0, "avgThreeSalary", 120000.0, "avgFiveSalary", 180000.0),
+            Map.of("majorName", "临床医学", "majorCode", "B1",
+                "matchReason", "综合志愿表与个人测评信息推荐",
+                "careers", List.of("临床医师", "医学研究员", "公共卫生", "医药代表"),
+                "employmentRate", "92%-98%",
+                "avgSalary", 120000.0, "avgThreeSalary", 216000.0, "avgFiveSalary", 300000.0)
+        )));
+
+        // strategy_guide (Card 4)
+        ctx.put("strategyGuide", Map.of(
+            "principles", List.of("冲稳保梯度合理搭配"),
+            "commonErrors", List.of("只填报冲刺档志愿"),
+            "provincialNote", "广东考生实行\"院校专业组\"填报模式，最多可填报45个志愿，该批次建议服从专业调剂以降低退档风险"));
+
+        // recommendation (Card 11)
+        ctx.put("recommendation", Map.of(
+            "rush", Map.of("universityName", "中山大学", "majorName", "计算机科学与技术",
+                "majorCode", "080901", "enrollmentCode", "10558",
+                "admissionRate", 0.25, "minRank", 1500,
+                "comment", "近三年最低录取位次约1500名，与考生位次25000名有较大差距，属于合理冲刺范围"),
+            "steady", Map.of("universityName", "深圳大学", "majorName", "软件工程",
+                "majorCode", "080902", "enrollmentCode", "10590",
+                "admissionRate", 0.72, "minRank", 22000,
+                "comment", "近三年最低录取位次约22000名，与考生位次25000名接近，录取概率较高"),
+            "safety", Map.of("universityName", "广州大学", "majorName", "数据科学与大数据技术",
+                "majorCode", "080910", "enrollmentCode", "11078",
+                "admissionRate", 0.95, "minRank", 35000,
+                "comment", "近三年最低录取位次约35000名，远高于考生位次25000名，录取非常稳妥")
+        ));
 
         return ctx;
     }
@@ -141,26 +191,32 @@ public class ReportDemoRunner {
         sr.put("defeatedRate", "85%");
         ai.put("scoreRankAnalysis", sr);
 
-        // Agent2: 就业市场 — 按专业方向拆分(与薪酬趋势同维度)
+        // Agent2: 就业市场 — 基于 data-asset recommend_majors 数据
         ai.put("majorEmploymentAnalysis", "计算机科学与技术、软件工程、人工智能等专业的就业前景持续看好。随着数字化转型加速，IT行业对技术人才的需求保持旺盛增长。\n\n电子信息工程和自动化专业在智能制造、新能源等领域有广阔发展空间，就业率稳定在92%以上。\n\n临床医学和口腔医学属于长线投资型专业，虽然学习周期较长但职业稳定性极高，收入水平随经验积累显著提升。");
 
-        List<Map<String, Object>> employmentByMajor = new ArrayList<>();
-        employmentByMajor.add(Map.of("majorName", "计算机类", "employmentRate", 95, "demandGrowth", 45));
-        employmentByMajor.add(Map.of("majorName", "电子信息类", "employmentRate", 92, "demandGrowth", 30));
-        employmentByMajor.add(Map.of("majorName", "临床医学", "employmentRate", 98, "demandGrowth", 15));
-        ai.put("employmentByMajor", employmentByMajor);
-
-        List<Map<String, Object>> salaryTrendList = new ArrayList<>();
-        Map<String, Object> s1 = new LinkedHashMap<>();
-        s1.put("majorName", "计算机类"); s1.put("entryLevelSalary", "8000元/月"); s1.put("salaryAfter2Year", "12000元/月"); s1.put("salaryAfter5Years", "20000元/月");
-        s1.put("maxSalary", "20000元/月"); salaryTrendList.add(s1);
-        Map<String, Object> s2 = new LinkedHashMap<>();
-        s2.put("majorName", "电子信息类"); s2.put("entryLevelSalary", "7000元/月"); s2.put("salaryAfter2Year", "10000元/月"); s2.put("salaryAfter5Years", "15000元/月");
-        s2.put("maxSalary", "20000元/月"); salaryTrendList.add(s2);
-        Map<String, Object> s3 = new LinkedHashMap<>();
-        s3.put("majorName", "临床医学"); s3.put("entryLevelSalary", "10000元/月"); s3.put("salaryAfter2Year", "18000元/月"); s3.put("salaryAfter5Years", "25000元/月");
-        s3.put("maxSalary", "25000元/月"); salaryTrendList.add(s3);
-        ai.put("salaryTrendList", salaryTrendList);
+        List<Map<String, Object>> majors = new ArrayList<>();
+        Map<String, Object> m1 = new LinkedHashMap<>();
+        m1.put("majorName", "计算机类"); m1.put("majorCode", "A6");
+        m1.put("matchReason", "与感兴趣学科方向相关；契合职业理想");
+        m1.put("careers", List.of("软件工程师", "WEB前端开发", "软件测试", "IT技术支持"));
+        m1.put("employmentRate", "88%-94%");
+        m1.put("avgSalary", 96000.0); m1.put("avgThreeSalary", 144000.0); m1.put("avgFiveSalary", 240000.0);
+        majors.add(m1);
+        Map<String, Object> m2 = new LinkedHashMap<>();
+        m2.put("majorName", "电子信息类"); m2.put("majorCode", "A7");
+        m2.put("matchReason", "综合志愿表与个人测评信息推荐");
+        m2.put("careers", List.of("电力工程师", "技术员", "电气工程师", "电工"));
+        m2.put("employmentRate", "86%-92%");
+        m2.put("avgSalary", 84000.0); m2.put("avgThreeSalary", 120000.0); m2.put("avgFiveSalary", 180000.0);
+        majors.add(m2);
+        Map<String, Object> m3 = new LinkedHashMap<>();
+        m3.put("majorName", "临床医学"); m3.put("majorCode", "B1");
+        m3.put("matchReason", "综合志愿表与个人测评信息推荐");
+        m3.put("careers", List.of("临床医师", "医学研究员", "公共卫生", "医药代表"));
+        m3.put("employmentRate", "92%-98%");
+        m3.put("avgSalary", 120000.0); m3.put("avgThreeSalary", 216000.0); m3.put("avgFiveSalary", 300000.0);
+        majors.add(m3);
+        ai.put("recommendMajors", Map.of("majors", majors));
 
         Map<String, Object> et = new LinkedHashMap<>();
         et.put("overallTrend", "整体呈现向AI及大模型方向倾斜的趋势，传统IT运维岗位需求有所收缩。建议考生关注AI、数据科学等前沿方向。");
@@ -226,9 +282,9 @@ public class ReportDemoRunner {
         meta.put("overall", "OK");
         ai.put("meta", meta);
 
-        // 生成 3 张图表 PNG → base64 (与生产管道一致)
-        ai.put("chart_salary_png", com.fkw.reportengine.render.ChartRenderer.renderSalaryTrend(salaryTrendList));
-        ai.put("chart_employment_png", com.fkw.reportengine.render.ChartRenderer.renderEmploymentTrend(employmentByMajor));
+        // 生成 3 张图表 PNG → base64 (data-asset recommend_majors 格式)
+        ai.put("chart_salary_png", com.fkw.reportengine.render.ChartRenderer.renderSalaryTrend(majors));
+        ai.put("chart_employment_png", com.fkw.reportengine.render.ChartRenderer.renderEmploymentTrend(majors));
         ai.put("chart_admission_png", com.fkw.reportengine.render.ChartRenderer.renderAdmissionTrend(admissionTrendList));
 
         return ai;
@@ -239,10 +295,9 @@ public class ReportDemoRunner {
         try {
             String sqlContent = Files.readString(java.nio.file.Path.of(
                 "report-engine/src/main/resources/db/migration/common/V13__zhiyuan_e1_old_style.sql"));
-            // 提取 html_content = '...' 之间的内容
-            int start = sqlContent.indexOf("html_content = '") + 17;
-            int end = sqlContent.indexOf("',\n  data_source_config", start);
-            if (start > 16 && end > start) {
+            int start = sqlContent.indexOf("html_content = '") + 16;
+            int end = sqlContent.indexOf("',", start);
+            if (start > 15 && end > start) {
                 String raw = sqlContent.substring(start, end);
                 // 还原 SQL 字符串中的转义单引号 ''
                 String template = raw.replace("''", "'");

@@ -19,4 +19,13 @@ tasks/
 !README.md
 *.png
 demo-report.html
+demo-report.pdf
 e2e-report.html
+dump.rdb
+cp.txt
+# 临时调试与生成产物
+fmtest_tmp/
+new-style-*.html
+报表生成系统流程图.html
+# 测试文件不纳入版本控制
+**/src/test/

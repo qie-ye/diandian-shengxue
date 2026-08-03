@@ -131,7 +131,7 @@ class AgentScopeIntegrationTest {
     @Test
     @DisplayName("5. RuntimeContext isolation: two sessions get different results")
     void testSessionIsolation() {
-        ReActAgent agent = builder.buildMainAgent("test", "湖南");
+        ReActAgent agent = builder.buildMainAgent("test", Map.of("province", "湖南"));
 
         var ctx1 = RuntimeContextFactory.create("user-a", "session-1");
         var ctx2 = RuntimeContextFactory.create("user-b", "session-2");

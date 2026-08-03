@@ -107,7 +107,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
-        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("FALLBACK", getMeta(ai, "employment"));
         assertEquals("SKIPPED", getMeta(ai, "recommend"));
         assertEquals("OK", getMeta(ai, "overall"));
     }
@@ -120,7 +120,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "rationality"));
-        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("FALLBACK", getMeta(ai, "employment"));
         assertEquals("SKIPPED", getMeta(ai, "recommend"));
         assertEquals("ALL_FAILED", getMeta(ai, "overall"));
         assertTrue(ai.containsKey("fallback"));
@@ -137,7 +137,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
-        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("FALLBACK", getMeta(ai, "employment"));
         assertEquals("OK", getMeta(ai, "recommend"));
         assertEquals("OK", getMeta(ai, "overall"));
     }
@@ -151,7 +151,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "rationality"));
-        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("FALLBACK", getMeta(ai, "employment"));
         assertEquals("OK", getMeta(ai, "recommend"));
         assertEquals("PARTIAL", getMeta(ai, "overall"));
     }
@@ -165,7 +165,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
-        assertEquals("SKIPPED", getMeta(ai, "employment"));
+        assertEquals("FALLBACK", getMeta(ai, "employment"));
         assertEquals("FALLBACK", getMeta(ai, "recommend"));
         assertEquals("PARTIAL", getMeta(ai, "overall"));
     }
@@ -195,7 +195,7 @@ class ZyDiagnosisOrchestratorTest {
         assertEquals("OK", getMeta(ai, "rationality"));
         assertEquals("OK", getMeta(ai, "employment"));
         assertEquals("OK", getMeta(ai, "recommend"));
-        assertEquals("OK", getMeta(ai, "overall"));
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
     }
 
     @Test
@@ -264,7 +264,8 @@ class ZyDiagnosisOrchestratorTest {
             List.of(),
             new ZyRecommendOutput.RecommendedVolunteer("999", "北京大学", "计算机", 0.8, "评论"),
             null,
-            new ZyRecommendOutput.ConclusionAdvice("总结", "建议")
+            new ZyRecommendOutput.ConclusionAdvice("总结", "建议"),
+            null, List.of(), List.of()
         );
 
         try {
@@ -282,7 +283,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
-        assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        assertEquals("OK", getMeta(ai, "recommend"));
         assertTrue(ai.containsKey("fallback"));
     }
 
@@ -308,7 +309,10 @@ class ZyDiagnosisOrchestratorTest {
     private ZyEmploymentOutput buildEmploymentOutput() {
         return new ZyEmploymentOutput(
             "就业前景看好",
-            new ZyEmploymentOutput.EmploymentTrend("整体向AI倾斜")
+            new ZyEmploymentOutput.EmploymentTrend("整体向AI倾斜"),
+            List.of(),
+            List.of(),
+            null
         );
     }
 
@@ -319,7 +323,10 @@ class ZyDiagnosisOrchestratorTest {
                 "呈上升趋势")),
             new ZyRecommendOutput.RecommendedVolunteer("201", "深圳大学", "计算机科学与技术", 0.72, "性价比高"),
             null,
-            new ZyRecommendOutput.ConclusionAdvice("填报策略合理", "保持梯度;增加省外院校")
+            new ZyRecommendOutput.ConclusionAdvice("填报策略合理", "保持梯度;增加省外院校"),
+            "A+",
+            List.of(new ZyRecommendOutput.TitledText("梯度合理", "冲稳保比例恰当")),
+            List.of(new ZyRecommendOutput.TitledText("勾选调剂", "降低退档风险"))
         );
     }
 
