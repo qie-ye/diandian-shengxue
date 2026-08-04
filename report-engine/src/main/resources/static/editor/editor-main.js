@@ -1219,6 +1219,11 @@ async function loadTemplate() {
 
     // 删除模板
     async function deleteTemplate(id, code) {
+        // 使用中的模板（当前打开在画布上）不能删除，需先切换到其他模板
+        if (state.currentTemplate && String(state.currentTemplate.id) === String(id)) {
+            showToast('「' + code + '」正在使用中，请先打开其他模板后再删除', 'warning');
+            return;
+        }
         if (!confirm('确认删除模板「' + code + '」？删除后不可恢复。')) return;
         try {
             const resp = await fetch(`${state.apiBase}/api/admin/template/${id}`, {
@@ -1228,13 +1233,6 @@ async function loadTemplate() {
             const result = await resp.json();
             if (result.code === 0) {
                 showToast('模板已删除: ' + code, 'success');
-                // 如果删除的是当前打开的模板，清空状态
-                if (state.currentTemplate && state.currentTemplate.id == id) {
-                    state.currentTemplate = null;
-                    document.getElementById('currentTemplateName').textContent = '未命名模板';
-                    state.isModified = false;
-                    updateSaveStatus('saved');
-                }
                 // 刷新列表
                 loadTemplate();
             } else {

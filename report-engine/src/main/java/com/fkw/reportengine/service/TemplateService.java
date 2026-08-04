@@ -322,9 +322,10 @@ public class TemplateService {
         
         templateRepository.updateStatus(templateId, newStatus);
         templateRepository.updateGrayPercent(templateId, versionGrayPercent, agentGrayPercent);
-        
+
         evictCache(template.getTemplateCode());
-        
+        evictById(templateId);
+
         log.info("[TemplateService] 模板发布: id={}, status={}, versionGray={}, agentGray={}",
             templateId, newStatus, versionGrayPercent, agentGrayPercent);
     }
@@ -338,9 +339,10 @@ public class TemplateService {
         
         templateRepository.updateGrayPercent(templateId, 0, 0);
         templateRepository.updateStatus(templateId, 2); // 回到已发布状态
-        
+
         evictCache(template.getTemplateCode());
-        
+        evictById(templateId);
+
         log.info("[TemplateService] 模板回滚: id={}", templateId);
     }
 
@@ -352,13 +354,17 @@ public class TemplateService {
         ReportTemplate template = findById(templateId);
         templateRepository.updateStatus(templateId, 3); // 已下线
         evictCache(template.getTemplateCode());
+        evictById(templateId);
         log.info("[TemplateService] 模板下线: id={}", templateId);
     }
 
     @Transactional
     public void deleteTemplate(Long templateId) {
+        // 删除前先取 code，删除后清两个维度缓存
+        templateRepository.findById(templateId).ifPresent(t -> evictCache(t.getTemplateCode()));
         sectionRepository.deleteByTemplateId(templateId);
         templateRepository.deleteById(templateId);
+        evictById(templateId);
         log.info("[TemplateService] 模板删除: id={}", templateId);
     }
 
