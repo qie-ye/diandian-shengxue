@@ -39,6 +39,7 @@ public class ReportWxController {
         engineReq.setSchoolName(req.getSchoolName());
         engineReq.setSubjectCombination(req.getSubjectCombination());
         engineReq.setGkInfoId(req.getGkInfoId());
+        engineReq.setReportTitle(req.getReportTitle());
         return reportEngineClient.submitGenerate(engineReq);
     }
 
@@ -129,6 +130,8 @@ public class ReportWxController {
         private String schoolName;
         /** 选科组合，如"物理+化学+生物" */
         private String subjectCombination;
+        /** 报告名称（生成时固化，前端生成时传入） */
+        private String reportTitle;
     }
 
     @Data

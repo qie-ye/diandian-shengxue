@@ -394,6 +394,7 @@ public class ReportGenerationService {
                 s.setStatus(log.getStatus() != null ? log.getStatus().name() : "UNKNOWN");
                 s.setPdfUrl(log.getPdfUrl());
                 s.setCreatedAt(log.getCreatedAt() != null ? log.getCreatedAt().toString() : "");
+                s.setReportTitle(log.getReportTitle());
                 return s;
             }).toList();
         } catch (Exception e) {
@@ -642,13 +643,16 @@ public class ReportGenerationService {
     private void snapshotDataContext(String taskId, GenContext ctx) {
         try {
             String snapshot = objectMapper.writeValueAsString(ctx.dataContext);
+            String reportTitle = ctx.dataContext != null
+                    ? String.valueOf(ctx.dataContext.getOrDefault("reportTitle", "")) : "";
             String sql = """
                 INSERT INTO t_report_generation_log
                   (task_id, template_code, template_id, template_version, student_id, user_id,
-                   level, status, data_context_snapshot, created_at, updated_at)
-                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, NOW(), NOW())
+                   level, status, data_context_snapshot, report_title, created_at, updated_at)
+                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, NOW(), NOW())
                 ON DUPLICATE KEY UPDATE
                   data_context_snapshot = VALUES(data_context_snapshot),
+                  report_title = VALUES(report_title),
                   updated_at = NOW()
                 """;
             long studentId = ctx.studentId;
@@ -658,7 +662,7 @@ public class ReportGenerationService {
                     ? ((Number) ctx.dataContext.getOrDefault("level", 1)).intValue() : 1;
             jdbcTemplate
                 .update(sql, taskId, ctx.template.getTemplateCode(),
-                    studentId, userId, level, snapshot);
+                    studentId, userId, level, snapshot, reportTitle);
             log.info("[ReportGenerationService] taskId={} 数据快照已保存, size={} chars",
                     taskId, snapshot != null ? snapshot.length() : 0);
         } catch (Exception e) {
@@ -711,7 +715,9 @@ public class ReportGenerationService {
      */
     @SuppressWarnings("unchecked")
     private Map<String, Object> executeDataSources(ReportTemplate template, ReportUserController.GenerateRequest request) {
-        Map<String, Object> context = baseContext(request, template.getTemplateName());
+        String title = (request.getReportTitle() != null && !request.getReportTitle().isEmpty())
+            ? request.getReportTitle() : template.getTemplateName();
+        Map<String, Object> context = baseContext(request, title);
 
         try {
             String dsConfig = template.getDataSourceConfig();

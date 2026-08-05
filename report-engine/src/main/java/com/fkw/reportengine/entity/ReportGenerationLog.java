@@ -59,6 +59,10 @@ public class ReportGenerationLog {
     @Column(name = "pdf_url", length = 500)
     private String pdfUrl;
 
+    /** 报告名称（生成时固化） */
+    @Column(name = "report_title", length = 255)
+    private String reportTitle;
+
     /** 消耗的能量点数 */
     @Column(name = "energy_cost")
     private Integer energyCost;

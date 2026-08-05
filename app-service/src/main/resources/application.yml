@@ -6,6 +6,15 @@ spring:
   redis:
     host: ${REDIS_HOST:localhost}
     port: ${REDIS_PORT:6379}
+  mail:
+    host: ${MAIL_HOST:smtp.qq.com}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:42650593@qq.com}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.ssl.enable: true
+      mail.smtp.socketFactory.class: javax.net.ssl.SSLSocketFactory
 
 server:
   port: ${PORT:8083}
@@ -36,6 +45,8 @@ fkw:
   services:
     report-engine:
       url: ${REPORT_ENGINE_URL:http://localhost:8081}
+      # 转发邮箱拉取PDF时使用的模版引擎地址（本地测试可指向线上）
+      pdf-url: ${REPORT_PDF_URL:http://8.130.162.12:8081}
   internal:
     token: ${INTERNAL_TOKEN:your-internal-token}
 

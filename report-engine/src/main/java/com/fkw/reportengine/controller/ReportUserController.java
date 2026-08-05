@@ -224,6 +224,8 @@ public class ReportUserController {
         private String schoolName;
         /** 选科组合，如"物理+化学+生物" */
         private String subjectCombination;
+        /** 报告名称（生成时固化，前端生成时传入） */
+        private String reportTitle;
     }
 
     @Data
@@ -286,6 +288,8 @@ public class ReportUserController {
         private String status;
         private String pdfUrl;
         private String createdAt;
+        /** 报告名称（生成时固化，持久化在 t_report_generation_log.report_title） */
+        private String reportTitle;
     }
 
     @Data

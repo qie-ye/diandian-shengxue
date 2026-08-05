@@ -62,6 +62,7 @@ public class ReportEngineClient {
                         put("batch", req.getBatch());
                         put("schoolName", req.getSchoolName());
                         put("subjectCombination", req.getSubjectCombination());
+                        put("reportTitle", req.getReportTitle());
                     }})
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
@@ -194,6 +195,7 @@ public class ReportEngineClient {
         private String batch;
         private String schoolName;
         private String subjectCombination;
+        private String reportTitle;
     }
 
     @Data
