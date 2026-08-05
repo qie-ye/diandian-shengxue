@@ -29,3 +29,6 @@ new-style-*.html
 报表生成系统流程图.html
 # 测试文件不纳入版本控制
 **/src/test/
+
+# 本地验证文件(报告/PDF/HTML下载)不纳入版本控制
+verify_download/
