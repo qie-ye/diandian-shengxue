@@ -30,6 +30,8 @@ public class ReportEngineClient {
     public ReportEngineClient(WebClient.Builder builder,
             @Value("${fkw.services.report-engine.url:http://localhost:8082}") String baseUrl,
             @Value("${fkw.internal.token:your-internal-token}") String internalToken) {
+        // 增大内存缓冲上限：默认 256KB 无法承载 PDF 报告（>256KB 会抛 Exceeded limit on max bytes to buffer）
+        builder.codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(64 * 1024 * 1024));
         this.webClient = builder
                 .baseUrl(baseUrl)
                 .filter((request, next) -> {
