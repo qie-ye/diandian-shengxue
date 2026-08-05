@@ -321,15 +321,15 @@ public class ReportGenerationService {
                 "文件存储服务不可用");
         }
 
-        // 从 URL 中提取 objectKey (去除 endpoint 和 bucket 前缀)
-        String endpoint = reportProperties.getMinio().getEndpoint();
+        // 从 URL 中提取 objectKey: 取 bucket 之后的部分，不依赖 endpoint 前缀（endpoint 变更后仍能正确提取）
         String bucket = reportProperties.getMinio().getBucket();
-        String prefix = endpoint + "/" + bucket + "/";
+        String bucketMarker = "/" + bucket + "/";
         String objectKey;
-        if (pdfUrl.startsWith(prefix)) {
-            objectKey = pdfUrl.substring(prefix.length());
+        int markerIdx = pdfUrl.indexOf(bucketMarker);
+        if (markerIdx >= 0) {
+            objectKey = pdfUrl.substring(markerIdx + bucketMarker.length());
         } else {
-            // 尝试兼容 CDN URL 或无 bucket 前缀的 URL
+            // 兼容无 bucket 前缀的 URL（如 CDN 直链），取路径最后一段
             objectKey = pdfUrl.substring(pdfUrl.lastIndexOf("/") + 1);
         }
 
