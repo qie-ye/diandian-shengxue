@@ -72,9 +72,9 @@ public class ZyDiagnosisOrchestrator {
                     ErrorCode.ASPIRATION_EMPTY.getCode(), "志愿表为空，请先填报志愿再生成分析报告"));
         }
 
-        Map<String, Object> ai = new LinkedHashMap<>();
-        Map<String, String> meta = new LinkedHashMap<>();
-        Map<String, String> fallback = new LinkedHashMap<>();
+        Map<String, Object> ai = new java.util.concurrent.ConcurrentHashMap<>();
+        Map<String, String> meta = new java.util.concurrent.ConcurrentHashMap<>();
+        Map<String, String> fallback = new java.util.concurrent.ConcurrentHashMap<>();
 
         // 数据服务推荐志愿前置——AI 不应改写
         Object dsRecommend = dataContext.get("recommendMajors");
@@ -221,14 +221,30 @@ public class ZyDiagnosisOrchestrator {
     }
 
     private Msg invokeAgent(ReActAgent agent, String prompt, Long userId, String sessionId) {
-        return agent.call(List.of(new UserMessage(prompt)),
-                RuntimeContextFactory.create(String.valueOf(userId), sessionId))
-            .timeout(AGENT_TIMEOUT)
-            .onErrorResume(e -> {
-                log.warn("[ZyDiagnosis] Agent调用超时/失败: sessionId={}, error={}", sessionId, e.getMessage());
-                return null;
-            })
-            .block();
+        // LLM 偶发失败（超时/网络抖动/限流）自动重试 1 次，降低单点故障导致的降级概率
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                final int curAttempt = attempt;
+                Msg result = agent.call(List.of(new UserMessage(prompt)),
+                        RuntimeContextFactory.create(String.valueOf(userId), sessionId + "_a" + attempt))
+                    .timeout(AGENT_TIMEOUT)
+                    .onErrorResume(e -> {
+                        log.warn("[ZyDiagnosis] Agent调用超时/失败: sessionId={}, attempt={}, error={}",
+                            sessionId, curAttempt, e.getMessage());
+                        return null;
+                    })
+                    .block();
+                if (result != null && result.getTextContent() != null
+                        && !result.getTextContent().isBlank()) {
+                    return result;
+                }
+                log.warn("[ZyDiagnosis] Agent返回空结果: sessionId={}, attempt={}", sessionId, attempt);
+            } catch (Exception e) {
+                log.warn("[ZyDiagnosis] Agent调用异常: sessionId={}, attempt={}, error={}",
+                    sessionId, attempt, e.getMessage(), e);
+            }
+        }
+        return null;
     }
 
     @SuppressWarnings("unchecked")
@@ -237,15 +253,33 @@ public class ZyDiagnosisOrchestrator {
             throw new RuntimeException("Agent返回空");
         }
         String raw = result.getTextContent().trim();
-        log.info("[ZyDiagnosis] Agent原始输出: {}", raw.length() > 500 ? raw.substring(0, 500) + "..." : raw);
-        // 使用 json-repair 自动修复 LLM 生成的异常 JSON（markdown包裹/裸换行/非法转义/缺引号等）
-        JSONRepairConfig config = new JSONRepairConfig();
-        config.enableExtractJSON();
-        String repaired = new JSONRepair(config).handle(raw);
+        log.info("[ZyDiagnosis] Agent原始输出: {}",
+            raw.length() > 500 ? raw.substring(0, 500) + "...(len=" + raw.length() + ")" : raw);
+        // 优先直接解析（LLM 正常输出通常就是合法 JSON，避免额外处理引入问题）
+        try {
+            return objectMapper.readValue(raw, clazz);
+        } catch (Exception directEx) {
+            log.debug("[ZyDiagnosis] 直接解析失败({}), 尝试 json-repair: {}",
+                clazz.getSimpleName(), directEx.getMessage());
+        }
+        // 直接解析失败 → 使用 json-repair 自动修复 LLM 生成的异常 JSON
+        // （markdown包裹/裸换行/非法转义/缺引号等）。修复本身可能偶发异常，须隔离防护。
+        String repaired;
+        try {
+            JSONRepairConfig config = new JSONRepairConfig();
+            config.enableExtractJSON();
+            repaired = new JSONRepair(config).handle(raw);
+        } catch (Exception repairEx) {
+            // json-repair 偶发崩溃(输入含特殊字符等)时，保留原始文本供后续兜底
+            log.warn("[ZyDiagnosis] json-repair 处理异常({}), 使用原始文本: {}",
+                repairEx.getMessage(), repairEx);
+            repaired = raw;
+        }
         try {
             return objectMapper.readValue(repaired, clazz);
         } catch (Exception e) {
-            log.warn("[ZyDiagnosis] JSON修复后仍解析失败({}), 使用空fallback: {}", clazz.getSimpleName(), e.getMessage());
+            log.warn("[ZyDiagnosis] JSON修复后仍解析失败({}), 使用空fallback: {}",
+                clazz.getSimpleName(), e.getMessage());
             return objectMapper.readValue("{}", clazz);
         }
     }

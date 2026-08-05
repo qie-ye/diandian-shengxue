@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
     @Index(name = "idx_code", columnList = "template_code"),
     @Index(name = "idx_version", columnList = "version")
 })
+@com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
 public class ReportTemplate {
 
     /** 主键ID */
