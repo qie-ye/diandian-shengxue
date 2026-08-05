@@ -107,7 +107,7 @@ public class ZyDiagnosisOrchestrator {
                 meta.put("rationality", "OK");
                 log.info("[ZyDiagnosis] 1合理性诊断完成");
             } catch (Exception e) {
-                log.warn("[ZyDiagnosis] 1合理性诊断降级: {}", e.getMessage());
+                log.warn("[ZyDiagnosis] 1合理性诊断降级: {}", e.getMessage(), e);
                 meta.put("rationality", "FALLBACK");
                 fallback.put("rationality", FALLBACK_RATIONALITY);
             }
@@ -135,7 +135,7 @@ public class ZyDiagnosisOrchestrator {
                 meta.put("employment", "OK");
                 log.info("[ZyDiagnosis] 2就业市场完成");
             } catch (Exception e) {
-                log.warn("[ZyDiagnosis] 2就业市场降级: {}", e.getMessage());
+                log.warn("[ZyDiagnosis] 2就业市场降级: {}", e.getMessage(), e);
                 meta.put("employment", "FALLBACK");
                 fallback.put("employment", FALLBACK_EMPLOYMENT);
             }
@@ -167,7 +167,7 @@ public class ZyDiagnosisOrchestrator {
                 meta.put("majorInsight", "OK");
                 log.info("[ZyDiagnosis] 2b专业解读完成");
             } catch (Exception e) {
-                log.warn("[ZyDiagnosis] 2b专业解读降级: {}", e.getMessage());
+                log.warn("[ZyDiagnosis] 2b专业解读降级: {}", e.getMessage(), e);
                 meta.put("majorInsight", "FALLBACK");
             }
         }).subscribeOn(Schedulers.boundedElastic());
@@ -207,7 +207,7 @@ public class ZyDiagnosisOrchestrator {
                 meta.put("recommend", "OK");
                 log.info("[ZyDiagnosis] 3推荐总结完成");
             } catch (Exception e) {
-                log.warn("[ZyDiagnosis] 3推荐总结降级: {}", e.getMessage());
+                log.warn("[ZyDiagnosis] 3推荐总结降级: {}", e.getMessage(), e);
                 meta.put("recommend", "FALLBACK");
                 fallback.put("recommend", FALLBACK_RECOMMEND);
                 ai.remove("admissionTrendList");
