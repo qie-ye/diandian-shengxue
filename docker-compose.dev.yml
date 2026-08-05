@@ -89,6 +89,9 @@ services:
       REDIS_PORT: 6379
       DATA_ASSET_URL: http://data-asset:8081
       INTERNAL_TOKEN: your-internal-token
+      MINIO_ENDPOINT: http://8.130.162.12:9000
+      MINIO_ACCESS_KEY: your-minio-access-key
+      MINIO_SECRET_KEY: your-minio-secret-key
       JAVA_OPTS: >
         -XX:+UseG1GC
         -XX:MaxRAMPercentage=75.0
