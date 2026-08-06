@@ -243,14 +243,42 @@ public class ReportGenerationService {
 
     public String getHtml(String taskId) {
         ReportUserController.TaskStatus status = getTaskStatus(taskId);
-        if (status == null) {
-            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "任务不存在: " + taskId);
+        if (status != null) {
+            String html = status.getHtmlPreview();
+            if (html != null && !html.isEmpty()) {
+                return html;
+            }
+            // Redis 中有任务但 HTML 未生成：生成中明确提示，避免 web-view 加载裸 404
+            String st = status.getStatus();
+            if (st == null || "PENDING".equals(st) || "GENERATING".equals(st)) {
+                throw new ApiException(ErrorCode.REPORT_GENERATING.getCode(),
+                    "报告生成中，请稍后再试: " + taskId);
+            }
         }
-        String html = status.getHtmlPreview();
-        if (html == null || html.isEmpty()) {
-            throw new ApiException(ErrorCode.DATASOURCE_EXECUTE_FAILED.getCode(), "HTML尚未生成: " + taskId);
+        // Redis 未命中/HTML 缺失 → 从数据库恢复已落库的 HTML（Redis 7天过期后兜底）
+        String recovered = recoverHtmlFromDb(taskId);
+        if (recovered != null) {
+            return recovered;
         }
-        return html;
+        throw new ApiException(ErrorCode.REPORT_EXPIRED.getCode(),
+            "报告已过期或不存在: " + taskId);
+    }
+
+    /**
+     * 从 t_report_generation_log 恢复已落库的 HTML（Redis 过期后兜底）
+     */
+    private String recoverHtmlFromDb(String taskId) {
+        if (generationLogRepository == null) return null;
+        try {
+            return generationLogRepository.findByTaskId(taskId)
+                .map(ReportGenerationLog::getHtmlContent)
+                .filter(html -> html != null && !html.isEmpty())
+                .orElse(null);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 从DB恢复HTML失败: taskId={}, err={}",
+                taskId, e.getMessage());
+            return null;
+        }
     }
 
     private static final String PDF_URL_PREFIX = "pdf:url:";
@@ -630,7 +658,7 @@ public class ReportGenerationService {
         snapshotDataContext(taskId, ctx);
         // shortcut: audit 异步; 增强阶段快照 if 需细化各阶段耗时
         if (auditService != null) {
-            auditService.logSuccessEvent(null, ctx.template.getId(),
+            auditService.logSuccessEvent(ctx.userId, ctx.template.getId(),
                     ctx.template.getTemplateCode(), String.valueOf(0), 0);
         }
         notifyUser(taskId, ctx.userId, ctx.pdfUrl != null,
@@ -643,14 +671,16 @@ public class ReportGenerationService {
     private void snapshotDataContext(String taskId, GenContext ctx) {
         try {
             String snapshot = objectMapper.writeValueAsString(ctx.dataContext);
+            String html = ctx.html;
             String reportTitle = ctx.dataContext != null
                     ? String.valueOf(ctx.dataContext.getOrDefault("reportTitle", "")) : "";
             String sql = """
                 INSERT INTO t_report_generation_log
                   (task_id, template_code, template_id, template_version, student_id, user_id,
-                   level, status, data_context_snapshot, report_title, created_at, updated_at)
-                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, NOW(), NOW())
+                   level, status, html_content, data_context_snapshot, report_title, created_at, updated_at)
+                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, ?, NOW(), NOW())
                 ON DUPLICATE KEY UPDATE
+                  html_content = VALUES(html_content),
                   data_context_snapshot = VALUES(data_context_snapshot),
                   report_title = VALUES(report_title),
                   updated_at = NOW()
@@ -662,9 +692,9 @@ public class ReportGenerationService {
                     ? ((Number) ctx.dataContext.getOrDefault("level", 1)).intValue() : 1;
             jdbcTemplate
                 .update(sql, taskId, ctx.template.getTemplateCode(),
-                    studentId, userId, level, snapshot, reportTitle);
-            log.info("[ReportGenerationService] taskId={} 数据快照已保存, size={} chars",
-                    taskId, snapshot != null ? snapshot.length() : 0);
+                    studentId, userId, level, html, snapshot, reportTitle);
+            log.info("[ReportGenerationService] taskId={} 数据快照已保存, html={} chars, data={} chars",
+                    taskId, html != null ? html.length() : 0, snapshot != null ? snapshot.length() : 0);
         } catch (Exception e) {
             log.warn("[ReportGenerationService] taskId={} 数据快照保存失败(非致命): {}", taskId, e.getMessage());
         }

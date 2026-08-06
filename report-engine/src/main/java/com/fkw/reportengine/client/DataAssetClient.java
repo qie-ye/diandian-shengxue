@@ -14,7 +14,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
@@ -122,6 +124,10 @@ public class DataAssetClient {
                 }
                 return resp.getData() != null ? resp.getData() : Collections.<String, Object>emptyMap();
             })
+            // 连接类瞬时错误重试（服务重启窗口/网络抖动），业务/超时错误不重试
+            .retryWhen(Retry.backoff(2, Duration.ofMillis(300))
+                .filter(e -> e instanceof IOException)
+                .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
             // 超时直接包装为 DataAssetException，不走降级
             .timeout(Duration.ofMillis(timeout), Mono.error(
                 new DataAssetException("data-asset查询超时: " + dataView)))

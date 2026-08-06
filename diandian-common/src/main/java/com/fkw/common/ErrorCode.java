@@ -78,6 +78,8 @@ public enum ErrorCode {
     GENERATE_FAILED(10903, "报告生成失败"),
     INSUFFICIENT_ENERGY(10904, "能量豆不足"),
     RATE_LIMITED(10905, "请求过于频繁"),
+    REPORT_GENERATING(10907, "报告生成中，请稍后再试"),
+    REPORT_EXPIRED(10908, "报告已过期或不存在"),
 
     // ========== 系统错误 ==========
     INTERNAL_ERROR(99999, "系统内部错误"),
