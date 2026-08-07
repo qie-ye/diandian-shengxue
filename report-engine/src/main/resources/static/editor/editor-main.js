@@ -1036,6 +1036,40 @@ function updateSaveStatus(status) {
     el.innerHTML = labels[status] || labels.unsaved;
 }
 
+// ============ 发布状态UI ============
+// 根据当前模板状态控制"取消发布"按钮显隐：非草稿(已发布2/灰度1/下线3)可取消发布
+function updatePublishUI() {
+    const btn = document.getElementById('btnUnpublish');
+    if (!btn) return;
+    const s = state.currentTemplate ? state.currentTemplate.status : 0;
+    btn.style.display = (s === 2 || s === 1 || s === 3) ? '' : 'none';
+}
+
+async function unpublishTemplate() {
+    if (!state.currentTemplate || !state.currentTemplate.id) {
+        showToast('请先打开模板', 'warning');
+        return;
+    }
+    if (!confirm('确认取消发布当前模板？取消后模板回到草稿状态，可继续编辑或删除。')) return;
+    try {
+        const resp = await fetch(`${state.apiBase}/api/admin/template/${state.currentTemplate.id}/unpublish`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        const result = await resp.json();
+        if (result.code === 0) {
+            if (state.currentTemplate) state.currentTemplate.status = 0;
+            updatePublishUI();
+            showToast('模板已取消发布，回到草稿', 'success');
+            if (typeof loadTemplate === 'function') loadTemplate();
+        } else {
+            showToast('取消发布失败: ' + (result.message || '未知错误'), 'error');
+        }
+    } catch (e) {
+        showToast('取消发布失败: ' + e.message, 'error');
+    }
+}
+
 // ============ 模板操作 ============
 async function saveTemplate() {
     const modal = document.getElementById('saveModal');
@@ -1140,6 +1174,7 @@ ${css}</style></head>${html}</html>`;
             state.isModified = false;
             document.getElementById('currentTemplateName').textContent = config.templateName;
             updateSaveStatus('saved');
+            updatePublishUI();
             showToast('模板保存成功', 'success');
             document.getElementById('saveModal').classList.remove('active');
         } else {
@@ -1182,8 +1217,11 @@ async function loadTemplate() {
         var catMap = { EVALUATION: '升学评估', VOLUNTEER: '志愿填报', DIAGNOSIS: '学情诊断', SUBJECT: '选科规划', MULTI: '综合报告' };
         list.innerHTML = items.map(function(t) {
             var catName = catMap[t.category] || t.category || '';
-            var statusCls = t.status === 1 ? 'published' : 'draft';
-            var statusText = t.status === 1 ? '已发布' : '草稿';
+            var statusCls = t.status === 2 ? 'published' : (t.status === 1 ? 'gray' : (t.status === 3 ? 'offline' : 'draft'));
+            var statusText = t.status === 2 ? '已发布' : (t.status === 1 ? '灰度' : (t.status === 3 ? '已下线' : '草稿'));
+            var unpublishBtn = (t.status === 2 || t.status === 1 || t.status === 3)
+                ? '<button class="open-item-unpublish" data-id="' + t.id + '" data-code="' + t.templateCode + '" title="取消发布">' +
+                    '<i class="mdi mdi-undo-variant"></i></button>' : '';
             return '<div class="open-item" data-id="' + t.id + '">' +
                 '<div class="open-item-icon"><i class="mdi mdi-file-document"></i></div>' +
                 '<div class="open-item-body">' +
@@ -1194,6 +1232,7 @@ async function loadTemplate() {
                         '<span class="open-item-status ' + statusCls + '">' + statusText + '</span>' +
                     '</div>' +
                 '</div>' +
+                unpublishBtn +
                 '<button class="open-item-delete" data-id="' + t.id + '" data-code="' + t.templateCode + '" title="删除模板">' +
                     '<i class="mdi mdi-trash-can-outline"></i>' +
                 '</button>' +
@@ -1203,9 +1242,16 @@ async function loadTemplate() {
         // 点击列表项 → 加载模板
         list.querySelectorAll('.open-item').forEach(function(item) {
             item.addEventListener('click', function(e) {
-                // 点击删除按钮时不触发打开
-                if (e.target.closest('.open-item-delete')) return;
+                // 点击删除/取消发布按钮时不触发打开
+                if (e.target.closest('.open-item-delete') || e.target.closest('.open-item-unpublish')) return;
                 openTemplate(item.dataset.id);
+            });
+        });
+        // 点击取消发布按钮
+        list.querySelectorAll('.open-item-unpublish').forEach(function(btn) {
+            btn.addEventListener('click', function(e) {
+                e.stopPropagation();
+                unpublishFromList(btn.dataset.id, btn.dataset.code);
             });
         });
         // 点击删除按钮 → 删除模板
@@ -1215,6 +1261,31 @@ async function loadTemplate() {
                 deleteTemplate(btn.dataset.id, btn.dataset.code);
             });
         });
+    }
+
+    // 从列表取消发布模板
+    async function unpublishFromList(id, code) {
+        if (!confirm('确认取消发布模板「' + code + '」？取消后回到草稿状态，可继续编辑或删除。')) return;
+        try {
+            const resp = await fetch(`${state.apiBase}/api/admin/template/${id}/unpublish`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const result = await resp.json();
+            if (result.code === 0) {
+                showToast('模板已取消发布: ' + code, 'success');
+                // 若取消发布的是当前打开模板，同步状态
+                if (state.currentTemplate && String(state.currentTemplate.id) === String(id)) {
+                    state.currentTemplate.status = 0;
+                    updatePublishUI();
+                }
+                loadTemplate();
+            } else {
+                showToast('取消发布失败: ' + (result.message || '未知错误'), 'error');
+            }
+        } catch (e) {
+            showToast('取消发布失败: ' + e.message, 'error');
+        }
     }
 
     // 删除模板
@@ -1266,10 +1337,11 @@ async function openTemplate(id) {
         if (result.code === 0 && result.data) {
             const tmpl = result.data;
             state.editor.setComponents(tmpl.htmlContent);
-            state.currentTemplate = { templateCode: tmpl.templateCode, templateName: tmpl.templateName, category: tmpl.category, id: tmpl.id };
+            state.currentTemplate = { templateCode: tmpl.templateCode, templateName: tmpl.templateName, category: tmpl.category, id: tmpl.id, status: tmpl.status };
             document.getElementById('currentTemplateName').textContent = tmpl.templateName;
             state.isModified = false;
             updateSaveStatus('saved');
+            updatePublishUI();
             document.getElementById('openModal').classList.remove('active');
             showToast('模板加载成功', 'success');
             loadVariableCatalog(tmpl.id).then(function() {
@@ -1343,6 +1415,12 @@ async function doPublish() {
         if (result.code === 0) {
             showToast('模板发布成功', 'success');
             document.getElementById('publishModal').classList.remove('active');
+            // 刷新当前模板状态与模板列表，正确显示"已发布"标识
+            if (state.currentTemplate) {
+                state.currentTemplate.status = versionGray >= 100 ? 2 : 1;
+            }
+            updatePublishUI();
+            if (typeof loadTemplate === 'function') loadTemplate();
         } else {
             showToast('发布失败: ' + result.message, 'error');
         }
@@ -1395,6 +1473,7 @@ document.getElementById('btnPreview').addEventListener('click', previewTemplate)
 document.getElementById('closePreviewModal').addEventListener('click', () => document.getElementById('previewModal').classList.remove('active'));
 
 document.getElementById('btnPublish').addEventListener('click', publishTemplate);
+document.getElementById('btnUnpublish').addEventListener('click', unpublishTemplate);
 document.getElementById('closePublishModal').addEventListener('click', () => document.getElementById('publishModal').classList.remove('active'));
 document.getElementById('btnCancelPublish').addEventListener('click', () => document.getElementById('publishModal').classList.remove('active'));
 document.getElementById('btnConfirmPublish').addEventListener('click', doPublish);

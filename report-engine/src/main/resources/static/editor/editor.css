@@ -750,6 +750,8 @@ body {
 .open-item-status { font-size: 10px; padding: 1px 6px; border-radius: 3px; }
 .open-item-status.published { background: #dcfce7; color: #166534; }
 .open-item-status.draft { background: #fef3c7; color: #92400e; }
+.open-item-status.gray { background: #dbeafe; color: #1e40af; }
+.open-item-status.offline { background: #f3f4f6; color: #6b7280; }
 .open-item-time { font-size: 10px; color: var(--text-light); text-align: right; flex-shrink: 0; }
 .open-empty { text-align: center; color: var(--text-light); padding: 30px; font-size: 13px; }
 
@@ -1021,3 +1023,25 @@ body {
     background: #fef2f2;
 }
 .open-item-delete i { font-size: 16px; }
+.open-item-unpublish {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: var(--text-light);
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 4px;
+    opacity: 0.4;
+    transition: all 0.15s;
+}
+.open-item-unpublish:hover {
+    opacity: 1;
+    color: var(--warning);
+    background: #fffbeb;
+}
+.open-item-unpublish i { font-size: 16px; }

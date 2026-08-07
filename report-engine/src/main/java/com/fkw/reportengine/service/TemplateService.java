@@ -197,9 +197,30 @@ public class TemplateService {
     @Transactional
     public ReportTemplate saveTemplate(ReportTemplate template) {
         // 无 id 时若 code 已存在，自动绑定现有记录走更新（编辑器"保存已有模板"语义）
-        if (template.getId() == null) {
-            templateRepository.findByTemplateCode(template.getTemplateCode())
-                .ifPresent(existing -> template.setId(existing.getId()));
+        boolean isUpdate = template.getId() != null;
+        if (!isUpdate) {
+            java.util.Optional<ReportTemplate> existing =
+                templateRepository.findByTemplateCode(template.getTemplateCode());
+            if (existing.isPresent()) {
+                template.setId(existing.get().getId());
+                isUpdate = true;
+            }
+        }
+
+        // 更新已有模板时保留发布/灰度状态：普通保存（编辑器"保存"）不应把已发布(2)/灰度(1)模板打回草稿(0)。
+        // 状态变更只应通过 publish/rollback/offline 完成。
+        if (isUpdate) {
+            java.util.Optional<ReportTemplate> oldOpt = templateRepository.findById(template.getId());
+            oldOpt.ifPresent(old -> {
+                if (old.getStatus() != null) {
+                    template.setStatus(old.getStatus());
+                }
+                // 版本号由发布时控制，普通保存不覆盖（避免把 v1.3 重置回默认 v1.0）
+                if (template.getVersion() == null || template.getVersion().isBlank()
+                        || "v1.0".equals(template.getVersion())) {
+                    template.setVersion(old.getVersion());
+                }
+            });
         }
 
         validateDataSourceConfig(template.getDataSourceConfig());
@@ -223,8 +244,8 @@ public class TemplateService {
         evictCache(saved.getTemplateCode());
         evictById(saved.getId());
 
-        log.info("[TemplateService] 模板保存成功: code={}, id={}, varStatus={}",
-            saved.getTemplateCode(), saved.getId(), varReport.getStatus());
+        log.info("[TemplateService] 模板保存成功: code={}, id={}, status={}, varStatus={}",
+            saved.getTemplateCode(), saved.getId(), saved.getStatus(), varReport.getStatus());
         return saved;
     }
 
@@ -356,6 +377,19 @@ public class TemplateService {
         evictCache(template.getTemplateCode());
         evictById(templateId);
         log.info("[TemplateService] 模板下线: id={}", templateId);
+    }
+
+    /**
+     * 取消发布 —— 已发布/灰度/下线模板回到草稿(0)，可继续编辑或删除。
+     */
+    @Transactional
+    public void unpublishTemplate(Long templateId) {
+        ReportTemplate template = findById(templateId);
+        templateRepository.updateGrayPercent(templateId, 0, 0);
+        templateRepository.updateStatus(templateId, 0); // 草稿
+        evictCache(template.getTemplateCode());
+        evictById(templateId);
+        log.info("[TemplateService] 模板取消发布: id={}, code={}", templateId, template.getTemplateCode());
     }
 
     @Transactional

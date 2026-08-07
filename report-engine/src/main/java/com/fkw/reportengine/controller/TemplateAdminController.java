@@ -520,6 +520,16 @@ public class TemplateAdminController {
         return ApiResponse.success();
     }
 
+    /**
+     * 取消发布 —— 已发布/灰度/下线模板回到草稿(0)，可继续编辑或删除。
+     */
+    @Operation(summary = "取消发布", description = "已发布/灰度/下线模板回到草稿(0)，灰度比例归零")
+    @PostMapping("/{id}/unpublish")
+    public ApiResponse<Void> unpublish(@Parameter(description = "模板ID") @PathVariable Long id) {
+        templateService.unpublishTemplate(id);
+        return ApiResponse.success();
+    }
+
     @Operation(summary = "删除模板", description = "物理删除模板及关联章节")
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@Parameter(description = "模板ID") @PathVariable Long id) {
