@@ -15,7 +15,8 @@ const state = {
     monacoEditor: null,
     currentTemplate: null,
     isModified: false,
-    apiBase: '' // 同域部署
+    apiBase: '', // 同域部署
+    fmProtectMap: null // 当前模板的 FreeMarker 保护映射（保存时还原）
 };
 
 // E1 完整报告样式（从 V19 迁移提取），保存模板时注入 htmlContent，保证发版后报告带完整样式
@@ -983,8 +984,8 @@ function openCodeEditor() {
     const modal = document.getElementById('codeModal');
     modal.classList.add('active');
 
-    // 获取当前HTML内容
-    const html = state.editor.getHtml();
+    // 获取当前HTML内容（还原 FreeMarker 指令，Monaco 显示原始模板源码）
+    const html = restoreFreeMarker(state.editor.getHtml(), state.fmProtectMap);
     const css = state.editor.getCss();
     const fullHtml = `<!DOCTYPE html>
 <html>
@@ -1023,6 +1024,50 @@ ${html}
     } else {
         state.monacoEditor.setValue(fullHtml);
     }
+}
+
+// ============ FreeMarker 指令保护（防 GrapeJS 破坏） ============
+// GrapeJS 会把 <#if>/<#list>/<#assign> 等 FreeMarker 指令当 HTML 标签解析，
+// 导致 </#xxx> 闭合标签丢失、属性内联指令被重写，保存后模板损坏。
+// 方案：加载进画布前把指令替换为唯一 token（纯文本，GrapeJS 不解析），
+//       保存导出后按 token 映射还原为原始指令。
+var FM_PREFIX = '%%FMDIR';
+
+// 返回 { html: 保护后的html, map: token->原始指令 数组 }
+function protectFreeMarker(html) {
+    var map = [];
+    var idx = 0;
+    var out = html;
+    // 1) FreeMarker 注释 <#-- ... --> 整体保护（含多行）
+    out = out.replace(/<#--[\s\S]*?-->/g, function(m) {
+        var token = FM_PREFIX + idx + '%%';
+        idx++; map.push(m); return token;
+    });
+    // 2) 宏调用/指令开标签: <#xxx ...> 或 <@xxx .../>（含属性值里的 >）
+    out = out.replace(/<[#@]([a-zA-Z][\w]*)(?:"[^"]*"|'[^']*'|[^>])*>/g, function(m) {
+        var token = FM_PREFIX + idx + '%%';
+        idx++; map.push(m); return token;
+    });
+    // 3) 闭标签: </#xxx> 或 </@xxx>
+    out = out.replace(/<\/([#@])([a-zA-Z][\w]*)>/g, function(m) {
+        var token = FM_PREFIX + idx + '%%';
+        idx++; map.push(m); return token;
+    });
+    return { html: out, map: map };
+}
+
+// 还原：把保护 html 中的 token 替换回原始 FreeMarker 指令
+// GrapeJS/DOM 解析时 token 可能被小写化(%%fmdir0%%)、序列化为 token="" 或 token="..."
+// 因此用大小写不敏感 + 兼容属性形式匹配
+function restoreFreeMarker(protectedHtml, map) {
+    var out = protectedHtml || '';
+    if (map) {
+        map.forEach(function(orig, i) {
+            var re = new RegExp('%%fmdir' + i + '%%(?:=""|="[^"]*")?', 'gi');
+            out = out.replace(re, orig);
+        });
+    }
+    return out;
 }
 
 // ============ 保存状态更新 ============
@@ -1112,7 +1157,9 @@ function renumberE1Cards() {
 
 async function doSave(config) {
     renumberE1Cards(); // 移动卡片后按画布顺序重新编号，再取 HTML
-    const html = state.editor.getHtml();
+    const rawHtml = state.editor.getHtml();
+    // 还原 FreeMarker 指令（加载时被 token 保护，保存导出后还原）
+    const html = restoreFreeMarker(rawHtml, state.fmProtectMap);
     const css = state.editor.getCss();
     // 渲染管线只用 htmlContent，忽略 css_content。
     // 因此把 CSS 内联进 htmlContent，使保存的模板自包含样式，发版后报告不丢样式。
@@ -1336,7 +1383,10 @@ async function openTemplate(id) {
         const result = await resp.json();
         if (result.code === 0 && result.data) {
             const tmpl = result.data;
-            state.editor.setComponents(tmpl.htmlContent);
+            // 保护 FreeMarker 指令，避免 GrapeJS 解析破坏 <#if>/<#list> 等
+            const protectedHtml = protectFreeMarker(tmpl.htmlContent);
+            state.fmProtectMap = protectedHtml.map;
+            state.editor.setComponents(protectedHtml.html);
             state.currentTemplate = { templateCode: tmpl.templateCode, templateName: tmpl.templateName, category: tmpl.category, id: tmpl.id, status: tmpl.status };
             document.getElementById('currentTemplateName').textContent = tmpl.templateName;
             state.isModified = false;
@@ -1357,7 +1407,7 @@ async function openTemplate(id) {
 
 async function previewTemplate() {
     renumberE1Cards(); // 预览前同样按画布顺序重新编号
-    const html = state.editor.getHtml();
+    const html = restoreFreeMarker(state.editor.getHtml(), state.fmProtectMap);
     const css = state.editor.getCss();
     // 与保存一致：注入完整 E1 报告样式，否则预览无样式
     const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><style>${E1_TEMPLATE_CSS}
@@ -1438,7 +1488,10 @@ document.getElementById('btnConfirmCode').addEventListener('click', () => {
     // 提取body内容
     const bodyMatch = value.match(/<body>([\s\S]*?)<\/body>/);
     if (bodyMatch) {
-        state.editor.setComponents(bodyMatch[1].trim());
+        // Monaco 源码含原始 FreeMarker，加载回画布前保护，防止 GrapeJS 破坏
+        const protectedHtml = protectFreeMarker(bodyMatch[1].trim());
+        state.fmProtectMap = protectedHtml.map;
+        state.editor.setComponents(protectedHtml.html);
         state.isModified = true;
         updateSaveStatus('unsaved');
     }
