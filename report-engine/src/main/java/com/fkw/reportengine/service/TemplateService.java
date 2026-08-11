@@ -3,9 +3,11 @@ package com.fkw.reportengine.service;
 import com.fkw.common.ApiException;
 import com.fkw.common.ErrorCode;
 import com.fkw.common.TemplateNotFoundException;
+import com.fkw.reportengine.audit.TemplateChangeAuditService;
 import com.fkw.reportengine.config.ReportProperties;
 import com.fkw.reportengine.datasource.SqlSecurityValidator;
 import com.fkw.reportengine.entity.ReportTemplate;
+import com.fkw.reportengine.entity.TemplateChangeLog;
 import com.fkw.reportengine.entity.TemplateSection;
 import com.fkw.reportengine.entity.TemplateVersion;
 import com.fkw.reportengine.gray.GrayWhiteListService;
@@ -64,6 +66,7 @@ public class TemplateService {
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private final GrayWhiteListService grayWhiteListService;
+    private final TemplateChangeAuditService templateChangeAuditService;
 
     /** Redis模板（可选，未配置时仅使用L1缓存） */
     @Autowired(required = false)
@@ -113,6 +116,24 @@ public class TemplateService {
         return loadWithCache("template:code:" + templateCode,
                 () -> templateRepository.findByTemplateCode(templateCode)
                         .orElseThrow(() -> new TemplateNotFoundException(templateCode)));
+    }
+
+    /**
+     * 加载模板的 Agent 编排配置（agent_config JSON 列 → AgentConfig）。
+     * 无 agent_config / 解析失败返回 null（桥接走旧逻辑，不阻断）。
+     */
+    public com.fkw.reportengine.appscope.agent.AgentConfig loadAgentConfig(String templateCode) {
+        try {
+            ReportTemplate t = findByCode(templateCode);
+            if (t == null || t.getAgentConfig() == null || t.getAgentConfig().isBlank()) {
+                return null;
+            }
+            return com.fkw.reportengine.appscope.agent.AgentConfig.fromJson(t.getAgentConfig());
+        } catch (Exception e) {
+            log.warn("[TemplateService] 加载 agent_config 失败(降级返回 null): templateCode={}, error={}",
+                    templateCode, e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -207,20 +228,28 @@ public class TemplateService {
             }
         }
 
+        // 更新时捕获旧模板快照（在合并 status/version 之前），供审计对比。
+        // 注意: findById 返回 Hibernate 托管实体，save() 的 merge 会原地改写该实体，
+        // 所以必须把旧值拷贝成脱离托管的快照，否则审计比较时 old==new 永远无差异。
+        ReportTemplate oldForAudit = null;
+        if (isUpdate) {
+            ReportTemplate loaded = templateRepository.findById(template.getId()).orElse(null);
+            if (loaded != null) {
+                oldForAudit = snapshotForAudit(loaded);
+            }
+        }
+
         // 更新已有模板时保留发布/灰度状态：普通保存（编辑器"保存"）不应把已发布(2)/灰度(1)模板打回草稿(0)。
         // 状态变更只应通过 publish/rollback/offline 完成。
-        if (isUpdate) {
-            java.util.Optional<ReportTemplate> oldOpt = templateRepository.findById(template.getId());
-            oldOpt.ifPresent(old -> {
-                if (old.getStatus() != null) {
-                    template.setStatus(old.getStatus());
-                }
-                // 版本号由发布时控制，普通保存不覆盖（避免把 v1.3 重置回默认 v1.0）
-                if (template.getVersion() == null || template.getVersion().isBlank()
-                        || "v1.0".equals(template.getVersion())) {
-                    template.setVersion(old.getVersion());
-                }
-            });
+        if (isUpdate && oldForAudit != null) {
+            if (oldForAudit.getStatus() != null) {
+                template.setStatus(oldForAudit.getStatus());
+            }
+            // 版本号由发布时控制，普通保存不覆盖（避免把 v1.3 重置回默认 v1.0）
+            if (template.getVersion() == null || template.getVersion().isBlank()
+                    || "v1.0".equals(template.getVersion())) {
+                template.setVersion(oldForAudit.getVersion());
+            }
         }
 
         validateDataSourceConfig(template.getDataSourceConfig());
@@ -240,6 +269,9 @@ public class TemplateService {
         }
 
         ReportTemplate saved = templateRepository.save(template);
+
+        // 异步记录模板改动审计
+        templateChangeAuditService.auditSave(oldForAudit, saved);
 
         evictCache(saved.getTemplateCode());
         evictById(saved.getId());
@@ -344,6 +376,9 @@ public class TemplateService {
         templateRepository.updateStatus(templateId, newStatus);
         templateRepository.updateGrayPercent(templateId, versionGrayPercent, agentGrayPercent);
 
+        templateChangeAuditService.auditOperation(template, TemplateChangeLog.OP_PUBLISH,
+            "status=" + newStatus + ", versionGray=" + versionGrayPercent + ", agentGray=" + agentGrayPercent);
+
         evictCache(template.getTemplateCode());
         evictById(templateId);
 
@@ -361,6 +396,8 @@ public class TemplateService {
         templateRepository.updateGrayPercent(templateId, 0, 0);
         templateRepository.updateStatus(templateId, 2); // 回到已发布状态
 
+        templateChangeAuditService.auditOperation(template, TemplateChangeLog.OP_ROLLBACK, "灰度比例归零，回到已发布");
+
         evictCache(template.getTemplateCode());
         evictById(templateId);
 
@@ -374,6 +411,9 @@ public class TemplateService {
     public void offlineTemplate(Long templateId) {
         ReportTemplate template = findById(templateId);
         templateRepository.updateStatus(templateId, 3); // 已下线
+
+        templateChangeAuditService.auditOperation(template, TemplateChangeLog.OP_OFFLINE, null);
+
         evictCache(template.getTemplateCode());
         evictById(templateId);
         log.info("[TemplateService] 模板下线: id={}", templateId);
@@ -387,6 +427,9 @@ public class TemplateService {
         ReportTemplate template = findById(templateId);
         templateRepository.updateGrayPercent(templateId, 0, 0);
         templateRepository.updateStatus(templateId, 0); // 草稿
+
+        templateChangeAuditService.auditOperation(template, TemplateChangeLog.OP_UNPUBLISH, "灰度比例归零，回到草稿");
+
         evictCache(template.getTemplateCode());
         evictById(templateId);
         log.info("[TemplateService] 模板取消发布: id={}, code={}", templateId, template.getTemplateCode());
@@ -394,8 +437,12 @@ public class TemplateService {
 
     @Transactional
     public void deleteTemplate(Long templateId) {
-        // 删除前先取 code，删除后清两个维度缓存
-        templateRepository.findById(templateId).ifPresent(t -> evictCache(t.getTemplateCode()));
+        // 删除前取模板信息用于审计 + 清缓存
+        ReportTemplate template = templateRepository.findById(templateId).orElse(null);
+        if (template != null) {
+            evictCache(template.getTemplateCode());
+            templateChangeAuditService.auditOperation(template, TemplateChangeLog.OP_DELETE, null);
+        }
         sectionRepository.deleteByTemplateId(templateId);
         templateRepository.deleteById(templateId);
         evictById(templateId);
@@ -591,5 +638,26 @@ public class TemplateService {
     private int clampPercent(Integer percent) {
         if (percent == null) return 0;
         return Math.max(0, Math.min(100, percent));
+    }
+
+    /**
+     * 拷贝模板为脱离托管的快照，供审计字段对比（防止 merge 原地覆盖旧值）。
+     * 只拷贝审计关心的字段。
+     */
+    private ReportTemplate snapshotForAudit(ReportTemplate source) {
+        ReportTemplate snap = new ReportTemplate();
+        snap.setId(source.getId());
+        snap.setTemplateCode(source.getTemplateCode());
+        snap.setTemplateName(source.getTemplateName());
+        snap.setCategory(source.getCategory());
+        snap.setHtmlContent(source.getHtmlContent());
+        snap.setCssContent(source.getCssContent());
+        snap.setDataSourceConfig(source.getDataSourceConfig());
+        snap.setAiSchema(source.getAiSchema());
+        snap.setVersion(source.getVersion());
+        snap.setStatus(source.getStatus());
+        snap.setVersionGrayPercent(source.getVersionGrayPercent());
+        snap.setAgentGrayPercent(source.getAgentGrayPercent());
+        return snap;
     }
 }

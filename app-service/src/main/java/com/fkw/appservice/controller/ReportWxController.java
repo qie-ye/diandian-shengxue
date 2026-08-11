@@ -38,8 +38,10 @@ public class ReportWxController {
         engineReq.setBatch(req.getBatch());
         engineReq.setSchoolName(req.getSchoolName());
         engineReq.setSubjectCombination(req.getSubjectCombination());
-        engineReq.setGkInfoId(req.getGkInfoId());
         engineReq.setReportTitle(req.getReportTitle());
+        engineReq.setStudent(req.getStudent());
+        engineReq.setSxpg(req.getSxpg());
+        engineReq.setScores(req.getScores());
         return reportEngineClient.submitGenerate(engineReq);
     }
 
@@ -132,6 +134,12 @@ public class ReportWxController {
         private String subjectCombination;
         /** 报告名称（生成时固化，前端生成时传入） */
         private String reportTitle;
+        /** 学生档案快照（前端传入） */
+        private Map<String, Object> student;
+        /** 升学评估定位结果快照（前端传入，可选） */
+        private Map<String, Object> sxpg;
+        /** 成绩快照列表（前端传入，可选） */
+        private List<Map<String, Object>> scores;
     }
 
     @Data

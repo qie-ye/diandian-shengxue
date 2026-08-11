@@ -16,8 +16,63 @@ const state = {
     currentTemplate: null,
     isModified: false,
     apiBase: '', // 同域部署
-    fmProtectMap: null // 当前模板的 FreeMarker 保护映射（保存时还原）
+    fmProtectMap: null, // 当前模板的 FreeMarker 保护映射（保存时还原）
+    token: localStorage.getItem('admin_token') || null,
+    username: localStorage.getItem('admin_username') || null
 };
+
+// ============ Auth Helper ============
+
+/**
+ * 带鉴权的 fetch 封装
+ * 自动附加 Authorization 头，401 时跳转登录页
+ */
+async function authFetch(url, options) {
+    options = options || {};
+    options.headers = options.headers || {};
+    if (state.token) {
+        options.headers['Authorization'] = 'Bearer ' + state.token;
+    }
+    options.headers['Content-Type'] = options.headers['Content-Type'] || 'application/json';
+
+    const resp = await fetch(url, options);
+
+    if (resp.status === 401) {
+        // Token 过期或无效，清除登录状态并跳转
+        logout();
+        return null;
+    }
+    return resp;
+}
+
+/**
+ * 退出登录
+ */
+function logout() {
+    localStorage.removeItem('admin_token');
+    localStorage.removeItem('admin_username');
+    localStorage.removeItem('admin_displayName');
+    state.token = null;
+    state.username = null;
+    window.location.href = 'login.html';
+}
+
+/**
+ * 检查登录状态，未登录则跳转
+ */
+function checkAuth() {
+    if (!state.token) {
+        window.location.href = 'login.html';
+        return;
+    }
+    // 更新 UI
+    var displayName = localStorage.getItem('admin_displayName') || state.username || 'Admin';
+    var userEl = document.getElementById('currentUser');
+    if (userEl) userEl.textContent = displayName;
+}
+
+// 页面加载时检查登录
+checkAuth();
 
 // E1 完整报告样式（从 V19 迁移提取），保存模板时注入 htmlContent，保证发版后报告带完整样式
 var E1_TEMPLATE_CSS = `
@@ -616,7 +671,7 @@ function registerComponentBehaviors(editor) {
 // ============ 变量目录动态加载（阶段三） ============
 async function loadVariableCatalog(templateId) {
     try {
-        var resp = await fetch(state.apiBase + '/api/admin/template/' + (templateId || 0) + '/variable-catalog');
+        var resp = await authFetch(state.apiBase + '/api/admin/template/' + (templateId || 0) + '/variable-catalog');
         var result = await resp.json();
         if (result.code === 0 && result.data && result.data.categories) {
             // 将后端 CatalogVariable 格式转换为前端 VARIABLE_CATEGORIES 格式
@@ -1097,10 +1152,11 @@ async function unpublishTemplate() {
     }
     if (!confirm('确认取消发布当前模板？取消后模板回到草稿状态，可继续编辑或删除。')) return;
     try {
-        const resp = await fetch(`${state.apiBase}/api/admin/template/${state.currentTemplate.id}/unpublish`, {
+        const resp = await authFetch(`${state.apiBase}/api/admin/template/${state.currentTemplate.id}/unpublish`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' }
         });
+        if (!resp) return;
         const result = await resp.json();
         if (result.code === 0) {
             if (state.currentTemplate) state.currentTemplate.status = 0;
@@ -1208,11 +1264,12 @@ ${css}</style></head>${html}</html>`;
     };
 
     try {
-        const resp = await fetch(`${state.apiBase}/api/admin/template/save`, {
+        const resp = await authFetch(`${state.apiBase}/api/admin/template/save`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
+        if (!resp) return;
         const result = await resp.json();
 
         if (result.code === 0) {
@@ -1246,7 +1303,8 @@ async function loadTemplate() {
     // 拉取模板列表（只取最近 50 条）
     let templates = [];
     try {
-        const resp = await fetch(`${state.apiBase}/api/admin/template/list?size=50`);
+        const resp = await authFetch(`${state.apiBase}/api/admin/template/list?size=50`);
+        if (!resp) return;
         const result = await resp.json();
         if (result.code === 0 && result.data?.content) {
             templates = result.data.content;
@@ -1314,10 +1372,11 @@ async function loadTemplate() {
     async function unpublishFromList(id, code) {
         if (!confirm('确认取消发布模板「' + code + '」？取消后回到草稿状态，可继续编辑或删除。')) return;
         try {
-            const resp = await fetch(`${state.apiBase}/api/admin/template/${id}/unpublish`, {
+            const resp = await authFetch(`${state.apiBase}/api/admin/template/${id}/unpublish`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' }
             });
+            if (!resp) return;
             const result = await resp.json();
             if (result.code === 0) {
                 showToast('模板已取消发布: ' + code, 'success');
@@ -1344,10 +1403,11 @@ async function loadTemplate() {
         }
         if (!confirm('确认删除模板「' + code + '」？删除后不可恢复。')) return;
         try {
-            const resp = await fetch(`${state.apiBase}/api/admin/template/${id}`, {
+            const resp = await authFetch(`${state.apiBase}/api/admin/template/${id}`, {
                 method: 'DELETE',
                 headers: { 'Content-Type': 'application/json' }
             });
+            if (!resp) return;
             const result = await resp.json();
             if (result.code === 0) {
                 showToast('模板已删除: ' + code, 'success');
@@ -1379,7 +1439,8 @@ async function openTemplate(id) {
         if (!confirm('画布有未保存修改。加载模板将丢弃当前修改，是否继续？')) return;
     }
     try {
-        const resp = await fetch(`${state.apiBase}/api/admin/template/${id}`);
+        const resp = await authFetch(`${state.apiBase}/api/admin/template/${id}`);
+        if (!resp) return;
         const result = await resp.json();
         if (result.code === 0 && result.data) {
             const tmpl = result.data;
@@ -1415,11 +1476,12 @@ ${css}</style></head>${html}</html>`;
 
     // 调后端无状态预览（无需先保存），用 mock 数据渲染 FreeMarker
     try {
-        const resp = await fetch(`${state.apiBase}/api/admin/template/preview`, {
+        const resp = await authFetch(`${state.apiBase}/api/admin/template/preview`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ htmlContent: fullHtml })
         });
+        if (!resp) return;
         const result = await resp.json();
         const rendered = (result.code === 0 && result.data) ? result.data : fullHtml;
 
@@ -1450,7 +1512,7 @@ async function doPublish() {
     const agentGray = parseInt(document.getElementById('publishAgentGray').value);
 
     try {
-        const resp = await fetch(`${state.apiBase}/api/admin/template/publish`, {
+        const resp = await authFetch(`${state.apiBase}/api/admin/template/publish`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1460,6 +1522,7 @@ async function doPublish() {
                 version: version
             })
         });
+        if (!resp) return;
         const result = await resp.json();
 
         if (result.code === 0) {
@@ -1476,6 +1539,278 @@ async function doPublish() {
         }
     } catch (e) {
         showToast('发布失败: ' + e.message, 'error');
+    }
+}
+
+// ============ 运营配置（生成时间仪式感） ============
+
+let configData = null;
+let configTemplates = [];   // 运营配置下拉框的模板列表 {code, name, category}
+
+/** 模块（category）中文名 */
+const CONFIG_MODULE_LABELS = {
+    'VOLUNTEER': '志愿分析',
+    'EVALUATION': '升学评估',
+    'SUBJECT': '选科',
+    'MULTI': '多元升学',
+    'DIAGNOSIS': '学情诊断'
+};
+function configModuleLabel(cat) { return CONFIG_MODULE_LABELS[cat] || (cat || '其他'); }
+
+/** 切换运营配置页面（仿看板切换模式） */
+function toggleConfigView() {
+    const cv = document.getElementById('configView');
+    const ev = document.querySelector('.editor-wrapper');
+    const dv = document.getElementById('dashboardView');
+    const tb = document.getElementById('btnConfig');
+    const editorBtns = document.querySelectorAll('.editor-only-btn');
+    if (cv.style.display === 'none' || cv.style.display === '') {
+        if (dv) dv.style.display = 'none';
+        cv.style.display = 'block';
+        ev.style.display = 'none';
+        tb.innerHTML = '<i class="mdi mdi-pencil"></i> 返回编辑器';
+        editorBtns.forEach(b => b.style.display = 'none');
+        loadConfigPage();
+    } else {
+        cv.style.display = 'none';
+        ev.style.display = '';
+        tb.innerHTML = '<i class="mdi mdi-cog-outline"></i> 运营配置';
+        editorBtns.forEach(b => b.style.display = '');
+    }
+}
+
+/** 加载配置 + 模板列表并渲染 */
+async function loadConfigPage() {
+    try {
+        // 预加载模板列表（供多级下拉框选择）
+        const listResp = await authFetch(state.apiBase + '/api/admin/template/list?size=50');
+        const listBody = await listResp.json();
+        configTemplates = (listBody.code === 0 && listBody.data && listBody.data.content)
+            ? listBody.data.content.map(t => ({ code: t.templateCode, name: t.templateName, category: t.category }))
+            : [];
+
+        const resp = await authFetch(state.apiBase + '/api/admin/config/generation-time');
+        const body = await resp.json();
+        if (body.code !== 0) { showToast('加载配置失败: ' + body.message, 'error'); return; }
+        configData = body.data || {};
+        renderConfigForm(configData);
+    } catch (e) {
+        showToast('加载配置失败: ' + e.message, 'error');
+    }
+}
+
+function renderConfigForm(cfg) {
+    document.getElementById('cfgEnabled').checked = !!cfg.enabled;
+    document.getElementById('cfgDefaultMinutes').value = cfg.defaultMinutes != null ? cfg.defaultMinutes : 5;
+    document.getElementById('cfgSourceMode').value = cfg.sourceMode || 'MANUAL';
+
+    const container = document.getElementById('configGroups');
+    container.innerHTML = '';
+
+    // 按模块分组收集已配置的行
+    const rowsByModule = {};
+    const templates = cfg.templates || {};
+    for (const code of Object.keys(templates)) {
+        const byLevel = templates[code] || {};
+        const label = moduleLabelOfCode(code);
+        for (const level of Object.keys(byLevel)) {
+            const ov = byLevel[level];
+            if (ov && ov.overrideMinutes != null) {
+                if (!rowsByModule[label]) rowsByModule[label] = [];
+                rowsByModule[label].push({ code, level, minutes: ov.overrideMinutes });
+            }
+        }
+    }
+
+    // 按固定模块顺序渲染分组（可收起）
+    const order = ['志愿分析', '升学评估', '选科', '多元升学', '学情诊断', '其他'];
+    const modules = Object.keys(rowsByModule).sort((a, b) => {
+        const ia = order.indexOf(a); const ib = order.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    if (modules.length === 0) {
+        container.innerHTML = '<div style="text-align:center;padding:16px;color:var(--text-light);font-size:13px;">暂无单独配置，全部走兜底默认分钟</div>';
+    }
+    for (const mod of modules) {
+        const group = ensureConfigGroup(mod);
+        const tbody = group.querySelector('tbody');
+        for (const r of rowsByModule[mod]) {
+            tbody.appendChild(buildConfigRow(r.code, r.level, r.minutes));
+        }
+    }
+}
+
+/** 根据 templateCode 查模块标签（模板列表里查不到则归"其他"） */
+function moduleLabelOfCode(code) {
+    const t = configTemplates.find(x => x.code === code);
+    return configModuleLabel(t ? t.category : null);
+}
+
+/** 确保某模块分组容器存在（不存在则创建并挂到 configGroups） */
+function ensureConfigGroup(label) {
+    const container = document.getElementById('configGroups');
+    let group = Array.from(container.querySelectorAll('.cfg-module'))
+        .find(g => g.dataset.module === label);
+    if (!group) {
+        group = document.createElement('div');
+        group.className = 'cfg-module';
+        group.dataset.module = label;
+        group.innerHTML = `
+            <div class="cfg-module-head">${label} <span class="cfg-module-arrow">▾</span></div>
+            <div class="cfg-module-body">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>模板</th>
+                            <th style="width:110px;">等级 level</th>
+                            <th style="width:160px;">overrideMinutes (1~1440)</th>
+                            <th style="width:70px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        `;
+        group.querySelector('.cfg-module-head').addEventListener('click', () => group.classList.toggle('collapsed'));
+        container.appendChild(group);
+    }
+    return group;
+}
+
+/** 新增一行调参入口（未配置的放入"未配置"分组） */
+function addConfigRow(code, level, minutes) {
+    const label = code ? moduleLabelOfCode(code) : '未配置';
+    const group = ensureConfigGroup(label);
+    // "未配置" 分组置顶
+    if (label === '未配置') {
+        document.getElementById('configGroups').prepend(group);
+    }
+    group.querySelector('tbody').appendChild(buildConfigRow(code, level, minutes));
+}
+
+/** 构建一行（模板多级可收起下拉 + level + 分钟 + 删除） */
+function buildConfigRow(code, level, minutes) {
+    const tr = document.createElement('tr');
+
+    // 按模块分组构建可收起下拉
+    const groups = {};
+    for (const t of configTemplates) {
+        const label = configModuleLabel(t.category);
+        if (!groups[label]) groups[label] = [];
+        groups[label].push(t);
+    }
+    let groupHtml = '';
+    for (const cat of Object.keys(groups)) {
+        const items = groups[cat].map(t =>
+            '<div class="tpl-item' + (t.code === code ? ' selected' : '') + '" data-code="' + t.code + '">'
+            + '<span class="tpl-item-code">' + t.code + '</span>'
+            + (t.name ? '<span class="tpl-item-name">' + t.name + '</span>' : '') + '</div>'
+        ).join('');
+        groupHtml += '<div class="tpl-group">'
+            + '<div class="tpl-group-header">' + cat + ' <span class="tpl-arrow">▾</span></div>'
+            + '<div class="tpl-group-body">' + items + '</div>'
+            + '</div>';
+    }
+    const selectedText = code ? code : '请选择模板';
+
+    tr.innerHTML = `
+        <td>
+            <div class="tpl-select">
+                <input type="hidden" class="cfg-code" value="${code || ''}">
+                <button type="button" class="tpl-trigger">${selectedText}</button>
+                <div class="tpl-dropdown">${groupHtml}</div>
+            </div>
+        </td>
+        <td><input type="number" class="cfg-level" min="1" max="4" value="${level != null ? level : 1}"></td>
+        <td><input type="number" class="cfg-minutes" min="1" max="1440" value="${minutes != null ? minutes : ''}" placeholder="1~1440"></td>
+        <td><button class="btn-remove-row" onclick="this.closest('tr').remove()">删除</button></td>
+    `;
+
+    // 事件绑定：触发器开合、分组收起、项选择
+    const select = tr.querySelector('.tpl-select');
+    const trigger = tr.querySelector('.tpl-trigger');
+    const hidden = tr.querySelector('.cfg-code');
+    trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        document.querySelectorAll('.tpl-select.open').forEach(s => { if (s !== select) s.classList.remove('open'); });
+        select.classList.toggle('open');
+    });
+    tr.querySelectorAll('.tpl-group-header').forEach(h => {
+        h.addEventListener('click', (e) => {
+            e.stopPropagation();
+            h.parentElement.classList.toggle('collapsed');
+        });
+    });
+    tr.querySelectorAll('.tpl-item').forEach(item => {
+        item.addEventListener('click', () => {
+            hidden.value = item.dataset.code;
+            trigger.textContent = item.querySelector('.tpl-item-code').textContent;
+            select.querySelectorAll('.tpl-item').forEach(i => i.classList.remove('selected'));
+            item.classList.add('selected');
+            select.classList.remove('open');
+        });
+    });
+    return tr;
+}
+
+/** 点击页面空白关闭所有模板下拉 */
+document.addEventListener('click', () => {
+    document.querySelectorAll('.tpl-select.open').forEach(s => s.classList.remove('open'));
+});
+
+/** 保存配置：组装 JSON → PUT */
+async function saveConfig() {
+    const cfg = {
+        enabled: document.getElementById('cfgEnabled').checked,
+        defaultMinutes: parseInt(document.getElementById('cfgDefaultMinutes').value || '5', 10),
+        sourceMode: 'MANUAL',
+        statsWindowDays: (configData && configData.statsWindowDays) || 7,
+        statsMinSeconds: (configData && configData.statsMinSeconds) || 3,
+        statsMaxSeconds: (configData && configData.statsMaxSeconds) || 120,
+        minSamples: (configData && configData.minSamples) || 5,
+        templates: {}
+    };
+    const rows = document.querySelectorAll('#configGroups tr');
+    for (const tr of rows) {
+        const codeEl = tr.querySelector('.cfg-code');
+        if (!codeEl) continue;
+        const code = codeEl.value.trim();
+        const level = tr.querySelector('.cfg-level').value.trim();
+        const minutes = tr.querySelector('.cfg-minutes').value.trim();
+        if (!code || !level) continue;
+        if (!minutes || parseInt(minutes, 10) < 1 || parseInt(minutes, 10) > 1440) {
+            showToast('overrideMinutes 必须在 1~1440 之间: ' + code + '/' + level, 'error');
+            return;
+        }
+        if (!cfg.templates[code]) cfg.templates[code] = {};
+        cfg.templates[code][level] = { overrideMinutes: parseInt(minutes, 10) };
+    }
+    try {
+        const resp = await authFetch(state.apiBase + '/api/admin/config/generation-time', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg)
+        });
+        const body = await resp.json();
+        if (body.code !== 0) { showToast('保存失败: ' + body.message, 'error'); return; }
+        configData = body.data;
+        showToast('配置已保存并即时生效', 'success');
+    } catch (e) {
+        showToast('保存失败: ' + e.message, 'error');
+    }
+}
+
+/** 重置为 yml 默认 */
+async function resetConfig() {
+    try {
+        const resp = await authFetch(state.apiBase + '/api/admin/config/generation-time', { method: 'DELETE' });
+        const body = await resp.json();
+        if (body.code !== 0) { showToast('重置失败: ' + body.message, 'error'); return; }
+        configData = body.data;
+        renderConfigForm(configData);
+        showToast('已恢复 yml 默认配置', 'success');
+    } catch (e) {
+        showToast('重置失败: ' + e.message, 'error');
     }
 }
 

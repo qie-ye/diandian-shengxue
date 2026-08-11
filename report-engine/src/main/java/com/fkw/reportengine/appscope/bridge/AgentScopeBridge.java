@@ -1,9 +1,15 @@
 package com.fkw.reportengine.appscope.bridge;
 
+import com.fkw.reportengine.appscope.agent.AgentConfig;
+import com.fkw.reportengine.appscope.agent.AiResult;
+import com.fkw.reportengine.appscope.agent.ReportContext;
 import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
 import com.fkw.reportengine.appscope.core.RuntimeContextFactory;
+import com.fkw.reportengine.appscope.orchestrator.GenericAgentOrchestrator;
 import com.fkw.reportengine.appscope.orchestrator.ZyDiagnosisOrchestrator;
 import com.fkw.reportengine.appscope.output.ReportOutput;
+import com.fkw.reportengine.service.TemplateService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
@@ -40,6 +46,12 @@ public class AgentScopeBridge {
 
     private final ReportAgentBuilder agentBuilder;
     private final ZyDiagnosisOrchestrator zyOrchestrator;
+
+    @Autowired(required = false)
+    private GenericAgentOrchestrator genericOrchestrator;
+
+    @Autowired(required = false)
+    private TemplateService templateService;
 
     @Autowired
     public AgentScopeBridge(ReportAgentBuilder agentBuilder, ZyDiagnosisOrchestrator zyOrchestrator) {
@@ -94,7 +106,21 @@ public class AgentScopeBridge {
             Long userId, Long templateId, String templateCode,
             Integer level, Long studentId, Map<String, Object> dataContext) {
 
-        // D24: 志愿分析模板走新编排器
+        // 配置驱动：模板配了 agent_config 则走通用编排器（升学评估等新模板）
+        AgentConfig agentCfg = (templateService != null && templateCode != null)
+                ? templateService.loadAgentConfig(templateCode) : null;
+        if (agentCfg != null && !agentCfg.isEmpty() && genericOrchestrator != null) {
+            ReportContext ctx = new ReportContext(userId, studentId, level, templateCode, dataContext);
+            return genericOrchestrator.analyze(ctx, agentCfg)
+                    .map(this::serializeAiResult)
+                    .onErrorResume(e -> {
+                        log.warn("[AgentScopeBridge] 配置化编排失败(降级为数据型报告): templateCode={}, error={}",
+                                templateCode, e.getMessage());
+                        return Mono.just("{}");
+                    });
+        }
+
+        // D24: 志愿分析模板走 zhiyuan 编排器（无 agent_config 的旧模板兼容）
         if (templateCode != null && templateCode.startsWith("zhiyuan_")) {
             String province = (String) dataContext.getOrDefault("province", null);
             return zyOrchestrator.analyze(userId, studentId, level != null ? level : 1,
@@ -103,6 +129,16 @@ public class AgentScopeBridge {
 
         String province = (String) dataContext.getOrDefault("province", null);
         return generateSectionContent("ai_analysis", userId, studentId, dataContext, province);
+    }
+
+    /** 将 AiResult 序列化为 JSON 字符串（ai map，含 meta），注入 dataContext["ai"] */
+    private String serializeAiResult(AiResult result) {
+        try {
+            return new ObjectMapper().writeValueAsString(result.getAi());
+        } catch (Exception e) {
+            log.warn("[AgentScopeBridge] AiResult 序列化失败(降级 '{}'): {}", e.getMessage());
+            return "{}";
+        }
     }
 
     private String extractContent(Msg result, String sessionId) {

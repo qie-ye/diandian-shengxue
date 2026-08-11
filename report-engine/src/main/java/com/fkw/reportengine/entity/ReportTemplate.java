@@ -68,6 +68,11 @@ public class ReportTemplate {
     @JdbcTypeCode(SqlTypes.LONGVARCHAR)
     private String aiSchema;
 
+    /** Agent编排配置（JSON），驱动 GenericAgentOrchestrator（TASK-202/204） */
+    @Column(name = "agent_config", columnDefinition = "JSON")
+    @JdbcTypeCode(SqlTypes.LONGVARCHAR)
+    private String agentConfig;
+
     /** 事实核查配置（JSON） */
     @Column(name = "fact_check_config", columnDefinition = "JSON")
     @JdbcTypeCode(SqlTypes.LONGVARCHAR)

@@ -9,8 +9,8 @@ import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry
 /**
  * 跨域配置 (CORS)
  *
- * 允许前端编辑器页面调用API
- * 生产环境应收紧allowedOrigins为具体域名
+ * 允许前端编辑器页面调用API，包括带 Authorization 头的鉴权请求。
+ * 生产环境应收紧allowedOrigins为具体域名。
  */
 @Configuration
 public class CorsConfig {
@@ -24,6 +24,7 @@ public class CorsConfig {
                     .allowedOrigins("*")
                     .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                     .allowedHeaders("*")
+                    .exposedHeaders("Authorization")
                     .maxAge(3600);
 
                 registry.addMapping("/editor/**")

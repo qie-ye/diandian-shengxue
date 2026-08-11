@@ -51,6 +51,11 @@ public enum ErrorCode {
     XSS_CONTENT_BLOCKED(10401, "XSS内容被拦截"),
     SQL_INJECTION_BLOCKED(10402, "SQL注入被拦截"),
     UNSAFE_TEMPLATE(10403, "模板包含危险指令"),
+    UNAUTHORIZED(10404, "未登录或Token无效"),
+    TOKEN_EXPIRED(10405, "Token已过期，请重新登录"),
+    LOGIN_FAILED(10406, "用户名或密码错误"),
+    USER_NOT_FOUND(10407, "用户不存在"),
+    USER_DISABLED(10408, "用户已被禁用"),
 
     // ========== 数据源相关 105xx ==========
     SQL_NOT_SELECT(10501, "SQL_LOCAL仅支持SELECT语句"),

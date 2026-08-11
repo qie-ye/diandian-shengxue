@@ -122,6 +122,7 @@ agentscope:
 diandian:
   security:
     internal-token-filter-enabled: false   # 本地测试关闭token校验
+    jwt-secret: ${JWT_SECRET:diandian-jwt-secret-dev-only}
   report:
     template-cache-mode: caffeine
     pdf-thread-pool-size: 8
@@ -137,6 +138,14 @@ diandian:
       l1-ttl-minutes: 10
       l2-ttl-minutes: 60
       lock-ttl-seconds: 5
+    generation-time:
+      enabled: true
+      source-mode: MANUAL
+      default-minutes: 5
+      stats-window-days: 7
+      stats-min-seconds: 3
+      stats-max-seconds: 120
+      min-samples: 5
     minio:
       enabled: true
       endpoint: ${MINIO_ENDPOINT:http://localhost:9000}

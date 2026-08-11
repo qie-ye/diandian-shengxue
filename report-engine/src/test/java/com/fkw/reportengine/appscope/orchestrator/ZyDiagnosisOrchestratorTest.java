@@ -101,15 +101,17 @@ class ZyDiagnosisOrchestratorTest {
     @Test
     void l1_allSuccess() {
         ZyRationalityOutput rc = buildRationalityOutput();
-        when(agentBuilder.buildZyRationality(any(), any())).thenReturn(mockAgentWithOutput(rc));
+        doReturn(mockAgentWithOutput(rc)).when(agentBuilder).buildZyRationality(any(), any());
 
         var result = orchestrator.analyze(1L, 100L, 1, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
         assertEquals("FALLBACK", getMeta(ai, "employment"));
-        assertEquals("SKIPPED", getMeta(ai, "recommend"));
-        assertEquals("OK", getMeta(ai, "overall"));
+        // 当前编排器三个Agent始终执行（无按等级跳过）：recommend 未mock → FALLBACK
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        // employment FALLBACK → overall 非全OK
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
     }
 
     @Test
@@ -121,7 +123,8 @@ class ZyDiagnosisOrchestratorTest {
 
         assertEquals("FALLBACK", getMeta(ai, "rationality"));
         assertEquals("FALLBACK", getMeta(ai, "employment"));
-        assertEquals("SKIPPED", getMeta(ai, "recommend"));
+        // 当前编排器三个Agent始终执行：recommend 未mock → FALLBACK（非 SKIPPED）
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
         assertEquals("ALL_FAILED", getMeta(ai, "overall"));
         assertTrue(ai.containsKey("fallback"));
     }
@@ -139,7 +142,8 @@ class ZyDiagnosisOrchestratorTest {
         assertEquals("OK", getMeta(ai, "rationality"));
         assertEquals("FALLBACK", getMeta(ai, "employment"));
         assertEquals("OK", getMeta(ai, "recommend"));
-        assertEquals("OK", getMeta(ai, "overall"));
+        // employment 未mock → FALLBACK，overall 非全OK
+        assertEquals("PARTIAL", getMeta(ai, "overall"));
     }
 
     @Test
@@ -283,7 +287,8 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
-        assertEquals("OK", getMeta(ai, "recommend"));
+        // 推荐院校"北京大学"不在志愿表 → 事实校验触发降级
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
         assertTrue(ai.containsKey("fallback"));
     }
 

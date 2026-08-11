@@ -1,5 +1,6 @@
 package com.fkw.reportengine.config;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotEmpty;
@@ -63,6 +64,15 @@ public class ReportProperties {
 
     /** MinIO文件存储配置 */
     private MinioConfig minio = new MinioConfig();
+
+    /** 生成时间仪式感配置（运营可动态调整，Redis 覆盖；yml 为兜底默认） */
+    @Valid
+    private GenTimeConfig generationTime = new GenTimeConfig();
+
+    /** 测试专用秒级等待（仅测试 profile 生效，优先级最高，规避分钟粒度无法跑集成测试） */
+    @Min(1)
+    @Max(3600)
+    private Integer overrideSeconds;
 
     @Data
     public static class GrayConfig {

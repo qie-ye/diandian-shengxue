@@ -5,6 +5,7 @@ import com.fkw.common.TemplateNotFoundException;
 import com.fkw.reportengine.config.ReportProperties;
 import com.fkw.reportengine.datasource.SqlSecurityValidator;
 import com.fkw.reportengine.entity.ReportTemplate;
+import com.fkw.reportengine.audit.TemplateChangeAuditService;
 import com.fkw.reportengine.gray.GrayWhiteListService;
 import com.fkw.reportengine.repository.SectionRepository;
 import com.fkw.reportengine.repository.TemplateRepository;
@@ -58,6 +59,9 @@ class TemplateServiceTest {
 
     @Mock
     private GrayWhiteListService grayWhiteListService;
+
+    @Mock
+    private TemplateChangeAuditService templateChangeAuditService;
 
     @InjectMocks
     private TemplateService templateService;
@@ -179,12 +183,21 @@ class TemplateServiceTest {
     // ========== 保存与校验 ==========
 
     @Test
-    @DisplayName("saveTemplate: 模板代码已存在时抛出异常")
-    void saveTemplate_CodeExists() {
-        ReportTemplate template = createTemplate(null, "existing", "已存在");
-        when(templateRepository.existsByTemplateCode("existing")).thenReturn(true);
+    @DisplayName("saveTemplate: 无id但code已存在时绑定现有记录走更新（不抛异常）")
+    void saveTemplate_CodeExistsBindsAndUpdates() {
+        ReportTemplate existing = createTemplate(1L, "existing", "已存在");
+        ReportTemplate incoming = createTemplate(null, "existing", "已存在");
+        when(templateRepository.findByTemplateCode("existing")).thenReturn(Optional.of(existing));
+        when(variableContractService.validateOnSave(any())).thenReturn(
+            com.fkw.reportengine.variable.VariableContractValidator.ValidationReport.builder()
+                .status("PASS").errorCount(0).build());
+        when(templateRepository.save(any())).thenReturn(incoming);
 
-        assertThrows(ApiException.class, () -> templateService.saveTemplate(template));
+        ReportTemplate saved = templateService.saveTemplate(incoming);
+
+        assertEquals(1L, incoming.getId(), "应绑定到已存在记录的id");
+        assertNotNull(saved);
+        verify(templateRepository).save(any());
     }
 
     // ========== 辅助方法 ==========

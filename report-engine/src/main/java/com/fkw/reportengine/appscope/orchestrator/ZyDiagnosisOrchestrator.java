@@ -8,6 +8,7 @@ import com.fkw.reportengine.appscope.output.ZyRationalityOutput;
 import com.fkw.reportengine.appscope.output.ZyEmploymentOutput;
 import com.fkw.reportengine.appscope.output.ZyMajorInsightOutput;
 import com.fkw.reportengine.appscope.output.ZyRecommendOutput;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
@@ -36,7 +37,8 @@ import java.util.*;
 public class ZyDiagnosisOrchestrator {
 
     private final ReportAgentBuilder agentBuilder;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = new ObjectMapper()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     private static final Duration AGENT_TIMEOUT = Duration.ofSeconds(45);
     private static final String FALLBACK_RATIONALITY = "志愿合理性分析暂不可用。";
     private static final String FALLBACK_EMPLOYMENT  = "就业市场分析暂不可用。";

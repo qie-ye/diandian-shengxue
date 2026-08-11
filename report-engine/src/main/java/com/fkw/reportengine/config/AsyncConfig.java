@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.AsyncConfigurer;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -66,6 +68,20 @@ public class AsyncConfig implements AsyncConfigurer {
         auditExecutorBean.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         auditExecutorBean.setWaitForTasksToCompleteOnShutdown(true);
         auditExecutorBean.setAwaitTerminationSeconds(10);
+        // 拷贝请求上下文到异步线程，保证 @Async 审计日志里能读到当前登录人（AdminContext）
+        auditExecutorBean.setTaskDecorator(runnable -> {
+            RequestAttributes context = RequestContextHolder.getRequestAttributes();
+            return () -> {
+                try {
+                    if (context != null) {
+                        RequestContextHolder.setRequestAttributes(context);
+                    }
+                    runnable.run();
+                } finally {
+                    RequestContextHolder.resetRequestAttributes();
+                }
+            };
+        });
         auditExecutorBean.initialize();
         return auditExecutorBean;
     }

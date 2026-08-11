@@ -2,7 +2,9 @@ package com.fkw.reportengine.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fkw.reportengine.appscope.bridge.AgentScopeBridge;
+import com.fkw.reportengine.config.GenerationTimeConfigService;
 import com.fkw.reportengine.config.ReportProperties;
+import com.fkw.reportengine.config.VisibleTimeExtender;
 import com.fkw.reportengine.controller.ReportUserController;
 import com.fkw.reportengine.datasource.DataSourceAdapter;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
@@ -38,6 +40,10 @@ class ReportGenerationDegradationTest {
     @Mock
     private ReportProperties reportProperties;
     @Mock
+    private GenerationTimeConfigService generationTimeConfigService;
+    @Mock
+    private VisibleTimeExtender visibleTimeExtender;
+    @Mock
     private StringRedisTemplate redisTemplate;
     @Mock
     private PdfGenerator pdfGenerator;
@@ -62,6 +68,11 @@ class ReportGenerationDegradationTest {
     @BeforeEach
     void setUp() {
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        // 默认：仪式感关闭的解析结果（保持原有实时行为）
+        GenerationTimeConfigService.ResolvedResult disabled = new GenerationTimeConfigService.ResolvedResult();
+        disabled.setEnabled(false);
+        disabled.setReferenceSeconds(0);
+        lenient().when(generationTimeConfigService.resolve(any(), any())).thenReturn(disabled);
     }
 
     // ========== 降级: PDF ==========

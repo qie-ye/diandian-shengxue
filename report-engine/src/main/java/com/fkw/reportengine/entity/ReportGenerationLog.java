@@ -75,6 +75,14 @@ public class ReportGenerationLog {
     @Column(name = "total_cost_ms")
     private Long totalCostMs;
 
+    /** 真实计算耗时（不含仪式等待，毫秒），AUTO 统计的数据源 */
+    @Column(name = "real_compute_ms")
+    private Long realComputeMs;
+
+    /** 参考可见时刻（epoch ms，submit 时固化，避免运营改配置后篡改历史卡片） */
+    @Column(name = "visible_time")
+    private Long visibleTime;
+
     /** 数据上下文快照（JSON），记录生成时使用的输入数据，用于问题复现 */
     @Column(name = "data_context_snapshot", columnDefinition = "LONGTEXT", length = Integer.MAX_VALUE)
     private String dataContextSnapshot;

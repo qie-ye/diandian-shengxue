@@ -5,11 +5,13 @@ import com.fkw.reportengine.audit.ReportBizTracker;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
 import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.entity.SectionType;
+import com.fkw.reportengine.entity.TemplateChangeLog;
 import com.fkw.reportengine.entity.TemplateSection;
 import com.fkw.reportengine.entity.TemplateVersion;
 import com.fkw.reportengine.gray.GrayWhiteListService;
 import com.fkw.reportengine.render.TemplateRenderer;
 import com.fkw.reportengine.repository.SectionTypeRepository;
+import com.fkw.reportengine.repository.TemplateChangeLogRepository;
 import com.fkw.reportengine.service.TemplateService;
 import com.fkw.reportengine.variable.VariableContractService;
 import com.fkw.reportengine.variable.VariableContractValidator;
@@ -76,6 +78,8 @@ public class TemplateAdminController {
     private final ReportBizTracker reportBizTracker;
     /** SectionType 数据访问 */
     private final SectionTypeRepository sectionTypeRepository;
+    /** 模板改动日志数据访问 */
+    private final TemplateChangeLogRepository templateChangeLogRepository;
 
     /**
      * 模板列表（分页）
@@ -455,6 +459,16 @@ public class TemplateAdminController {
                 "版本快照不属于该模板");
         }
         return ApiResponse.success(restored);
+    }
+
+    /**
+     * 模板改动日志 —— 查询模板的字段级变更审计记录。
+     * GET /api/admin/template/{id}/change-logs
+     */
+    @Operation(summary = "模板改动日志", description = "查询模板的字段级变更审计记录(时间倒序)")
+    @GetMapping("/{id}/change-logs")
+    public ApiResponse<List<TemplateChangeLog>> changeLogs(@Parameter(description = "模板ID") @PathVariable Long id) {
+        return ApiResponse.success(templateChangeLogRepository.findByTemplateIdOrderByChangedAtDesc(id));
     }
 
     /**

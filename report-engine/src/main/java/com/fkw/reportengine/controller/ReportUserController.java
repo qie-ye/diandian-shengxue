@@ -64,7 +64,7 @@ public class ReportUserController {
      * 查询生成任务状态
      * GET /api/report/status/{taskId}
      */
-    @Operation(summary = "查询任务状态", description = "根据taskId查询报告生成进度")
+    @Operation(summary = "查询任务状态", description = "根据taskId查询报告生成进度（进度时间平滑、visibleStatus按真实状态判定）")
     @GetMapping("/status/{taskId}")
     public ApiResponse<TaskStatus> queryStatus(@Parameter(description = "任务ID") @PathVariable String taskId) {
         return ApiResponse.success(reportGenerationService.queryStatus(taskId));
@@ -74,12 +74,16 @@ public class ReportUserController {
      * 查询生成进度（精简版）
      * GET /api/report/task/{taskId}/progress
      */
-    @Operation(summary = "查询生成进度", description = "返回任务状态+百分比，供前端轮询")
+    @Operation(summary = "查询生成进度", description = "返回任务状态+百分比+可见时刻，供前端轮询")
     @GetMapping("/task/{taskId}/progress")
     public ApiResponse<TaskProgress> getProgress(@Parameter(description = "任务ID") @PathVariable String taskId) {
         TaskStatus status = reportGenerationService.queryStatus(taskId);
-        return ApiResponse.success(new TaskProgress(
-            status.getTaskId(), status.getStatus(), status.getProgressPercent()));
+        TaskProgress progress = new TaskProgress(
+            status.getTaskId(), status.getStatus(), status.getProgressPercent());
+        progress.setVisibleTime(status.getVisibleTimeDisplay() != null
+            ? status.getVisibleTimeDisplay() : status.getVisibleTimeOriginal());
+        progress.setVisibleStatus(status.getVisibleStatus());
+        return ApiResponse.success(progress);
     }
 
     /**
@@ -226,6 +230,12 @@ public class ReportUserController {
         private String subjectCombination;
         /** 报告名称（生成时固化，前端生成时传入） */
         private String reportTitle;
+        /** 学生档案快照（前端传入，含 highSchoolName/schoolCode/选科/排名/总分） */
+        private Map<String, Object> student;
+        /** 升学评估定位结果快照（前端传入，无定位可不传） */
+        private Map<String, Object> sxpg;
+        /** 成绩快照列表（前端传入，含 examName/totalScore/scores[]各科） */
+        private List<Map<String, Object>> scores;
     }
 
     @Data
@@ -239,6 +249,7 @@ public class ReportUserController {
     }
 
     @Data
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public static class TaskStatus {
         private String taskId;
         /** PENDING/GENERATING/SUCCESS/SUCCESS_HTML_ONLY/FAILED */
@@ -247,6 +258,14 @@ public class ReportUserController {
         private String errorMsg;
         private Integer progressPercent;
         private Integer rating;
+        /** 提交时刻(epoch ms)，前端进度曲线起点 */
+        private Long createTime;
+        /** 参考可见时刻(epoch ms)，finalize 延迟只认它，永不延长；null=仪式感未开启(完即见) */
+        private Long visibleTimeOriginal;
+        /** 展示用可见时刻(epoch ms)，查询时可按需动态延长 */
+        private Long visibleTimeDisplay;
+        /** 可见性：SUCCESS/SUCCESS_HTML_ONLY='yes'，其余'no'（FAILED 也是 'no'，失败态以 status==FAILED 为权威标注） */
+        private String visibleStatus;
         /** 开发预览: 生成的HTML源码 */
         private String htmlPreview;
     }
@@ -256,6 +275,10 @@ public class ReportUserController {
         private String taskId;
         private String status;
         private Integer percent;
+        /** 展示用可见时刻(epoch ms) */
+        private Long visibleTime;
+        /** 可见性：SUCCESS='yes'，其余'no' */
+        private String visibleStatus;
 
         public TaskProgress(String taskId, String status, Integer percent) {
             this.taskId = taskId;
@@ -287,6 +310,12 @@ public class ReportUserController {
         private String templateCode;
         private String status;
         private String pdfUrl;
+        /** 创建时间(epoch ms)，前端进度曲线起点 */
+        private Long createTime;
+        /** 参考可见时刻(epoch ms)，submit 时固化，避免运营改配置后篡改历史卡片 */
+        private Long visibleTime;
+        /** 可见性：SUCCESS/SUCCESS_HTML_ONLY='yes'，其余'no'（FAILED 也是 'no'，失败态以 status==FAILED 为权威标注） */
+        private String visibleStatus;
         private String createdAt;
         /** 报告名称（生成时固化，持久化在 t_report_generation_log.report_title） */
         private String reportTitle;

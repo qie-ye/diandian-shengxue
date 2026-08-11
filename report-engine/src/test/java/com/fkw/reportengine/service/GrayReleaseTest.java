@@ -1,5 +1,6 @@
 package com.fkw.reportengine.service;
 
+import com.fkw.reportengine.audit.TemplateChangeAuditService;
 import com.fkw.reportengine.config.ReportProperties;
 import com.fkw.reportengine.datasource.SqlSecurityValidator;
 import com.fkw.reportengine.entity.ReportTemplate;
@@ -48,6 +49,9 @@ class GrayReleaseTest {
     @Mock
     private GrayWhiteListService grayWhiteListService;
 
+    @Mock
+    private TemplateChangeAuditService templateChangeAuditService;
+
     private ObjectMapper objectMapper = new ObjectMapper();
 
     private TemplateService templateService;
@@ -56,7 +60,8 @@ class GrayReleaseTest {
     @BeforeEach
     void setUp() {
         templateService = new TemplateService(templateRepository, sectionRepository,
-            sqlSecurityValidator, reportProperties, variableContractService, grayWhiteListService);
+            sqlSecurityValidator, reportProperties, variableContractService, grayWhiteListService,
+            templateChangeAuditService);
         template = new ReportTemplate();
         template.setTemplateCode("test_template");
     }

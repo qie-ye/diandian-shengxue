@@ -8,7 +8,11 @@ import com.fkw.reportengine.audit.ReportAuditService;
 import com.fkw.reportengine.client.EnergyBeanClient;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import com.fkw.reportengine.config.CeremonyPacer;
+import com.fkw.reportengine.config.GenerationTimeConfigService;
+import com.fkw.reportengine.config.ProgressPolicy;
 import com.fkw.reportengine.config.ReportProperties;
+import com.fkw.reportengine.config.VisibleTimeExtender;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.fkw.reportengine.controller.ReportUserController;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
@@ -65,6 +69,10 @@ public class ReportGenerationService {
     private final ReportProperties reportProperties;
     private final StringRedisTemplate redisTemplate;
     private final PdfGenerator pdfGenerator;
+    /** 生成时间仪式感配置服务（运营可动态调整） */
+    private final GenerationTimeConfigService generationTimeConfigService;
+    /** 动态延长 visibleTimeDisplay（超时防卡壳，限次、不回写） */
+    private final VisibleTimeExtender visibleTimeExtender;
 
     /** 文件存储服务（MinIO，可选） */
     @Autowired(required = false)
@@ -126,6 +134,8 @@ public class ReportGenerationService {
      * 幂等性: 同templateCode+studentId+level 5秒内返回同一个taskId
      */
     public String submitGenerate(ReportUserController.GenerateRequest request) {
+        validateSnapshotRequest(request);
+
         String idempotencyKey = buildIdempotencyKey(request);
 
         String existingTaskId = checkIdempotency(idempotencyKey);
@@ -134,11 +144,54 @@ public class ReportGenerationService {
             return existingTaskId;
         }
 
+        // 生成时间仪式感: 仅在 submit 时刻解析一次（含绝对时间戳，禁止复用）
+        GenerationTimeConfigService.ResolvedResult resolved =
+                generationTimeConfigService.resolve(request.getTemplateCode(), request.getLevel());
+
         String taskId = createTaskWithLock(request, idempotencyKey);
+
+        // 仪式感开启时顺延幂等TTL，覆盖等待期重复提交返回同一taskId（防重复扣能量豆）
+        maybeExtendIdempotencyTtl(idempotencyKey, resolved);
+
         int energyCost = resolveEnergyCost(request.getLevel());
 
-        deductAndDispatch(request, taskId, energyCost);
+        deductAndDispatch(request, taskId, energyCost, resolved);
         return taskId;
+    }
+
+    /**
+     * 前端快照模式参数校验（fail-fast，不创建任务）。
+     * <p>
+     * 仅当请求携带了前端快照数据（sxpg 或 scores 任一非空）时，要求 student 必传——基础数据缺失报告无从生成。
+     * 走 dataView 的旧模板（如 zhiyuan_*，不传这三字段）不受影响。
+     */
+    private void validateSnapshotRequest(ReportUserController.GenerateRequest request) {
+        boolean snapshotMode = request.getSxpg() != null || request.getScores() != null;
+        if (!snapshotMode) {
+            return;
+        }
+        if (request.getStudent() == null || request.getStudent().isEmpty()) {
+            throw new ApiException(ErrorCode.PARAM_MISSING.getCode(), "缺少必填参数: student（前端快照模式必须携带学生档案）");
+        }
+    }
+
+    /**
+     * 幂等 TTL 条件顺延：仅当仪式感开启（enabled && 参考时长>0）才顺延到 visibleTimeOriginal+5min；
+     * 关闭/实时场景保持原 5 秒语义，避免实时模式下报告完成却被幂等锁锁住无法重新生成。
+     */
+    private void maybeExtendIdempotencyTtl(String idempotencyKey,
+                                           GenerationTimeConfigService.ResolvedResult resolved) {
+        if (resolved == null || !resolved.isEnabled() || resolved.getReferenceSeconds() <= 0) {
+            return;
+        }
+        long remain = resolved.getVisibleTimeOriginal() - System.currentTimeMillis();
+        long ttlMs = Math.max(5_000L, remain + 5 * 60_000L);
+        try {
+            redisTemplate.expire(idempotencyKey, Duration.ofMillis(ttlMs));
+            log.info("[ReportGenerationService] 幂等TTL顺延至: key={}, ttl={}ms", idempotencyKey, ttlMs);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 幂等TTL顺延失败(降级): {}", e.getMessage());
+        }
     }
 
     /**
@@ -187,7 +240,8 @@ public class ReportGenerationService {
     /**
      * 能量豆预扣 + 任务状态初始化 + 异步派发生成任务
      */
-    private void deductAndDispatch(ReportUserController.GenerateRequest request, String taskId, int energyCost) {
+    private void deductAndDispatch(ReportUserController.GenerateRequest request, String taskId, int energyCost,
+                                   GenerationTimeConfigService.ResolvedResult resolved) {
         if (!tryDeductEnergy(request.getUserId(), energyCost, taskId) && energyCost > 0) {
             log.warn("[ReportGenerationService] 能量豆预扣失败(已降级跳过): userId={}, taskId={}",
                     request.getUserId(), taskId);
@@ -197,7 +251,18 @@ public class ReportGenerationService {
         status.setTaskId(taskId);
         status.setStatus("PENDING");
         status.setProgressPercent(0);
+        status.setCreateTime(System.currentTimeMillis());
+        // 仪式感开启才记录 visibleTimeOriginal（finalize 延迟只认它，永不延长）；关闭=完即见(null)
+        if (resolved != null && resolved.isEnabled() && resolved.getReferenceSeconds() > 0) {
+            status.setVisibleTimeOriginal(resolved.getVisibleTimeOriginal());
+            status.setVisibleTimeDisplay(resolved.getVisibleTimeDisplay());
+        }
+        status.setVisibleStatus("no");
         saveTaskStatus(taskId, status);
+
+        // 生成时间仪式感: submit 即落一条 PENDING 日志记录（含 visible_time），
+        // 历史列表可展示"生成中"卡片；finalize 时 ON DUPLICATE 更新为 SUCCESS，失败更新为 FAILED
+        insertPendingLog(request, taskId, resolved);
 
         executeGenerate(taskId, request)
                 .subscribeOn(Schedulers.boundedElastic())
@@ -208,12 +273,39 @@ public class ReportGenerationService {
     }
 
     /**
+     * submit 时插入 PENDING 日志记录（非致命：失败仅记录日志，不阻断生成）
+     */
+    private void insertPendingLog(ReportUserController.GenerateRequest request, String taskId,
+                                  GenerationTimeConfigService.ResolvedResult resolved) {
+        try {
+            Long visibleTime = resolved != null && resolved.isEnabled() && resolved.getReferenceSeconds() > 0
+                    ? resolved.getVisibleTimeOriginal() : null;
+            jdbcTemplate.update("""
+                INSERT INTO t_report_generation_log
+                  (task_id, template_code, template_id, template_version, student_id, user_id,
+                   level, status, report_title, visible_time, created_at, updated_at)
+                VALUES (?, ?, 0, '', ?, ?, ?, 'PENDING', ?, ?, NOW(), NOW())
+                """, taskId, request.getTemplateCode(), request.getStudentId(), request.getUserId(),
+                request.getLevel() != null ? request.getLevel() : 1,
+                request.getReportTitle() != null ? request.getReportTitle() : "", visibleTime);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] PENDING日志落库失败(非致命): taskId={}, error={}", taskId, e.getMessage());
+        }
+    }
+
+    /**
      * 生成失败回调：退款 + 更新状态 + 通知用户
      */
     private void onGenerateFailed(String taskId, ReportUserController.GenerateRequest request,
                                   int energyCost, Throwable e) {
         log.error("[ReportGenerationService] 生成失败: taskId={}, error={}", taskId, e.getMessage(), e);
         tryRefundEnergy(request.getUserId(), energyCost, taskId);
+        // 日志记录置为 FAILED，避免 PENDING 永远卡在"生成中"
+        try {
+            jdbcTemplate.update("UPDATE t_report_generation_log SET status='FAILED', updated_at=NOW() WHERE task_id=?", taskId);
+        } catch (Exception ex) {
+            log.warn("[ReportGenerationService] 日志置FAILED失败(非致命): taskId={}, error={}", taskId, ex.getMessage());
+        }
         ReportUserController.TaskStatus fs = getTaskStatus(taskId);
         if (fs != null) {
             fs.setStatus("FAILED");
@@ -238,7 +330,64 @@ public class ReportGenerationService {
         if (status == null) {
             throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "任务不存在: " + taskId);
         }
-        return status;
+        return applyDisplay(status, taskId);
+    }
+
+    /**
+     * 应用展示层：动态延长 visibleTimeDisplay（仅展示，不回写 original）+
+     * 时间平滑进度（单调不减，峰值存 Redis）+ visibleStatus 按真实状态判定。
+     * 返回的是副本，不污染缓存中的任务状态对象。
+     */
+    private ReportUserController.TaskStatus applyDisplay(ReportUserController.TaskStatus status, String taskId) {
+        long now = System.currentTimeMillis();
+        if (status.getVisibleTimeOriginal() != null) {
+            boolean extended = visibleTimeExtender.tryExtend(status);
+            if (extended) {
+                saveTaskStatus(taskId, status);
+            }
+        }
+        int raw = ProgressPolicy.computeRaw(status, now);
+        Integer peak = getPeak(taskId);
+        int peakVal = peak != null ? peak : 0;
+        int next = Math.max(peakVal, raw);
+        if (next > peakVal) {
+            setPeak(taskId, next);
+        }
+
+        ReportUserController.TaskStatus display;
+        try {
+            display = objectMapper.convertValue(status, ReportUserController.TaskStatus.class);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 状态副本转换失败(降级直接返回): {}", e.getMessage());
+            display = status;
+        }
+        display.setProgressPercent(next);
+        display.setVisibleStatus(isVisible(status) ? "yes" : "no");
+        return display;
+    }
+
+    private boolean isVisible(ReportUserController.TaskStatus status) {
+        String st = status.getStatus();
+        return "SUCCESS".equals(st) || "SUCCESS_HTML_ONLY".equals(st);
+    }
+
+    private static final String PEAK_KEY_PREFIX = "report:task:peak:";
+
+    private Integer getPeak(String taskId) {
+        try {
+            String v = redisTemplate.opsForValue().get(PEAK_KEY_PREFIX + taskId);
+            return v != null && !v.isBlank() ? Integer.valueOf(v) : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void setPeak(String taskId, int peak) {
+        try {
+            redisTemplate.opsForValue().set(PEAK_KEY_PREFIX + taskId, String.valueOf(peak), Duration.ofDays(TASK_TTL_DAYS));
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 峰值写入失败(降级): taskId={}", taskId);
+        }
     }
 
     public String getHtml(String taskId) {
@@ -422,6 +571,10 @@ public class ReportGenerationService {
                 s.setStatus(log.getStatus() != null ? log.getStatus().name() : "UNKNOWN");
                 s.setPdfUrl(log.getPdfUrl());
                 s.setCreatedAt(log.getCreatedAt() != null ? log.getCreatedAt().toString() : "");
+                // 前端契约字段：createTime(epoch ms) / visibleTime(submit固化) / visibleStatus
+                s.setCreateTime(log.getCreatedAt() != null ? toEpochMs(log.getCreatedAt()) : null);
+                s.setVisibleTime(log.getVisibleTime());
+                s.setVisibleStatus(isSuccessStatus(log.getStatus()) ? "yes" : "no");
                 s.setReportTitle(log.getReportTitle());
                 return s;
             }).toList();
@@ -430,6 +583,14 @@ public class ReportGenerationService {
                 studentId, e.getMessage());
             return new ArrayList<>();
         }
+    }
+
+    private static long toEpochMs(java.time.LocalDateTime ldt) {
+        return ldt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+
+    private static boolean isSuccessStatus(ReportGenerationLog.GenerationStatus status) {
+        return status != null && status == ReportGenerationLog.GenerationStatus.SUCCESS;
     }
 
     @Autowired(required = false)
@@ -521,6 +682,14 @@ public class ReportGenerationService {
      */
     private Mono<Void> executeGenerate(String taskId, ReportUserController.GenerateRequest request) {
         GenContext ctx = new GenContext(taskId, request.getStudentId(), request.getUserId());
+        // 生成时间仪式感: 流水线起始时刻（真实计算耗时统计基准；paddedMs 由各节拍点累加）
+        ctx.computeStartMs = System.currentTimeMillis();
+        // 只用 visibleTimeOriginal（finalize 延迟只认它）；null=仪式感未开启(完即见)
+        ReportUserController.TaskStatus st = getTaskStatus(taskId);
+        if (st != null && st.getVisibleTimeOriginal() != null) {
+            ctx.visibleTimeOriginal = st.getVisibleTimeOriginal();
+            ctx.simulatedMs = Math.max(0L, st.getVisibleTimeOriginal() - ctx.computeStartMs);
+        }
 
         return Mono.fromCallable(() -> templateService.findByCode(request.getTemplateCode()))
             .subscribeOn(Schedulers.boundedElastic())
@@ -534,18 +703,21 @@ public class ReportGenerationService {
                             t.getTemplateCode(), String.valueOf(request.getLevel()));
                 }
             })
+            .flatMap(t -> pace(ctx, 0.10, t))
             .flatMap(t -> Mono.fromCallable(() -> executeDataSources(t, request))
                 .subscribeOn(Schedulers.boundedElastic()))
             .doOnNext(dc -> {
                 ctx.dataContext = dc;
                 updateProgress(taskId, "GENERATING", 30);
             })
+            .flatMap(dc -> pace(ctx, 0.30, dc))
             .flatMap(dc -> Mono.fromCallable(() -> renderHtml(ctx.template, dc))
                 .subscribeOn(Schedulers.boundedElastic()))
             .doOnNext(h -> {
                 ctx.html = h;
                 updateProgress(taskId, "GENERATING", 50);
             })
+            .flatMap(h -> pace(ctx, 0.50, h))
             // AI推理 — AgentScope (50s Agent + 10s 余量)
             .flatMap(h -> callAiIfNeeded(taskId, ctx, request)
                 .timeout(Duration.ofSeconds(60))
@@ -554,22 +726,40 @@ public class ReportGenerationService {
                     return Mono.just(false);
                 }))
             .doOnNext(v -> updateProgress(taskId, "GENERATING", 80))
+            .flatMap(v -> pace(ctx, 0.80, v))
             .doOnNext(v -> saveHtmlToStatus(taskId, ctx.html))
             // PDF生成 (MinIO不可用时跳过, result为null仍正常完结)
+            // 加 30s 超时：Batik/OpenHTMLToPDF 可能对复杂 SVG 挂起，超时视为失败降级 HTML 查看，避免任务永久卡 GENERATING
             .flatMap(v -> Mono.fromCallable(() -> generatePdf(taskId, ctx.html, ctx.template, request.getStudentId()))
                 .subscribeOn(Schedulers.boundedElastic())
+                .timeout(Duration.ofSeconds(30))
                 .onErrorResume(e -> {
-                    log.warn("[ReportGenerationService] taskId={} PDF生成跳过: {}", taskId, e.getMessage());
+                    log.warn("[ReportGenerationService] taskId={} PDF生成超时/失败(降级HTML): {}", taskId, e.getMessage());
                     return Mono.just((String) null);
                 }))
             .doOnNext(pdf -> {
                 ctx.pdfUrl = pdf;
                 updateProgress(taskId, "GENERATING", 90);
             })
+            .flatMap(pdf -> pace(ctx, 1.0, pdf))
             .flatMap(pdf -> Mono.fromRunnable(() -> finalizeTask(taskId, ctx)))
             .doOnSuccess(v -> log.info("[ReportGenerationService] taskId={} 生成完成, pdfUrl={}", taskId, ctx.pdfUrl))
             .doOnError(e -> log.error("[ReportGenerationService] taskId={} 流水线异常: {}", taskId, e.getMessage()))
             .then();
+    }
+
+    /**
+     * 生成仪式感节拍点：时间轴刻度对齐（target = computeStartMs + fraction×simulatedMs，只补差值）。
+     * simulatedMs=0（未启用仪式感）时为空操作，全链路行为与未接入时完全一致。
+     * 实际补齐的等待时长累加到 ctx.paddedMs，供统计真实计算耗时使用。
+     * <p>delayMs 在此方法调用时（reactive 链惰性执行到该阶段）计算，确保计时点在正确的阶段。
+     */
+    private <T> Mono<T> pace(GenContext ctx, double fraction, T value) {
+        long delayMs = CeremonyPacer.computeDelayMs(ctx.computeStartMs, ctx.simulatedMs, fraction);
+        if (delayMs > 0) {
+            ctx.paddedMs += delayMs;
+        }
+        return CeremonyPacer.delay(delayMs).thenReturn(value);
     }
 
     /**
@@ -654,6 +844,12 @@ public class ReportGenerationService {
             s.setHtmlPreview(ctx.html);
             saveTaskStatus(taskId, s);
         }
+        // 清理动态延长计数 key，防堆积
+        try {
+            visibleTimeExtender.clear(taskId);
+        } catch (Exception ignored) {
+            // 清理失败不影响主流程
+        }
         // P1: 数据快照 — 保存生成时输入的完整 dataContext 用于审计和结果复现
         snapshotDataContext(taskId, ctx);
         // shortcut: audit 异步; 增强阶段快照 if 需细化各阶段耗时
@@ -674,15 +870,25 @@ public class ReportGenerationService {
             String html = ctx.html;
             String reportTitle = ctx.dataContext != null
                     ? String.valueOf(ctx.dataContext.getOrDefault("reportTitle", "")) : "";
+            // 真实计算耗时 = 完成时刻 - 起始时刻 - 仪式补齐等待；total_cost_ms = 完成时刻 - 起始时刻（含等待）
+            long finishMs = System.currentTimeMillis();
+            long realComputeMs = Math.max(0L, finishMs - ctx.computeStartMs - ctx.paddedMs);
+            long totalCostMs = Math.max(0L, finishMs - ctx.computeStartMs);
+            Long visibleTime = ctx.visibleTimeOriginal > 0 ? ctx.visibleTimeOriginal : null;
             String sql = """
                 INSERT INTO t_report_generation_log
                   (task_id, template_code, template_id, template_version, student_id, user_id,
-                   level, status, html_content, data_context_snapshot, report_title, created_at, updated_at)
-                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, ?, NOW(), NOW())
+                   level, status, html_content, data_context_snapshot, report_title,
+                   real_compute_ms, total_cost_ms, visible_time, created_at, updated_at)
+                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, ?, ?, ?, ?, NOW(), NOW())
                 ON DUPLICATE KEY UPDATE
+                  status = VALUES(status),
                   html_content = VALUES(html_content),
                   data_context_snapshot = VALUES(data_context_snapshot),
                   report_title = VALUES(report_title),
+                  real_compute_ms = VALUES(real_compute_ms),
+                  total_cost_ms = VALUES(total_cost_ms),
+                  visible_time = VALUES(visible_time),
                   updated_at = NOW()
                 """;
             long studentId = ctx.studentId;
@@ -692,9 +898,10 @@ public class ReportGenerationService {
                     ? ((Number) ctx.dataContext.getOrDefault("level", 1)).intValue() : 1;
             jdbcTemplate
                 .update(sql, taskId, ctx.template.getTemplateCode(),
-                    studentId, userId, level, html, snapshot, reportTitle);
-            log.info("[ReportGenerationService] taskId={} 数据快照已保存, html={} chars, data={} chars",
-                    taskId, html != null ? html.length() : 0, snapshot != null ? snapshot.length() : 0);
+                    studentId, userId, level, html, snapshot, reportTitle, realComputeMs, totalCostMs, visibleTime);
+            log.info("[ReportGenerationService] taskId={} 数据快照已保存, html={} chars, data={} chars, realComputeMs={}ms, totalCostMs={}ms",
+                    taskId, html != null ? html.length() : 0, snapshot != null ? snapshot.length() : 0,
+                    realComputeMs, totalCostMs);
         } catch (Exception e) {
             log.warn("[ReportGenerationService] taskId={} 数据快照保存失败(非致命): {}", taskId, e.getMessage());
         }
@@ -730,6 +937,14 @@ public class ReportGenerationService {
         String html;
         /** PDF URL */
         String pdfUrl;
+        /** 生成时间仪式感: 流水线起始时刻(ms)，真实计算耗时统计基准 */
+        long computeStartMs;
+        /** 生成时间仪式感: 各节拍点已补齐的等待总时长(ms)，统计真实计算耗时需剔除 */
+        long paddedMs;
+        /** 生成时间仪式感: 模拟总时长(ms)，0=未启用（本卡恒0，由后续配置层注入） */
+        long simulatedMs;
+        /** 生成时间仪式感: 参考可见时刻(epoch ms)，0=未启用；snapshot 落库用 */
+        long visibleTimeOriginal;
 
         GenContext(String taskId, Long studentId, Long userId) {
             this.taskId = taskId;
@@ -785,8 +1000,11 @@ public class ReportGenerationService {
             context.put("gkInfoId", request.getStudentId());
             log.warn("[ReportGenerationService] gkInfoId未提供, 降级使用studentId: {}", request.getStudentId());
         }
-        context.put("student", java.util.Collections.emptyMap());
-        context.put("scores", java.util.Collections.emptyList());
+        context.put("student", request.getStudent() != null ? request.getStudent() : java.util.Collections.emptyMap());
+        context.put("scores", request.getScores() != null ? request.getScores() : java.util.Collections.emptyList());
+        if (request.getSxpg() != null) {
+            context.put("sxpg", request.getSxpg());
+        }
         return context;
     }
 

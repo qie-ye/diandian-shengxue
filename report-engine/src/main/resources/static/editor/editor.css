@@ -763,6 +763,8 @@ body {
 }
 .btn-help:hover { background: #bae6fd !important; }
 .topbar-sep { width: 1px; height: 24px; background: var(--border); margin: 0 4px; align-self: center; }
+.user-info { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--text-light); white-space: nowrap; }
+.user-info i { font-size: 18px; color: var(--primary); }
 
 .help-panel {
     position: fixed;
@@ -1045,3 +1047,59 @@ body {
     background: #fffbeb;
 }
 .open-item-unpublish i { font-size: 16px; }
+
+/* 运营配置 - 多级可收起下拉 */
+.tpl-select { position: relative; }
+.tpl-trigger {
+    width: 100%; padding: 6px 28px 6px 10px; border: 1px solid #ddd; border-radius: 4px;
+    background: #fff; cursor: pointer; text-align: left; font-size: 13px; position: relative;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tpl-trigger::after {
+    content: '▾'; position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: #999;
+}
+.tpl-select.open .tpl-trigger::after { content: '▴'; }
+.tpl-dropdown {
+    position: absolute; left: 0; top: calc(100% + 4px); z-index: 1000; min-width: 260px;
+    max-height: 260px; overflow-y: auto; background: #fff; border: 1px solid #e0e0e0;
+    border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,0.12); display: none;
+}
+.tpl-select.open .tpl-dropdown { display: block; }
+.tpl-group-header {
+    padding: 8px 12px; font-weight: 600; font-size: 13px; color: #3D3D3D; cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center; background: #f7f7f7;
+    border-bottom: 1px solid #eee; user-select: none;
+}
+.tpl-group-header .tpl-arrow { transition: transform 0.2s; color: #999; font-size: 12px; }
+.tpl-group.collapsed .tpl-arrow { transform: rotate(-90deg); }
+.tpl-group.collapsed .tpl-group-body { display: none; }
+.tpl-group-body { }
+.tpl-item {
+    padding: 8px 12px 8px 24px; font-size: 13px; color: #333; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tpl-item:hover { background: #eef2ff; color: #4C6DE9; }
+.tpl-item.selected { background: #4C6DE9; color: #fff; }
+.tpl-item-code { font-weight: 600; }
+.tpl-item-name { color: #999; font-size: 12px; margin-left: 4px; }
+.tpl-item.selected .tpl-item-name { color: #dfe7ff; }
+
+/* 运营配置 - 模块分组 */
+.cfg-module { margin-bottom: 12px; border: 1px solid #e6e6e6; border-radius: 6px; }
+.cfg-module-head {
+    padding: 10px 14px; font-weight: 600; font-size: 13px; color: #3D3D3D; background: #f2f4fa;
+    cursor: pointer; display: flex; justify-content: space-between; align-items: center; user-select: none;
+    border-radius: 6px 6px 0 0;
+}
+.cfg-module-head .cfg-module-arrow { transition: transform 0.2s; color: #999; font-size: 12px; }
+.cfg-module.collapsed .cfg-module-arrow { transform: rotate(-90deg); }
+.cfg-module.collapsed .cfg-module-body { display: none; }
+.cfg-module-body { border-radius: 0 0 6px 6px; }
+.cfg-module-body table { width: 100%; border-collapse: collapse; }
+.cfg-module-body th, .cfg-module-body td { border-top: 1px solid #eee; padding: 6px 10px; text-align: left; font-size: 13px; }
+.cfg-module-body th { background: #fafafa; }
+.cfg-module-body td input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ddd; border-radius: 4px; }
+.cfg-module-body .btn-remove-row { background: none; border: 1px solid var(--danger, #e05252); color: var(--danger, #e05252); border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+
+/* 模块表头占整行时下拉框可能溢出，需允许容器内绝对定位下拉可见 */
+.cfg-module-body { overflow: visible; }
