@@ -86,6 +86,21 @@ public final class SxpgPromptCatalog {
 
     /** 获取 agentCode 对应的 system 提示词；未知 code 返回 null */
     public static String promptFor(String agentCode) {
-        return PROMPTS.get(agentCode);
+        String prompt = PROMPTS.get(agentCode);
+        if (prompt == null) return null;
+        return prompt + "\n\n" + GLOBAL_OUTPUT_CONSTRAINTS;
     }
+
+    /**
+     * 全局输出格式约束：追加到所有 Agent 的 system 提示词，统一规范输出。
+     */
+    public static final String GLOBAL_OUTPUT_CONSTRAINTS = """
+            全局输出硬性要求（必须严格遵守）：
+            1. 仅输出面向用户的中文报告正文，禁止输出任何内部字段名、字段标识、枚举值或拼音标注（如 cwbType、CHONG/WEN/BAO/NAN/YI、id 等）。
+            2. 禁止输出 markdown 语法残留：不要使用 **、#、##、- 列表符号、| 表格线、``` 代码块等 markdown 标记。
+            3. 禁止输出任何 JSON、键值对、调试信息或系统说明，也不要解释"我生成了什么"。
+            4. 用词规范，不得出现错别字；数字、专业术语使用规范中文表述。
+            5. 统一使用中文标点（逗号、句号、分号、引号用中文全角），避免中英文标点混用或引号混乱。
+            6. 段落结构清晰，逻辑通顺，面向家长/学生可读。
+            """;
 }

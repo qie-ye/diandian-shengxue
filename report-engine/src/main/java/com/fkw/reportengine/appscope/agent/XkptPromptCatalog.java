@@ -72,6 +72,8 @@ public final class XkptPromptCatalog {
 
     /** 获取 agentCode 对应的 system 提示词；未知 code 返回 null */
     public static String promptFor(String agentCode) {
-        return PROMPTS.get(agentCode);
+        String prompt = PROMPTS.get(agentCode);
+        if (prompt == null) return null;
+        return prompt + "\n\n" + SxpgPromptCatalog.GLOBAL_OUTPUT_CONSTRAINTS;
     }
 }
