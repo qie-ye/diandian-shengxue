@@ -135,6 +135,7 @@ public class ReportGenerationService {
      */
     public String submitGenerate(ReportUserController.GenerateRequest request) {
         validateSnapshotRequest(request);
+        validateSnapshotIntegrity(request);
 
         String idempotencyKey = buildIdempotencyKey(request);
 
@@ -162,16 +163,67 @@ public class ReportGenerationService {
     /**
      * 前端快照模式参数校验（fail-fast，不创建任务）。
      * <p>
-     * 仅当请求携带了前端快照数据（sxpg 或 scores 任一非空）时，要求 student 必传——基础数据缺失报告无从生成。
-     * 走 dataView 的旧模板（如 zhiyuan_*，不传这三字段）不受影响。
+     * 仅当请求携带了前端快照数据（sxpg / scores / xkpt / interest 任一非空）时，要求 student 必传——基础数据缺失报告无从生成。
+     * 走 dataView 的旧模板（如 zhiyuan_*，不传这些字段）不受影响。
      */
     private void validateSnapshotRequest(ReportUserController.GenerateRequest request) {
-        boolean snapshotMode = request.getSxpg() != null || request.getScores() != null;
+        boolean snapshotMode = request.getSxpg() != null || request.getScores() != null
+                || request.getXkpt() != null || request.getInterest() != null;
         if (!snapshotMode) {
             return;
         }
         if (request.getStudent() == null || request.getStudent().isEmpty()) {
             throw new ApiException(ErrorCode.PARAM_MISSING.getCode(), "缺少必填参数: student（前端快照模式必须携带学生档案）");
+        }
+    }
+
+    /**
+     * 信任边界校验（v1.3.1，低成本兜底）：请求体快照模式下数据客户端可控，
+     * 对关键数值字段做合理性校验，异常则拒绝并记 warn（不创建任务）。
+     * <p>
+     * 校验项：
+     * <ol>
+     *   <li>单科分数不超科目满分上限（默认 150）；</li>
+     *   <li>同场考试 student.totalScore 与 scores[].totalScore 不一致超阈值（默认 ±30）→ 拒绝。</li>
+     * </ol>
+     * 若 scores 为空或字段缺失则跳过（可选增强不阻塞）。
+     */
+    private void validateSnapshotIntegrity(ReportUserController.GenerateRequest request) {
+        if (request.getScores() == null || request.getScores().isEmpty()) {
+            return;
+        }
+        int subjectMax = 150;
+        int totalTolerance = 30;
+        Map<String, Object> student = request.getStudent();
+        for (Map<String, Object> exam : request.getScores()) {
+            Object totalScore = exam.get("totalScore");
+            // 1) 同场总分与 student.totalScore 一致性
+            if (student != null && totalScore instanceof Number st) {
+                Object stuTotal = student.get("totalScore");
+                if (stuTotal instanceof Number stu) {
+                    double diff = Math.abs(stu.doubleValue() - st.doubleValue());
+                    if (diff > totalTolerance) {
+                        log.warn("[ReportGenerationService] 快照数据不一致(totalScore差异超阈值): student={}, score={}, diff={}",
+                                stu, st, diff);
+                        throw new ApiException(ErrorCode.PARAM_INVALID.getCode(),
+                                "快照数据异常: 总分与成绩明细不一致（差异超过" + totalTolerance + "分）");
+                    }
+                }
+            }
+            // 2) 单科分数上限
+            Object subjList = exam.get("scores");
+            if (subjList instanceof List<?> items) {
+                for (Object item : items) {
+                    if (item instanceof Map<?, ?> m && m.get("score") instanceof Number sc) {
+                        if (sc.doubleValue() > subjectMax) {
+                            log.warn("[ReportGenerationService] 快照数据异常(单科超上限): score={}, subject={}",
+                                    sc, m.get("subjectName"));
+                            throw new ApiException(ErrorCode.PARAM_INVALID.getCode(),
+                                    "快照数据异常: 单科分数超出上限(" + subjectMax + "分)");
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -195,11 +247,44 @@ public class ReportGenerationService {
     }
 
     /**
-     * 构建幂等Key: templateCode:studentId:level
+     * 构建幂等Key: templateCode:studentId:level[:snapshotHash]
+     * <p>
+     * v1.3.1 核心链路改动：追加快照摘要（student/scores/xkpt/interest 稳定 JSON 的 SHA-256 前 12 位）。
+     * 用户修改成绩/测评后重提 → 快照 hash 变化 → 命中不同幂等 key → 生成新报告；
+     * 相同数据重提 → hash 相同 → 命中同一 key → 返回同一 taskId（不重复扣能量豆）。
+     * 不传快照的 dataView 旧模板（zhiyuan_*）hash 为空串，key 与原格式一致，幂等行为不变。
      */
     private String buildIdempotencyKey(ReportUserController.GenerateRequest request) {
-        return String.format("generate:%s:%d:%d",
+        String base = String.format("generate:%s:%d:%d",
                 request.getTemplateCode(), request.getStudentId(), request.getLevel());
+        String hash = snapshotHash(request);
+        return hash.isEmpty() ? base : base + ":" + hash;
+    }
+
+    /** 快照数据稳定摘要：仅序列化四个快照键，排除可变字段（reportTitle 等非数据源），SHA-256 前 12 位十六进制。 */
+    private String snapshotHash(ReportUserController.GenerateRequest request) {
+        try {
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("student", request.getStudent());
+            payload.put("scores", request.getScores());
+            payload.put("xkpt", request.getXkpt());
+            payload.put("interest", request.getInterest());
+            boolean any = request.getStudent() != null || request.getScores() != null
+                    || request.getXkpt() != null || request.getInterest() != null;
+            if (!any) {
+                return "";
+            }
+            String json = objectMapper.writeValueAsString(payload);
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 6; i++) {
+                sb.append(String.format("%02x", digest[i]));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 快照摘要计算失败(降级为不含摘要的幂等 key): {}", e.getMessage());
+            return "";
+        }
     }
 
     /**
@@ -781,7 +866,7 @@ public class ReportGenerationService {
         saveLocalFile(taskId, ctx.html, ".html", "HTML(BEFORE_AI)");
 
         return agentScopeBridge.executeAiReasoning(
-                request.getUserId(), ctx.template.getId(), ctx.template.getTemplateCode(),
+                taskId, request.getUserId(), ctx.template.getId(), ctx.template.getTemplateCode(),
                 request.getLevel(), request.getStudentId(), ctx.dataContext)
             .flatMap(aiContent -> {
                 if (aiContent == null || aiContent.isEmpty()) return Mono.just(false);
@@ -1004,6 +1089,12 @@ public class ReportGenerationService {
         context.put("scores", request.getScores() != null ? request.getScores() : java.util.Collections.emptyList());
         if (request.getSxpg() != null) {
             context.put("sxpg", request.getSxpg());
+        }
+        if (request.getXkpt() != null) {
+            context.put("xkpt", request.getXkpt());
+        }
+        if (request.getInterest() != null) {
+            context.put("interest", request.getInterest());
         }
         return context;
     }

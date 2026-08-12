@@ -66,6 +66,8 @@ public class ReportEngineClient {
                         put("student", req.getStudent());
                         put("sxpg", req.getSxpg());
                         put("scores", req.getScores());
+                        put("xkpt", req.getXkpt());
+                        put("interest", req.getInterest());
                     }})
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
@@ -205,6 +207,10 @@ public class ReportEngineClient {
         private Map<String, Object> sxpg;
         /** 成绩快照列表（前端传入，可选） */
         private List<Map<String, Object>> scores;
+        /** 选科沙盘预测结果快照（前端传入，可选） */
+        private Map<String, Object> xkpt;
+        /** 兴趣/职业/测评快照（前端传入，可选） */
+        private Map<String, Object> interest;
     }
 
     @Data

@@ -236,6 +236,10 @@ public class ReportUserController {
         private Map<String, Object> sxpg;
         /** 成绩快照列表（前端传入，含 examName/totalScore/scores[]各科） */
         private List<Map<String, Object>> scores;
+        /** 选科沙盘预测结果快照（前端传入，含 recommendedCombination/majorCoverage 等，无预测可不传） */
+        private Map<String, Object> xkpt;
+        /** 兴趣/职业/测评快照（前端传入，来自 gk_user_detail conditionData + 测一测表单，无可不传） */
+        private Map<String, Object> interest;
     }
 
     @Data

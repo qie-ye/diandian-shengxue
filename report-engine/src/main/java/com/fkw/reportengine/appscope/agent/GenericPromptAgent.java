@@ -30,7 +30,7 @@ public class GenericPromptAgent implements ReportAgent {
 
     /** 白名单：仅允许注入这些快照键 */
     private static final java.util.Set<String> WHITELIST_KEYS =
-            java.util.Set.of("student", "sxpg", "scores");
+            java.util.Set.of("student", "sxpg", "scores", "xkpt", "interest");
 
     /** 无定位数据时依赖 sxpg 的 Agent 输出该文案 */
     public static final String NO_POSITIONING_TEXT = "请先完成院校定位预测后再生成该板块内容。";
@@ -87,8 +87,15 @@ public class GenericPromptAgent implements ReportAgent {
 
     /**
      * 便捷：构造一个配置驱动的 GenericPromptAgent（agentCode 从提示词目录取）。
+     * <p>catalog 按 agentCode 前缀路由（配置数据，非业务分支）：sxpg_ → 升学评估、xkpt_ → 选科沙盘。
      */
     public static GenericPromptAgent of(String agentCode, ModelGateway gateway) {
-        return new GenericPromptAgent(agentCode, SxpgPromptCatalog.promptFor(agentCode), gateway);
+        String prompt;
+        if (agentCode != null && agentCode.startsWith("xkpt_")) {
+            prompt = XkptPromptCatalog.promptFor(agentCode);
+        } else {
+            prompt = SxpgPromptCatalog.promptFor(agentCode);
+        }
+        return new GenericPromptAgent(agentCode, prompt, gateway);
     }
 }

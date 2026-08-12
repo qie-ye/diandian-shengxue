@@ -105,13 +105,23 @@ public class AgentScopeBridge {
     public Mono<String> executeAiReasoning(
             Long userId, Long templateId, String templateCode,
             Integer level, Long studentId, Map<String, Object> dataContext) {
+        return executeAiReasoning(null, userId, templateId, templateCode, level, studentId, dataContext);
+    }
+
+    /**
+     * 执行 AI 推理（taskId 用于质量埋点 agent_execution_log 落库归因，TASK-205）。
+     * <p>taskId 由 ReportGenerationService 传入；旧重载（无 taskId）兼容外部调用。
+     */
+    public Mono<String> executeAiReasoning(
+            String taskId, Long userId, Long templateId, String templateCode,
+            Integer level, Long studentId, Map<String, Object> dataContext) {
 
         // 配置驱动：模板配了 agent_config 则走通用编排器（升学评估等新模板）
         AgentConfig agentCfg = (templateService != null && templateCode != null)
                 ? templateService.loadAgentConfig(templateCode) : null;
         if (agentCfg != null && !agentCfg.isEmpty() && genericOrchestrator != null) {
             ReportContext ctx = new ReportContext(userId, studentId, level, templateCode, dataContext);
-            return genericOrchestrator.analyze(ctx, agentCfg)
+            return genericOrchestrator.analyze(taskId, ctx, agentCfg)
                     .map(this::serializeAiResult)
                     .onErrorResume(e -> {
                         log.warn("[AgentScopeBridge] 配置化编排失败(降级为数据型报告): templateCode={}, error={}",
