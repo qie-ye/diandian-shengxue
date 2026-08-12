@@ -443,7 +443,11 @@ public class ZyDiagnosisOrchestrator {
         sb.append("4. noAdjustmentSelected: \"已勾选\"或\"未勾选\"开头，分析是否服从调剂及其退档风险\n");
         sb.append("5. majorFocused: \"聚焦\"或\"分散\"开头，分析专业方向是否聚焦、有无明确职业规划\n");
         sb.append("6. tooConcentratedRegion: \"分散\"或\"集中\"开头，分析志愿地域分布是否过度集中\n");
-        sb.append("每个字段的描述部分至少30字，给出具体分析和建议。");
+        sb.append("每个字段的描述部分至少30字，给出具体分析和建议。\n");
+        sb.append("\n## 输出硬性要求\n");
+        sb.append("1. 只输出诊断JSON，禁止输出任何内部字段名、枚举值或拼音（如 cwbType、CHONG/WEN/BAO/NAN/YI 等），冲稳保一律用中文\"冲/稳/保/难/易/新\"表述。\n");
+        sb.append("2. 禁止输出 markdown 残留（**、#、```、| 表格等）、JSON 之外的说明或调试信息。\n");
+        sb.append("3. 用词规范无错别字（注意\"易\"不要写成\"医\"），中文标点统一全角。\n");
         return sb.toString();
     }
 
@@ -520,6 +524,10 @@ public class ZyDiagnosisOrchestrator {
         sb.append("- 标记为 \"???请估算\" 的字段，必须用行业知识估算后替换（如 employmentRate: \"85%-92%\"，empGrowth: \"稳定增长5-8%\"）\n");
         sb.append("- 薪资(avgSalary/avgThreeSalary/avgFiveSalary)为 0 的字段，必须用估算值替换（如 avgSalary: 96000）\n");
         sb.append("- 严禁删除或遗漏任何专业条目\n");
+        sb.append("\n## 输出硬性要求\n");
+        sb.append("1. 只输出专业就业JSON，禁止输出任何内部字段名、枚举值或拼音标注。\n");
+        sb.append("2. 禁止输出 markdown 残留（**、#、```、| 表格等）、JSON 之外的说明或调试信息。\n");
+        sb.append("3. 用词规范无错别字，中文标点统一全角。\n");
         return sb.toString();
     }
 
@@ -539,7 +547,11 @@ public class ZyDiagnosisOrchestrator {
         sb.append("## 推荐专业列表\n```json\n").append(toJson(majors)).append("\n```\n");
         sb.append("\n## 考生条件数据(conditionData)\n```json\n")
           .append(toJson(conditionData != null ? conditionData : "数据缺失")).append("\n```\n");
-        sb.append("\n请生成专业深度解读JSON（严格格式: {\"majorInsights\": [{...}]}，禁止裸数组）。");
+        sb.append("\n请生成专业深度解读JSON（严格格式: {\"majorInsights\": [{...}]}，禁止裸数组）。\n");
+        sb.append("\n## 输出硬性要求\n");
+        sb.append("1. 只输出专业解读JSON，禁止输出任何内部字段名、枚举值或拼音标注。\n");
+        sb.append("2. 禁止输出 markdown 残留（**、#、```、| 表格等）、JSON 之外的说明或调试信息。\n");
+        sb.append("3. 用词规范无错别字，中文标点统一全角。\n");
         return sb.toString();
     }
 
@@ -569,7 +581,11 @@ public class ZyDiagnosisOrchestrator {
         } else {
             sb.append("\n## 注意\n合理性结论缺失，总结中不得断言填报合理性。\n");
         }
-        sb.append("\n请生成推荐与总结JSON。必要时使用 query_university_info 查询院校录取位次。");
+        sb.append("\n请生成推荐与总结JSON。必要时使用 query_university_info 查询院校录取位次。\n");
+        sb.append("\n## 输出硬性要求\n");
+        sb.append("1. 只输出推荐与总结JSON，禁止输出任何内部字段名、枚举值或拼音（如 cwbType、CHONG/WEN/BAO/NAN/YI 等），冲稳保一律用中文\"冲/稳/保/难/易/新\"表述。\n");
+        sb.append("2. 禁止输出 markdown 残留（**、#、```、| 表格等）、JSON 之外的说明或调试信息。\n");
+        sb.append("3. 用词规范无错别字（注意\"易\"不要写成\"医\"），中文标点统一全角。\n");
         return sb.toString();
     }
 
@@ -584,11 +600,27 @@ public class ZyDiagnosisOrchestrator {
             sb.append(i + 1).append("|")
               .append(uniName != null ? uniName : "").append("|")
               .append(a.getOrDefault("universityCode","")).append("|")
-              .append(a.getOrDefault("cwbType","")).append("|")
+              .append(cwbLabel(String.valueOf(a.getOrDefault("cwbType","")))).append("|")
               .append(majorName != null ? majorName : "").append("|")
               .append(a.getOrDefault("isAdjust","")).append("\n");
         }
         return sb.toString();
+    }
+
+    /**
+     * 将 cwbType 内部枚举值转为中文标签，避免拼音（CHONG/WEN/BAO）泄露给 AI 或展示给用户
+     */
+    private static String cwbLabel(String code) {
+        if (code == null) return "";
+        return switch (code.trim().toUpperCase()) {
+            case "CHONG" -> "冲";
+            case "WEN" -> "稳";
+            case "BAO" -> "保";
+            case "NAN" -> "难";
+            case "YI" -> "易";
+            case "NEW" -> "新";
+            default -> code;
+        };
     }
 
     private static final Map<String, String> RATIONALITY_KEY_MAP = Map.ofEntries(
