@@ -42,6 +42,11 @@ public class ReportWxController {
         engineReq.setStudent(req.getStudent());
         engineReq.setSxpg(req.getSxpg());
         engineReq.setScores(req.getScores());
+        engineReq.setXkpt(req.getXkpt());
+        engineReq.setInterest(req.getInterest());
+        engineReq.setDysx(req.getDysx());
+        engineReq.setProfile(req.getProfile());
+        engineReq.setXqzd(req.getXqzd());
         return reportEngineClient.submitGenerate(engineReq);
     }
 
@@ -140,6 +145,16 @@ public class ReportWxController {
         private Map<String, Object> sxpg;
         /** 成绩快照列表（前端传入，可选） */
         private List<Map<String, Object>> scores;
+        /** 选科沙盘预测结果快照（前端传入，可选） */
+        private Map<String, Object> xkpt;
+        /** 兴趣/职业/测评快照（前端传入，可选） */
+        private Map<String, Object> interest;
+        /** 多元升学预测结果快照（前端传入，可选） */
+        private Map<String, Object> dysx;
+        /** 多元升学个人画像快照（前端传入，可选） */
+        private Map<String, Object> profile;
+        /** 学情诊断预测结果快照（前端传入，未做诊断可不传） */
+        private Map<String, Object> xqzd;
     }
 
     @Data

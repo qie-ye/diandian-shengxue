@@ -30,7 +30,7 @@ public class GenericPromptAgent implements ReportAgent {
 
     /** 白名单：仅允许注入这些快照键 */
     private static final java.util.Set<String> WHITELIST_KEYS =
-            java.util.Set.of("student", "sxpg", "scores", "xkpt", "interest");
+            java.util.Set.of("student", "sxpg", "scores", "xkpt", "interest", "dysx", "profile", "xqzd");
 
     /** 无定位数据时依赖 sxpg 的 Agent 输出该文案 */
     public static final String NO_POSITIONING_TEXT = "请先完成院校定位预测后再生成该板块内容。";

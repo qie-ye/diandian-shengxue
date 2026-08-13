@@ -240,6 +240,12 @@ public class ReportUserController {
         private Map<String, Object> xkpt;
         /** 兴趣/职业/测评快照（前端传入，来自 gk_user_detail conditionData + 测一测表单，无可不传） */
         private Map<String, Object> interest;
+        /** 多元升学预测结果快照（前端传入，含 recommendedPathway/matchDegree 等，无预测可不传） */
+        private Map<String, Object> dysx;
+        /** 多元升学个人画像快照（前端传入，来自 gk_user_detail conditionData，无可不传） */
+        private Map<String, Object> profile;
+        /** 学情诊断预测结果快照（前端传入，含 advantagedSubjects/beatPeerPercent/assessedAt 等，未做诊断可不传） */
+        private Map<String, Object> xqzd;
     }
 
     @Data

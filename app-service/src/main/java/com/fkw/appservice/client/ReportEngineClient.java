@@ -68,6 +68,9 @@ public class ReportEngineClient {
                         put("scores", req.getScores());
                         put("xkpt", req.getXkpt());
                         put("interest", req.getInterest());
+                        put("dysx", req.getDysx());
+                        put("profile", req.getProfile());
+                        put("xqzd", req.getXqzd());
                     }})
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
@@ -211,6 +214,12 @@ public class ReportEngineClient {
         private Map<String, Object> xkpt;
         /** 兴趣/职业/测评快照（前端传入，可选） */
         private Map<String, Object> interest;
+        /** 多元升学预测结果快照（前端传入，可选） */
+        private Map<String, Object> dysx;
+        /** 多元升学个人画像快照（前端传入，可选） */
+        private Map<String, Object> profile;
+        /** 学情诊断预测结果快照（前端传入，可选） */
+        private Map<String, Object> xqzd;
     }
 
     @Data

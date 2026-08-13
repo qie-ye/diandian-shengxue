@@ -168,7 +168,9 @@ public class ReportGenerationService {
      */
     private void validateSnapshotRequest(ReportUserController.GenerateRequest request) {
         boolean snapshotMode = request.getSxpg() != null || request.getScores() != null
-                || request.getXkpt() != null || request.getInterest() != null;
+                || request.getXkpt() != null || request.getInterest() != null
+                || request.getDysx() != null || request.getProfile() != null
+                || request.getXqzd() != null;
         if (!snapshotMode) {
             return;
         }
@@ -261,7 +263,7 @@ public class ReportGenerationService {
         return hash.isEmpty() ? base : base + ":" + hash;
     }
 
-    /** 快照数据稳定摘要：仅序列化四个快照键，排除可变字段（reportTitle 等非数据源），SHA-256 前 12 位十六进制。 */
+    /** 快照数据稳定摘要：仅序列化快照键，排除可变字段（reportTitle 等非数据源），SHA-256 前 12 位十六进制。 */
     private String snapshotHash(ReportUserController.GenerateRequest request) {
         try {
             Map<String, Object> payload = new java.util.LinkedHashMap<>();
@@ -269,8 +271,13 @@ public class ReportGenerationService {
             payload.put("scores", request.getScores());
             payload.put("xkpt", request.getXkpt());
             payload.put("interest", request.getInterest());
+            payload.put("dysx", request.getDysx());
+            payload.put("profile", request.getProfile());
+            payload.put("xqzd", request.getXqzd());
             boolean any = request.getStudent() != null || request.getScores() != null
-                    || request.getXkpt() != null || request.getInterest() != null;
+                    || request.getXkpt() != null || request.getInterest() != null
+                    || request.getDysx() != null || request.getProfile() != null
+                    || request.getXqzd() != null;
             if (!any) {
                 return "";
             }
@@ -1095,6 +1102,15 @@ public class ReportGenerationService {
         }
         if (request.getInterest() != null) {
             context.put("interest", request.getInterest());
+        }
+        if (request.getDysx() != null) {
+            context.put("dysx", request.getDysx());
+        }
+        if (request.getProfile() != null) {
+            context.put("profile", request.getProfile());
+        }
+        if (request.getXqzd() != null) {
+            context.put("xqzd", request.getXqzd());
         }
         return context;
     }
