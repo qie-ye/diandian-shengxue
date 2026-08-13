@@ -120,6 +120,17 @@ public class AgentScopeBridge {
         AgentConfig agentCfg = (templateService != null && templateCode != null)
                 ? templateService.loadAgentConfig(templateCode) : null;
         if (agentCfg != null && !agentCfg.isEmpty() && genericOrchestrator != null) {
+            // orchestrator 字段参与运行时决策：当前仅支持 generic_parallel，未知编排器名告警并回退旧逻辑
+            String orch = agentCfg.getOrchestrator();
+            if (orch == null || orch.isBlank()) {
+                orch = "generic_parallel";
+            }
+            if (!"generic_parallel".equalsIgnoreCase(orch)) {
+                log.warn("[AgentScopeBridge] 未知编排器 orchestrator={}（模板 {}），当前仅支持 generic_parallel，回退旧链路",
+                        orch, templateCode);
+                return generateSectionContent("ai_analysis", userId, studentId, dataContext,
+                        (String) dataContext.getOrDefault("province", null));
+            }
             ReportContext ctx = new ReportContext(userId, studentId, level, templateCode, dataContext);
             return genericOrchestrator.analyze(taskId, ctx, agentCfg)
                     .map(this::serializeAiResult)

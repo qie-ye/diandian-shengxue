@@ -83,6 +83,14 @@ public final class DysxPromptCatalog {
 
     /** 获取 agentCode 对应的 system 提示词；未知 code 返回 null */
     public static String promptFor(String agentCode) {
-        return PROMPTS.get(agentCode);
+        String prompt = PROMPTS.get(agentCode);
+        if (prompt == null) return null;
+        return prompt + "\n\n" + GLOBAL_OUTPUT_CONSTRAINTS;
     }
+
+    /**
+     * 全局输出格式约束：追加到所有 Agent 的 system 提示词，统一规范输出。
+     * 复用 SxpgPromptCatalog 的全局约束，保证多业务线 Agent 输出口径一致。
+     */
+    public static final String GLOBAL_OUTPUT_CONSTRAINTS = SxpgPromptCatalog.GLOBAL_OUTPUT_CONSTRAINTS;
 }
