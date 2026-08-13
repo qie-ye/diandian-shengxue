@@ -654,8 +654,10 @@ public class ReportGenerationService {
     public List<ReportUserController.ReportSummary> listReports(Long studentId, String moduleCode) {
         if (generationLogRepository == null) return new ArrayList<>();
         try {
-            List<ReportGenerationLog> logs = generationLogRepository
-                .findByStudentIdOrderByCreatedAtDesc(studentId);
+            // 列表投影查询：不加载 html_content / data_context_snapshot 两个 LONGTEXT 大字段，
+            // 避免远程 DB 大字段全量传输导致列表接口超时（历史记录多时 230 条 x 大字段 = 20s+）。
+            List<ReportGenerationLogRepository.GenerationLogSummary> logs = generationLogRepository
+                .findSummaryByStudentIdOrderByCreatedAtDesc(studentId);
             return logs.stream().map(log -> {
                 ReportUserController.ReportSummary s = new ReportUserController.ReportSummary();
                 s.setTaskId(log.getTaskId());
