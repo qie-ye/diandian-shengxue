@@ -1,0 +1,125 @@
+import type { RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory } from 'vue-router'
+import { getToken } from '@/api/http'
+import { useAuthStore } from '@/stores/auth'
+
+/**
+ * 路由表 = 导航唯一数据源（设计 v1.3 §三.3 红线 2）。
+ *
+ * sidebar / 面包屑 / 页标题一律从 meta 派生，禁止第二份菜单配置。
+ * meta.group: 左侧分组；meta.title: 显示名；meta.nav: 是否进导航。
+ * 新视图 = 路由表一项 + 一个目录（红线 1），禁 if-else。
+ */
+
+export const GROUPS: Record<string, { label: string; icon?: string }> = {
+  prod: { label: '生产对象', icon: 'Box' },
+  ops: { label: '运营配置', icon: 'Setting' },
+  observe: { label: '观测', icon: 'DataLine' },
+  tools: { label: '工具', icon: 'Tools' },
+  system: { label: '系统管理', icon: 'Lock' },
+}
+
+export const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    redirect: '/template',
+  },
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('@/views/LoginView.vue'),
+    meta: { title: '登录' },
+  },
+  {
+    path: '/template',
+    name: 'template',
+    component: () => import('@/views/TemplateListView.vue'),
+    meta: { title: '模板管理', group: 'prod', nav: true },
+  },
+  {
+    path: '/template/:templateCode/edit',
+    name: 'template-edit',
+    component: () => import('@/views/TemplateEditorView.vue'),
+    meta: { title: '模板编辑', group: 'prod', nav: false },
+  },
+  {
+    path: '/prompt',
+    name: 'prompt',
+    component: () => import('@/views/PromptListView.vue'),
+    meta: { title: '提示词管理', group: 'prod', nav: true },
+  },
+  {
+    path: '/prompt/:agentCode/edit',
+    name: 'prompt-edit',
+    component: () => import('@/views/PromptManageView.vue'),
+    meta: { title: '提示词编辑', group: 'prod', nav: false },
+  },
+  {
+    path: '/route',
+    name: 'route',
+    component: () => import('@/views/RouteConfigView.vue'),
+    meta: { title: '切流配置', group: 'ops', nav: true },
+  },
+  {
+    path: '/config',
+    name: 'config',
+    component: () => import('@/views/ConfigView.vue'),
+    meta: { title: '运营配置', group: 'ops', nav: true },
+  },
+  {
+    path: '/dashboard',
+    name: 'dashboard',
+    component: () => import('@/views/DashboardView.vue'),
+    meta: { title: '运营看板', group: 'observe', nav: true },
+  },
+  {
+    path: '/logs',
+    name: 'logs',
+    component: () => import('@/views/LogsView.vue'),
+    meta: { title: '操作日志', group: 'observe', nav: true },
+  },
+  {
+    path: '/playground',
+    name: 'playground',
+    component: () => import('@/views/PlaygroundView.vue'),
+    meta: { title: '试渲染', group: 'tools', nav: true },
+  },
+  {
+    path: '/users',
+    name: 'users',
+    component: () => import('@/views/UsersView.vue'),
+    meta: { title: '用户管理', group: 'system', nav: true },
+  },
+  {
+    path: '/permission',
+    name: 'permission',
+    component: () => import('@/views/PermissionView.vue'),
+    meta: { title: '权限配置', group: 'system', nav: true },
+  },
+]
+
+/** 导航项 = 有 nav:true 的路由 */
+export function navRoutes(): RouteRecordRaw[] {
+  return routes.filter((r) => r.meta?.nav)
+}
+
+const router = createRouter({
+  history: createWebHistory('/admin/'),
+  routes,
+})
+
+// 全局守卫：除 /login 外均需登录；登录后加载角色权限（按钮级权限用）
+router.beforeEach(async (to) => {
+  if (to.name !== 'login' && !getToken()) {
+    return { name: 'login' }
+  }
+  if (to.name !== 'login' && getToken()) {
+    const auth = useAuthStore()
+    if (!auth.role) {
+      await auth.loadPermissions()
+    }
+  }
+  return true
+})
+
+export default router
