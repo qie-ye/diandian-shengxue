@@ -262,8 +262,7 @@ class ZyDiagnosisOrchestratorTest {
     // ============ 事实校验: 推荐院校不在志愿表 ============
 
     @Test
-    void shouldFallbackWhenRecommendedUniversityNotInAspirationList() {
-        // 先验证序列化/反序列化是否正确
+    void recommendedNotInList_DropsOnlyThatEntry_KeepsConclusion() {
         ZyRecommendOutput badRec = new ZyRecommendOutput(
             List.of(),
             new ZyRecommendOutput.RecommendedVolunteer("999", "北京大学", "计算机", 0.8, "评论"),
@@ -272,14 +271,6 @@ class ZyDiagnosisOrchestratorTest {
             null, List.of(), List.of()
         );
 
-        try {
-            String json = objectMapper.writeValueAsString(badRec);
-            ZyRecommendOutput parsed = objectMapper.readValue(json, ZyRecommendOutput.class);
-            System.out.println("序列化后 universityName: " + parsed.recommendedVolunteer().universityName());
-        } catch (Exception e) {
-            System.err.println("序列化失败: " + e.getMessage());
-        }
-
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithOutput(badRec)).when(agentBuilder).buildZyRecommend(any());
 
@@ -287,9 +278,115 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
-        // 推荐院校"北京大学"不在志愿表 → 事实校验触发降级
+        // 推荐院校"北京大学"不在志愿表 → 仅丢弃该推荐，conclusionAdvice 保留，meta 仍 OK（局部降级，不连坐）
+        assertEquals("OK", getMeta(ai, "recommend"));
+        assertEquals(Collections.emptyMap(), ai.get("recommendedVolunteer"));
+        assertTrue(ai.containsKey("conclusionAdvice"));
+        assertFalse(ai.containsKey("recommendationSet"));
+    }
+
+    @Test
+    void recommend_PartialSet_KeepsValidEntries() {
+        ZyRecommendOutput rec = new ZyRecommendOutput(
+            List.of(),
+            new ZyRecommendOutput.RecommendedVolunteer("201", "深圳大学", "计算机科学与技术", 0.72, "性价比高"),
+            new ZyRecommendOutput.RecommendationSet(
+                new ZyRecommendOutput.RecommendedVolunteer("201", "深圳大学", "计算机科学与技术", 0.72, "稳"),
+                new ZyRecommendOutput.RecommendedVolunteer("999", "北京大学", "计算机", 0.5, "冲"),
+                null),
+            new ZyRecommendOutput.ConclusionAdvice("填报策略合理", "保持梯度"),
+            null, List.of(), List.of()
+        );
+
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(rec)).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "recommend"));
+        Map<?, ?> set = (Map<?, ?>) ai.get("recommendationSet");
+        assertNotNull(set);
+        assertTrue(set.containsKey("rush"), "深圳大学 合法应保留");
+        assertFalse(set.containsKey("steady"), "北京大学 非法应剔除");
+        assertFalse(set.containsKey("safety"), "null 条目应跳过");
+    }
+
+    @Test
+    void recommend_EmptyOutput_FallsBack() {
+        // 空总结 + 无任何推荐 → 不再"假 OK"渲染空卡片，应整体 FALLBACK 走 fallback-card
+        ZyRecommendOutput empty = new ZyRecommendOutput(
+            List.of(), null, null,
+            new ZyRecommendOutput.ConclusionAdvice("", null),
+            null, List.of(), List.of()
+        );
+
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(empty)).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
         assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        assertFalse(ai.containsKey("conclusionAdvice"), "空总结不应写入，避免空卡片");
         assertTrue(ai.containsKey("fallback"));
+    }
+
+    // ============ 卡片5 专业解读契约（V38 新 key） ============
+
+    @Test
+    void majorInsight_WritesBothV38NewAndLegacyKeys() {
+        ZyMajorInsightOutput out = new ZyMajorInsightOutput(List.of(
+            new ZyMajorInsightOutput.MajorInsight("软件工程", "无色盲色弱门槛", "选科衔接良好", "本科即可就业", "匹配度高")));
+        doReturn(mockAgentWithOutput(out)).when(agentBuilder).buildZyMajorInsight();
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        Map<String, Object> ctx = buildDataContext();
+        ctx.put("recommendMajors", Map.of("majors", List.of(Map.of("majorName", "软件工程"))));
+
+        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "majorInsight"));
+        List<?> insights = (List<?>) ai.get("majorInsights");
+        assertNotNull(insights);
+        assertFalse(insights.isEmpty());
+        Map<?, ?> m = (Map<?, ?>) insights.get(0);
+        assertEquals("软件工程", m.get("majorName"));
+        // V38 新 key 必须写入（新模板渲染依据）
+        assertTrue(m.containsKey("thresholdText"));
+        assertTrue(m.containsKey("subjectBridgeText"));
+        assertTrue(m.containsKey("careerPathText"));
+        assertTrue(m.containsKey("riskCheckText"));
+        assertEquals("无色盲色弱门槛", m.get("thresholdText"));
+        // 旧 key 兼容写入（线上库若 V38 未生效仍可渲染，契约不回归）
+        assertTrue(m.containsKey("visionText"));
+        assertTrue(m.containsKey("bodyText"));
+        assertTrue(m.containsKey("intentText"));
+        assertTrue(m.containsKey("evalText"));
+        assertEquals("无色盲色弱门槛", m.get("visionText"));
+    }
+
+    @Test
+    void majorInsight_AllFieldsNull_FallsBack() {
+        // 模型返回 4 维度全空 → 无实质内容，应降级而非"假 OK"
+        ZyMajorInsightOutput out = new ZyMajorInsightOutput(List.of(
+            new ZyMajorInsightOutput.MajorInsight("软件工程", null, null, null, null)));
+        doReturn(mockAgentWithOutput(out)).when(agentBuilder).buildZyMajorInsight();
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        Map<String, Object> ctx = buildDataContext();
+        ctx.put("recommendMajors", Map.of("majors", List.of(Map.of("majorName", "软件工程"))));
+
+        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("FALLBACK", getMeta(ai, "majorInsight"));
+        assertFalse(ai.containsKey("majorInsights"));
     }
 
     // ============ 辅助方法 ============

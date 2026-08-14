@@ -3,7 +3,9 @@ package com.fkw.reportengine.service;
 import com.fkw.common.ErrorCode;
 import com.fkw.common.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fkw.reportengine.appscope.agent.AgentConfig;
 import com.fkw.reportengine.appscope.bridge.AgentScopeBridge;
+import com.fkw.reportengine.appscope.orchestrator.GenericAgentOrchestrator;
 import com.fkw.reportengine.audit.ReportAuditService;
 import com.fkw.reportengine.client.EnergyBeanClient;
 import org.redisson.api.RLock;
@@ -415,14 +417,86 @@ public class ReportGenerationService {
     }
 
     /**
-     * 查询任务状态
+     * 查询任务状态（健壮性增强：内存/Redis 缺失时从 DB 恢复）
+     * <p>
+     * 引擎重启后内存态丢失：已完成任务从 DB 恢复为 SUCCESS（报告可继续打开，html 走 /html 的 DB 兜底）；
+     * 生成中任务（孤儿）标记为 FAILED 并提示重新生成，避免前端永久"生成中"/"任务不存在"。
      */
     public ReportUserController.TaskStatus queryStatus(String taskId) {
         ReportUserController.TaskStatus status = getTaskStatus(taskId);
         if (status == null) {
-            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "任务不存在: " + taskId);
+            status = recoverFromDb(taskId);
+            if (status == null) {
+                throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "任务不存在: " + taskId);
+            }
+            try {
+                saveTaskStatus(taskId, status);
+            } catch (Exception e) {
+                log.warn("[ReportGenerationService] 恢复状态写缓存失败(非致命): taskId={}", taskId);
+            }
         }
         return applyDisplay(status, taskId);
+    }
+
+    /**
+     * 状态 DB 恢复兜底（引擎重启后内存态丢失）。
+     * SUCCESS → 恢复为可打开；PENDING/GENERATING → 孤儿，DB 标记 FAILED 并提示重生成；其余原样。
+     * 无 DB 行 → 返回 null（调用方抛"任务不存在"）。
+     */
+    private ReportUserController.TaskStatus recoverFromDb(String taskId) {
+        if (generationLogRepository == null) {
+            return null;
+        }
+        try {
+            java.util.Optional<ReportGenerationLog> opt = generationLogRepository.findByTaskId(taskId);
+            if (opt.isEmpty()) {
+                return null;
+            }
+            ReportGenerationLog log = opt.get();
+            ReportUserController.TaskStatus st = new ReportUserController.TaskStatus();
+            st.setTaskId(taskId);
+            st.setPdfUrl(log.getPdfUrl());
+            st.setCreateTime(log.getCreatedAt() != null ? toEpochMs(log.getCreatedAt()) : null);
+            if (log.getStatus() == ReportGenerationLog.GenerationStatus.SUCCESS) {
+                st.setStatus("SUCCESS");
+                st.setProgressPercent(100);
+                st.setVisibleStatus("yes");
+            } else if (log.getStatus() == ReportGenerationLog.GenerationStatus.PENDING
+                    || log.getStatus() == ReportGenerationLog.GenerationStatus.GENERATING) {
+                // 引擎重启中断的孤儿任务：DB 标记 FAILED + 返回中断提示
+                markOrphanFailed(taskId);
+                st.setStatus("FAILED");
+                st.setProgressPercent(100);
+                st.setVisibleStatus("no");
+                st.setErrorMsg("任务中断（引擎重启），请重新生成");
+            } else {
+                st.setStatus(log.getStatus() != null ? log.getStatus().name() : "FAILED");
+                st.setProgressPercent(log.getStatus() == ReportGenerationLog.GenerationStatus.FAILED ? 100 : 0);
+                st.setVisibleStatus("no");
+            }
+            return st;
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 状态DB恢复失败: taskId={}, error={}", taskId, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 孤儿 PENDING/GENERATING 标记为 FAILED（引擎重启中断），避免前端永久"生成中" */
+    private void markOrphanFailed(String taskId) {
+        if (jdbcTemplate == null) {
+            return;
+        }
+        try {
+            int rows = jdbcTemplate.update(
+                    "UPDATE t_report_generation_log SET status=?, error_msg=?, completed_at=NOW(), updated_at=NOW() "
+                            + "WHERE task_id=? AND status IN ('PENDING','GENERATING')",
+                    "FAILED", "任务中断（引擎重启），请重新生成", taskId);
+            if (rows > 0) {
+                log.info("[ReportGenerationService] 孤儿任务标记 FAILED: taskId={}", taskId);
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 孤儿任务标记失败(非致命): taskId={}, error={}", taskId, e.getMessage());
+        }
     }
 
     /**
@@ -568,6 +642,10 @@ public class ReportGenerationService {
      */
     public byte[] getPdfBytes(String taskId) {
         ReportUserController.TaskStatus status = getTaskStatus(taskId);
+        if (status == null) {
+            // 引擎重启兜底：从 DB 恢复（SUCCESS 恢复后 PDF 可下载；孤儿返回 FAILED → PDF 未生成）
+            status = recoverFromDb(taskId);
+        }
         if (status == null) {
             throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(),
                 "任务不存在: " + taskId);
@@ -812,9 +890,9 @@ public class ReportGenerationService {
                 updateProgress(taskId, "GENERATING", 50);
             })
             .flatMap(h -> pace(ctx, 0.50, h))
-            // AI推理 — AgentScope (50s Agent + 10s 余量)
+            // AI推理 — AgentScope (50s Agent + 10s 余量；含兜底重试时按 retryTimes 顺延，防重试被外层超时误杀)
             .flatMap(h -> callAiIfNeeded(taskId, ctx, request)
-                .timeout(Duration.ofSeconds(60))
+                .timeout(Duration.ofSeconds(aiPhaseTimeoutSeconds(ctx.template)))
                 .onErrorResume(e -> {
                     log.warn("[ReportGenerationService] taskId={} AI超时/失败(已降级): {}", taskId, e.getMessage());
                     return Mono.just(false);
@@ -857,6 +935,25 @@ public class ReportGenerationService {
     }
 
     /**
+     * AI推理阶段超时（秒）：基线 60s + 每轮兜底重试追加 60s。
+     * 重试只重跑失败板块，但外层 .timeout 需覆盖全部轮次，否则兜底重试会被外层超时误杀，
+     * 直接回退成"无 AI 内容"（比降级占位更差）。
+     */
+    private long aiPhaseTimeoutSeconds(ReportTemplate template) {
+        if (template == null || templateService == null) {
+            return 60L;
+        }
+        try {
+            AgentConfig agentCfg = templateService.loadAgentConfig(template.getTemplateCode());
+            int retryTimes = agentCfg != null ? Math.max(0, agentCfg.getRetryTimes()) : 0;
+            return 60L + retryTimes * 60L;
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] AI阶段超时计算失败(降级 60s): {}", e.getMessage());
+            return 60L;
+        }
+    }
+
+    /**
      * AI推理阶段 — 仅在灰度命中时执行
      */
     private Mono<Boolean> callAiIfNeeded(String taskId, GenContext ctx, ReportUserController.GenerateRequest request) {
@@ -885,6 +982,20 @@ public class ReportGenerationService {
                 // 解析AI JSON → 注入为结构化Map（FreeMarker可访问子字段）
                 Map<String, Object> aiData = parseAiJson(validated);
                 ctx.dataContext.put("ai", aiData);
+
+                // 展示前自查：重试后仍缺失/降级的板块 → 记日志（模板按 fallback 显示占位，不阻断完整报告）
+                try {
+                    AgentConfig agentCfg = templateService.loadAgentConfig(ctx.template.getTemplateCode());
+                    Set<String> stillMissing = GenericAgentOrchestrator.collectMissingKeys(aiData, agentCfg);
+                    if (!stillMissing.isEmpty()) {
+                        log.warn("[ReportGenerationService] taskId={} 展示前自查: 内容仍缺失/降级(重试已尽力)={}, 报告将显示降级占位",
+                                taskId, stillMissing);
+                    } else {
+                        log.info("[ReportGenerationService] taskId={} 展示前自查通过: AI板块内容完整", taskId);
+                    }
+                } catch (Exception e) {
+                    log.warn("[ReportGenerationService] taskId={} 展示前自查执行失败(非致命): {}", taskId, e.getMessage());
+                }
 
                 try {
                     String newHtml = renderHtml(ctx.template, ctx.dataContext);

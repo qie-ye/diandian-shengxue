@@ -154,10 +154,18 @@ public class ZyDiagnosisOrchestrator {
                 List<Map<String, Object>> insights = new ArrayList<>();
                 if (out.majorInsights() != null) {
                     for (ZyMajorInsightOutput.MajorInsight mi : out.majorInsights()) {
+                        // 过滤：4 维度至少一项有内容才保留（防空板块伪装 OK）
+                        if (!hasAnyInsightText(mi)) continue;
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("majorName", mi.majorName());
-                        // record 字段已升级为 threshold/subjectBridge/careerPath/riskCheck（工作区存量改动），
-                        // 输出 map key 保持模板兼容的 visionText/bodyText/intentText/evalText
+                        // 契约兼容双写：
+                        //  - 新 key（thresholdText/subjectBridgeText/careerPathText/riskCheckText）：V38 模板 + 管理端预览
+                        //  - 旧 key（visionText/bodyText/intentText/evalText）：V38 迁移因 CRLF/LF 行尾差异在线上可能未生效，
+                        //    线上库模板仍是旧 key 时也能正常渲染。二者都写，任一版本模板均可显示卡片5。
+                        m.put("thresholdText", escapeXml(mi.thresholdText()));
+                        m.put("subjectBridgeText", escapeXml(mi.subjectBridgeText()));
+                        m.put("careerPathText", escapeXml(mi.careerPathText()));
+                        m.put("riskCheckText", escapeXml(mi.riskCheckText()));
                         m.put("visionText", escapeXml(mi.thresholdText()));
                         m.put("bodyText", escapeXml(mi.subjectBridgeText()));
                         m.put("intentText", escapeXml(mi.careerPathText()));
@@ -165,11 +173,12 @@ public class ZyDiagnosisOrchestrator {
                         insights.add(m);
                     }
                 }
-                if (!insights.isEmpty()) {
-                    ai.put("majorInsights", insights);
+                if (insights.isEmpty()) {
+                    throw new IllegalStateException("专业解读无实质产出(空/字段全空)");
                 }
+                ai.put("majorInsights", insights);
                 meta.put("majorInsight", "OK");
-                log.info("[ZyDiagnosis] 2b专业解读完成");
+                log.info("[ZyDiagnosis] 2b专业解读完成: {} 个专业", insights.size());
             } catch (Exception e) {
                 log.warn("[ZyDiagnosis] 2b专业解读降级: {}", e.getMessage(), e);
                 meta.put("majorInsight", "FALLBACK");
@@ -184,29 +193,50 @@ public class ZyDiagnosisOrchestrator {
                 String prompt = buildRecommendPrompt(dataContext, aspList, ai, meta);
                 Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r3");
                 ZyRecommendOutput out = parseOutput(result, ZyRecommendOutput.class);
-                if (!validateRecommendation(out.recommendedVolunteer(), aspList)) {
-                    throw new RuntimeException("推荐院校不在志愿表中");
+
+                // admissionTrendList: 独立产出，无校验依赖
+                ai.put("admissionTrendList", out.admissionTrendList() != null
+                        ? out.admissionTrendList() : java.util.Collections.emptyList());
+
+                // recommendedVolunteer: 不在志愿表则仅丢弃该推荐，不连坐整体作废
+                ZyRecommendOutput.RecommendedVolunteer rv = out.recommendedVolunteer();
+                boolean rvValid = isValidRec(rv, aspList);
+                ai.put("recommendedVolunteer", rvValid
+                        ? toVolunteerMap(rv) : java.util.Collections.emptyMap());
+                if (rv != null && !rvValid) {
+                    log.warn("[ZyDiagnosis] 推荐院校不在志愿表，已丢弃: {}", rv.universityName());
                 }
+
+                // recommendationSet: rush/steady/safety 逐个校验，非法条目剔除、合法保留
+                Map<String, Object> recSet = new LinkedHashMap<>();
                 if (out.recommendationSet() != null) {
-                    if (!allValid(out.recommendationSet(), aspList)) {
-                        log.warn("[ZyDiagnosis] 推荐志愿含非志愿表院校，已记录");
-                    }
+                    if (isValidRec(out.recommendationSet().rush(), aspList)) recSet.put("rush", toVolunteerMap(out.recommendationSet().rush()));
+                    if (isValidRec(out.recommendationSet().steady(), aspList)) recSet.put("steady", toVolunteerMap(out.recommendationSet().steady()));
+                    if (isValidRec(out.recommendationSet().safety(), aspList)) recSet.put("safety", toVolunteerMap(out.recommendationSet().safety()));
                 }
-                ai.put("admissionTrendList", out.admissionTrendList() != null ? out.admissionTrendList() : java.util.Collections.emptyList());
-                ai.put("recommendedVolunteer", out.recommendedVolunteer() != null ? out.recommendedVolunteer() : java.util.Collections.emptyMap());
-                ai.put("recommendationSet", out.recommendationSet() != null ? toRecommendationMap(out.recommendationSet()) : java.util.Collections.emptyMap());
-                // Normalize suggestions to String (AI may return array)
+                if (!recSet.isEmpty()) {
+                    ai.put("recommendationSet", recSet);
+                }
+
+                // conclusionAdvice: 有实质总结才写入（防空卡片伪装 OK）
+                boolean hasConclusion = false;
                 ZyRecommendOutput.ConclusionAdvice ca = out.conclusionAdvice();
-                if (ca != null && ca.getSuggestionsText() != null) {
+                if (ca != null && ca.overallSummary() != null && !ca.overallSummary().isBlank()) {
                     Map<String, Object> caMap = new LinkedHashMap<>();
-                    caMap.put("overallSummary", escapeXml(ca.overallSummary() != null ? ca.overallSummary() : ""));
+                    caMap.put("overallSummary", escapeXml(ca.overallSummary()));
                     caMap.put("suggestions", ca.getSuggestionsText());
                     if (out.grade() != null && !out.grade().isBlank()) caMap.put("grade", escapeXml(out.grade()));
                     if (out.conclusions() != null && !out.conclusions().isEmpty()) caMap.put("conclusions", out.conclusions());
                     if (out.tips() != null && !out.tips().isEmpty()) caMap.put("tips", out.tips());
                     ai.put("conclusionAdvice", caMap);
-                } else {
-                    ai.put("conclusionAdvice", Map.of("overallSummary", "", "suggestions", ""));
+                    hasConclusion = true;
+                }
+
+                // 统一判定：有任意实质产出才 OK，否则 FALLBACK（走 fallback-card，不渲染空卡片）
+                boolean hasAny = hasConclusion || !recSet.isEmpty() || rvValid
+                        || (out.admissionTrendList() != null && !out.admissionTrendList().isEmpty());
+                if (!hasAny) {
+                    throw new IllegalStateException("推荐总结无实质产出(空/字段全空)");
                 }
                 meta.put("recommend", "OK");
                 log.info("[ZyDiagnosis] 3推荐总结完成");
@@ -216,6 +246,7 @@ public class ZyDiagnosisOrchestrator {
                 fallback.put("recommend", FALLBACK_RECOMMEND);
                 ai.remove("admissionTrendList");
                 ai.remove("recommendedVolunteer");
+                ai.remove("recommendationSet");
                 ai.remove("conclusionAdvice");
             }
         }).subscribeOn(Schedulers.boundedElastic());
@@ -288,29 +319,25 @@ public class ZyDiagnosisOrchestrator {
         }
     }
 
-    private boolean validateRecommendation(ZyRecommendOutput.RecommendedVolunteer rec,
-                                            List<Map<String, Object>> aspList) {
-        if (rec == null || rec.universityName() == null) return true;
-        String name = rec.universityName();
+    /**
+     * 推荐志愿是否在考生志愿表中（universityName 匹配 universityName 或 collegeName）。
+     * 校验失败只剔除该条目，不再整体作废 Agent3 结果。
+     */
+    private boolean isValidRec(ZyRecommendOutput.RecommendedVolunteer rv, List<Map<String, Object>> aspList) {
+        if (rv == null || rv.universityName() == null) return false;
+        String name = rv.universityName();
         return aspList.stream()
             .anyMatch(a -> name.equals(a.get("universityName")) || name.equals(a.get("collegeName")));
     }
 
-    private boolean allValid(ZyRecommendOutput.RecommendationSet set, List<Map<String, Object>> aspList) {
-        boolean ok = true;
-        if (!validateRecommendation(set.rush(), aspList)) { log.warn("[ZyDiagnosis] rush不在志愿表中"); ok = false; }
-        if (!validateRecommendation(set.steady(), aspList)) { log.warn("[ZyDiagnosis] steady不在志愿表中"); ok = false; }
-        if (!validateRecommendation(set.safety(), aspList)) { log.warn("[ZyDiagnosis] safety不在志愿表中"); ok = false; }
-        return ok;
+    /** 专业解读 4 维度至少一项有内容（防空板块伪装 OK） */
+    private static boolean hasAnyInsightText(ZyMajorInsightOutput.MajorInsight mi) {
+        return isNotBlank(mi.thresholdText()) || isNotBlank(mi.subjectBridgeText())
+                || isNotBlank(mi.careerPathText()) || isNotBlank(mi.riskCheckText());
     }
 
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> toRecommendationMap(ZyRecommendOutput.RecommendationSet rs) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        if (rs.rush() != null) map.put("rush", toVolunteerMap(rs.rush()));
-        if (rs.steady() != null) map.put("steady", toVolunteerMap(rs.steady()));
-        if (rs.safety() != null) map.put("safety", toVolunteerMap(rs.safety()));
-        return map;
+    private static boolean isNotBlank(String s) {
+        return s != null && !s.isBlank();
     }
 
     private static Map<String, Object> toVolunteerMap(ZyRecommendOutput.RecommendedVolunteer rv) {
