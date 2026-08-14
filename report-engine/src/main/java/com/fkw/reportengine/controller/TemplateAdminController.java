@@ -80,6 +80,10 @@ public class TemplateAdminController {
     private final SectionTypeRepository sectionTypeRepository;
     /** 模板改动日志数据访问 */
     private final TemplateChangeLogRepository templateChangeLogRepository;
+    /** 权限校验（V39 RBAC） */
+    private final com.fkw.reportengine.service.AdminPermissionService permissionService;
+    /** 统一操作日志 */
+    private final com.fkw.reportengine.audit.AdminOperationLogService operationLogService;
 
     /**
      * 模板列表（分页）
@@ -123,7 +127,10 @@ public class TemplateAdminController {
     @Operation(summary = "保存模板", description = "含SQL安全校验+变量契约AST校验")
     @PostMapping("/save")
     public ApiResponse<ReportTemplate> save(@Valid @RequestBody ReportTemplate template) {
-        return ApiResponse.success(templateService.saveTemplate(template));
+        permissionService.require("template.save");
+        var result = templateService.saveTemplate(template);
+        operationLogService.log("template.save", "template.save", template.getTemplateCode(), null);
+        return ApiResponse.success(result);
     }
 
     /**
@@ -355,22 +362,35 @@ public class TemplateAdminController {
         ai.put("employmentTrend", java.util.Map.of("overallTrend", "整体呈现向AI及大模型方向倾斜的趋势"));
 
         // 区块5: 专业深度解读 (Agent2b) — 4 维度：硬性门槛/学科衔接/就业深造/风险核验
+        // 契约兼容双写：V38 新 key + 旧 key（线上库模板可能因 V38 行尾差异未升级，旧 key 兜底）
         ai.put("majorInsights", java.util.List.of(
             java.util.Map.of("majorName", "计算机类",
                 "thresholdText", "无色盲色弱及视力硬性限制，不限文理选科，数学单科成绩需达良好水平。",
                 "subjectBridgeText", "考生选科含物理/数学，与计算机类专业的高等数学、数据结构等核心课程衔接顺畅，建议高中阶段加强算法思维训练。",
                 "careerPathText", "本科毕业即可就业，核心技术方向为软件开发/算法工程，深造可选择计算机科学硕士方向。",
-                "riskCheckText", "考生兴趣学科含数学且霍兰德偏向研究型，与专业高度匹配，建议保持编程实践巩固方向。"),
+                "riskCheckText", "考生兴趣学科含数学且霍兰德偏向研究型，与专业高度匹配，建议保持编程实践巩固方向。",
+                "visionText", "无色盲色弱及视力硬性限制，不限文理选科，数学单科成绩需达良好水平。",
+                "bodyText", "考生选科含物理/数学，与计算机类专业的高等数学、数据结构等核心课程衔接顺畅，建议高中阶段加强算法思维训练。",
+                "intentText", "本科毕业即可就业，核心技术方向为软件开发/算法工程，深造可选择计算机科学硕士方向。",
+                "evalText", "考生兴趣学科含数学且霍兰德偏向研究型，与专业高度匹配，建议保持编程实践巩固方向。"),
             java.util.Map.of("majorName", "电子信息类",
                 "thresholdText", "部分硬件实验对辨色力有要求，考生无色盲色弱符合报考；数学/物理单科需达优良。",
                 "subjectBridgeText", "选科含物理，与电子信息类的电路分析、信号处理等核心课程衔接良好，建议提前接触电子设计基础。",
                 "careerPathText", "本科可就业于硬件/嵌入式方向，研发岗通常需深造，建议根据职业目标规划读研。",
-                "riskCheckText", "MBTI偏逻辑分析与工程研发匹配度高，无冲突，建议关注实践动手能力培养。"),
+                "riskCheckText", "MBTI偏逻辑分析与工程研发匹配度高，无冲突，建议关注实践动手能力培养。",
+                "visionText", "部分硬件实验对辨色力有要求，考生无色盲色弱符合报考；数学/物理单科需达优良。",
+                "bodyText", "选科含物理，与电子信息类的电路分析、信号处理等核心课程衔接良好，建议提前接触电子设计基础。",
+                "intentText", "本科可就业于硬件/嵌入式方向，研发岗通常需深造，建议根据职业目标规划读研。",
+                "evalText", "MBTI偏逻辑分析与工程研发匹配度高，无冲突，建议关注实践动手能力培养。"),
             java.util.Map.of("majorName", "临床医学",
                 "thresholdText", "医学类要求无色盲色弱，矫正视力正常即可报考；不限选科但需满足生物/化学单科要求。",
                 "subjectBridgeText", "选科含化学/生物，与临床医学的系统解剖、生理学等核心课程衔接紧密，建议强化生物化学基础。",
                 "careerPathText", "临床医学基本需读研（规培），本科毕业无法直接执业，核心方向为临床医生/医学研究。",
-                "riskCheckText", "考生接受长学制且职业理想契合医学，无冲突；但学习周期长，建议结合家庭规划评估。")));
+                "riskCheckText", "考生接受长学制且职业理想契合医学，无冲突；但学习周期长，建议结合家庭规划评估。",
+                "visionText", "医学类要求无色盲色弱，矫正视力正常即可报考；不限选科但需满足生物/化学单科要求。",
+                "bodyText", "选科含化学/生物，与临床医学的系统解剖、生理学等核心课程衔接紧密，建议强化生物化学基础。",
+                "intentText", "临床医学基本需读研（规培），本科毕业无法直接执业，核心方向为临床医生/医学研究。",
+                "evalText", "考生接受长学制且职业理想契合医学，无冲突；但学习周期长，建议结合家庭规划评估。")));
 
         ai.put("admissionTrendList", java.util.List.of(
             java.util.Map.of("universityName", "中山大学", "rankTrends", java.util.List.of(
@@ -506,11 +526,14 @@ public class TemplateAdminController {
     @Operation(summary = "发布模板", description = "支持version_gray+agent_gray双维度灰度")
     @PostMapping("/publish")
     public ApiResponse<Void> publish(@Valid @RequestBody PublishRequest request) {
+        permissionService.require("template.publish");
         templateService.publishTemplate(
             request.getTemplateId(),
             request.getVersionGrayPercent(),
             request.getAgentGrayPercent()
         );
+        operationLogService.log("template.publish", "template.publish", String.valueOf(request.getTemplateId()),
+                "versionGray=" + request.getVersionGrayPercent() + ", agentGray=" + request.getAgentGrayPercent());
         return ApiResponse.success();
     }
 
@@ -520,7 +543,9 @@ public class TemplateAdminController {
     @Operation(summary = "一键回滚", description = "灰度比例归零，状态回到已发布")
     @PostMapping("/rollback")
     public ApiResponse<Void> rollback(@RequestBody RollbackRequest request) {
+        permissionService.require("template.rollback");
         templateService.rollbackTemplate(request.getTemplateId());
+        operationLogService.log("template.rollback", "template.rollback", String.valueOf(request.getTemplateId()), null);
         return ApiResponse.success();
     }
 
@@ -530,7 +555,9 @@ public class TemplateAdminController {
     @Operation(summary = "下线模板", description = "模板状态改为已下线(3)，并清除缓存")
     @PostMapping("/{id}/offline")
     public ApiResponse<Void> offline(@Parameter(description = "模板ID") @PathVariable Long id) {
+        permissionService.require("template.rollback");
         templateService.offlineTemplate(id);
+        operationLogService.log("template.rollback", "template.offline", String.valueOf(id), null);
         return ApiResponse.success();
     }
 
@@ -540,14 +567,18 @@ public class TemplateAdminController {
     @Operation(summary = "取消发布", description = "已发布/灰度/下线模板回到草稿(0)，灰度比例归零")
     @PostMapping("/{id}/unpublish")
     public ApiResponse<Void> unpublish(@Parameter(description = "模板ID") @PathVariable Long id) {
+        permissionService.require("template.save");
         templateService.unpublishTemplate(id);
+        operationLogService.log("template.save", "template.unpublish", String.valueOf(id), null);
         return ApiResponse.success();
     }
 
     @Operation(summary = "删除模板", description = "物理删除模板及关联章节")
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@Parameter(description = "模板ID") @PathVariable Long id) {
+        permissionService.require("template.save");
         templateService.deleteTemplate(id);
+        operationLogService.log("template.save", "template.delete", String.valueOf(id), null);
         return ApiResponse.success();
     }
 

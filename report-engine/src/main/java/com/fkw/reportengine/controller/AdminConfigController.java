@@ -25,6 +25,8 @@ import org.springframework.web.bind.annotation.*;
 public class AdminConfigController {
 
     private final GenerationTimeConfigService generationTimeConfigService;
+    private final com.fkw.reportengine.service.AdminPermissionService permissionService;
+    private final com.fkw.reportengine.audit.AdminOperationLogService operationLogService;
 
     @Operation(summary = "查询生成时间配置", description = "返回当前生效配置（Redis 优先，缺失返回 yml 默认）")
     @GetMapping("/generation-time")
@@ -35,12 +37,19 @@ public class AdminConfigController {
     @Operation(summary = "更新生成时间配置", description = "写 Redis 即时生效，并写审计日志（复用 t_template_change_log）")
     @PutMapping("/generation-time")
     public ApiResponse<GenTimeConfig> update(@Valid @RequestBody GenTimeConfig config) {
-        return ApiResponse.success(generationTimeConfigService.updateConfig(config));
+        permissionService.require("config.gentime");
+        var result = generationTimeConfigService.updateConfig(config);
+        operationLogService.log("config.gentime", "config.gentime.update", "generation-time",
+                "defaultMinutes=" + config.getDefaultMinutes());
+        return ApiResponse.success(result);
     }
 
     @Operation(summary = "重置生成时间配置", description = "删除 Redis 覆盖项，恢复 yml 默认")
     @DeleteMapping("/generation-time")
     public ApiResponse<GenTimeConfig> reset() {
-        return ApiResponse.success(generationTimeConfigService.resetConfig());
+        permissionService.require("config.gentime");
+        var result = generationTimeConfigService.resetConfig();
+        operationLogService.log("config.gentime", "config.gentime.reset", "generation-time", null);
+        return ApiResponse.success(result);
     }
 }

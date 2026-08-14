@@ -37,6 +37,10 @@ public class AdminUser {
     @Column(nullable = false)
     private Boolean enabled = true;
 
+    /** 角色: super_admin/admin/viewer（V39 RBAC） */
+    @Column(nullable = false, length = 20)
+    private String role = "admin";
+
     /** 创建时间 */
     @Column(name = "created_at")
     private LocalDateTime createdAt;
