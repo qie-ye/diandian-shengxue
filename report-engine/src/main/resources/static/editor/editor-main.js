@@ -74,6 +74,55 @@ function checkAuth() {
 // 页面加载时检查登录
 checkAuth();
 
+// ============ 权限校验（V39 RBAC，操作级） ============
+// 当前用户角色（登录后从 my-permissions 拉取）
+var currentRole = 'viewer';
+
+/**
+ * 校验当前用户角色是否达到所需角色（super_admin > admin > viewer）。
+ * 权限不足时禁用保存/发布等操作按钮。
+ */
+function hasRoleLevel(requiredRole) {
+    var levels = { viewer: 1, admin: 2, super_admin: 3 };
+    var cur = levels[currentRole] || 1;
+    var req = levels[requiredRole] || 2;
+    return cur >= req;
+}
+
+/**
+ * 加载当前用户角色（调 my-permissions），并按权限禁用编辑操作。
+ * 模板编辑（save/publish/offline）需 admin 及以上。
+ */
+async function loadRoleAndGuard() {
+    try {
+        var resp = await authFetch('/api/admin/system/my-permissions');
+        if (resp) {
+            var json = await resp.json();
+            if (json && json.data && json.data.role) {
+                currentRole = json.data.role;
+            }
+        }
+    } catch (e) {
+        // 静默降级 viewer
+    }
+    // 模板编辑权限不足（viewer）：禁用保存/发布/取消发布
+    if (!hasRoleLevel('admin')) {
+        ['btnSaveTemplate', 'btnPublish', 'btnUnpublish'].forEach(function (id) {
+            var btn = document.getElementById(id);
+            if (btn) {
+                btn.disabled = true;
+                btn.style.opacity = '0.4';
+                btn.style.cursor = 'not-allowed';
+                btn.title = '权限不足（需要管理员角色）';
+            }
+        });
+        console.warn('[Editor] 当前角色 ' + currentRole + '，模板编辑只读');
+    }
+}
+
+// 页面加载时拉取角色并做权限防护
+loadRoleAndGuard();
+
 // E1 完整报告样式（从 V19 迁移提取），保存模板时注入 htmlContent，保证发版后报告带完整样式
 var E1_TEMPLATE_CSS = `
   @page { size: A4; margin: 14mm 12mm; @bottom-center { content: counter(page); font-size:10px; color:#9ca3af; } }
@@ -1907,7 +1956,16 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // 加载默认模板内容 — E1 11卡片骨架
+    // 加载默认模板内容 — E1 11卡片骨架（若 URL 带 templateId 则跳过，自动打开指定模板）
+    var urlParams = new URLSearchParams(location.search);
+    var urlTemplateId = urlParams.get('templateId');
+    if (urlTemplateId) {
+        setTimeout(() => {
+            console.log('[Editor] 自动打开模板:', urlTemplateId);
+            openTemplate(urlTemplateId);
+        }, 600);
+        return;
+    }
     setTimeout(() => {
         state.editor.setComponents(`
             <div style="max-width:794px;margin:0 auto;padding:28px 26px 40px 26px;background:white;min-height:1000px;">
