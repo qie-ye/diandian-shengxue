@@ -354,23 +354,23 @@ public class TemplateAdminController {
 
         ai.put("employmentTrend", java.util.Map.of("overallTrend", "整体呈现向AI及大模型方向倾斜的趋势"));
 
-        // 区块5: 专业深度解读 (Agent2b)
+        // 区块5: 专业深度解读 (Agent2b) — 4 维度：硬性门槛/学科衔接/就业深造/风险核验
         ai.put("majorInsights", java.util.List.of(
             java.util.Map.of("majorName", "计算机类",
-                "visionText", "该专业对视力无特殊限制，考生双眼视力5.0，完全符合要求；无色盲色弱限制。",
-                "bodyText", "身高体重无要求，学习场景以室内研发为主，体能适应性良好。",
-                "intentText", "霍兰德代码RIA与计算机类专业的研究型/实用型特质高度吻合，兴趣学科数学为该专业核心基础。",
-                "evalText", "身体条件与兴趣测评双重匹配，为最适合报考方向。"),
+                "thresholdText", "无色盲色弱及视力硬性限制，不限文理选科，数学单科成绩需达良好水平。",
+                "subjectBridgeText", "考生选科含物理/数学，与计算机类专业的高等数学、数据结构等核心课程衔接顺畅，建议高中阶段加强算法思维训练。",
+                "careerPathText", "本科毕业即可就业，核心技术方向为软件开发/算法工程，深造可选择计算机科学硕士方向。",
+                "riskCheckText", "考生兴趣学科含数学且霍兰德偏向研究型，与专业高度匹配，建议保持编程实践巩固方向。"),
             java.util.Map.of("majorName", "电子信息类",
-                "visionText", "部分硬件实验对辨色力有要求，考生无色盲色弱，符合报考条件。",
-                "bodyText", "无身高体能限制，实验课需长时间站立操作，适应性良好。",
-                "intentText", "MBTI类型INTP偏逻辑分析，与电子信息类的工程研发方向匹配度较高。",
-                "evalText", "匹配度良好，可作为核心备选方向。"),
+                "thresholdText", "部分硬件实验对辨色力有要求，考生无色盲色弱符合报考；数学/物理单科需达优良。",
+                "subjectBridgeText", "选科含物理，与电子信息类的电路分析、信号处理等核心课程衔接良好，建议提前接触电子设计基础。",
+                "careerPathText", "本科可就业于硬件/嵌入式方向，研发岗通常需深造，建议根据职业目标规划读研。",
+                "riskCheckText", "MBTI偏逻辑分析与工程研发匹配度高，无冲突，建议关注实践动手能力培养。"),
             java.util.Map.of("majorName", "临床医学",
-                "visionText", "医学类专业要求无色盲色弱，考生符合条件；矫正视力正常即可。",
-                "bodyText", "无身高限制，但临床岗位需长时间站立手术，需具备良好体能。",
-                "intentText", "考生接受长学制，职业理想与医学方向契合，但学习周期较长需心理准备。",
-                "evalText", "条件符合但学制较长，建议结合家庭规划谨慎选择。")));
+                "thresholdText", "医学类要求无色盲色弱，矫正视力正常即可报考；不限选科但需满足生物/化学单科要求。",
+                "subjectBridgeText", "选科含化学/生物，与临床医学的系统解剖、生理学等核心课程衔接紧密，建议强化生物化学基础。",
+                "careerPathText", "临床医学基本需读研（规培），本科毕业无法直接执业，核心方向为临床医生/医学研究。",
+                "riskCheckText", "考生接受长学制且职业理想契合医学，无冲突；但学习周期长，建议结合家庭规划评估。")));
 
         ai.put("admissionTrendList", java.util.List.of(
             java.util.Map.of("universityName", "中山大学", "rankTrends", java.util.List.of(

@@ -156,10 +156,12 @@ public class ZyDiagnosisOrchestrator {
                     for (ZyMajorInsightOutput.MajorInsight mi : out.majorInsights()) {
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("majorName", mi.majorName());
-                        m.put("visionText", escapeXml(mi.visionText()));
-                        m.put("bodyText", escapeXml(mi.bodyText()));
-                        m.put("intentText", escapeXml(mi.intentText()));
-                        m.put("evalText", escapeXml(mi.evalText()));
+                        // record 字段已升级为 threshold/subjectBridge/careerPath/riskCheck（工作区存量改动），
+                        // 输出 map key 保持模板兼容的 visionText/bodyText/intentText/evalText
+                        m.put("visionText", escapeXml(mi.thresholdText()));
+                        m.put("bodyText", escapeXml(mi.subjectBridgeText()));
+                        m.put("intentText", escapeXml(mi.careerPathText()));
+                        m.put("evalText", escapeXml(mi.riskCheckText()));
                         insights.add(m);
                     }
                 }

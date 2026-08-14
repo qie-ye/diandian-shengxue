@@ -7,9 +7,9 @@ public record ZyMajorInsightOutput(
 ) {
     public record MajorInsight(
             String majorName,
-            String visionText,
-            String bodyText,
-            String intentText,
-            String evalText
+            String thresholdText,
+            String subjectBridgeText,
+            String careerPathText,
+            String riskCheckText
     ) {}
 }
