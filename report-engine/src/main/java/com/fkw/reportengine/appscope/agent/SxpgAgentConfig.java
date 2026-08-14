@@ -27,37 +27,37 @@ public class SxpgAgentConfig {
             "sxpg_college_recommend", "sxpg_advice");
 
     @Bean("sxpg_positioning")
-    public ReportAgent sxpgPositioning(ModelGateway gateway) {
-        return GenericPromptAgent.of("sxpg_positioning", gateway);
+    public ReportAgent sxpgPositioning(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("sxpg_positioning", resolver, gateway);
     }
 
     @Bean("sxpg_score_analysis")
-    public ReportAgent sxpgScoreAnalysis(ModelGateway gateway) {
-        return GenericPromptAgent.of("sxpg_score_analysis", gateway);
+    public ReportAgent sxpgScoreAnalysis(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("sxpg_score_analysis", resolver, gateway);
     }
 
     @Bean("sxpg_policy")
-    public ReportAgent sxpgPolicy(ModelGateway gateway) {
-        return GenericPromptAgent.of("sxpg_policy", gateway);
+    public ReportAgent sxpgPolicy(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("sxpg_policy", resolver, gateway);
     }
 
     @Bean("sxpg_subject_analysis")
-    public ReportAgent sxpgSubjectAnalysis(ModelGateway gateway) {
-        return GenericPromptAgent.of("sxpg_subject_analysis", gateway);
+    public ReportAgent sxpgSubjectAnalysis(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("sxpg_subject_analysis", resolver, gateway);
     }
 
     @Bean("sxpg_subject_preview")
-    public ReportAgent sxpgSubjectPreview(ModelGateway gateway) {
-        return GenericPromptAgent.of("sxpg_subject_preview", gateway);
+    public ReportAgent sxpgSubjectPreview(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("sxpg_subject_preview", resolver, gateway);
     }
 
     @Bean("sxpg_college_recommend")
-    public ReportAgent sxpgCollegeRecommend(ModelGateway gateway) {
-        return GenericPromptAgent.of("sxpg_college_recommend", gateway);
+    public ReportAgent sxpgCollegeRecommend(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("sxpg_college_recommend", resolver, gateway);
     }
 
     @Bean("sxpg_advice")
-    public ReportAgent sxpgAdvice(ModelGateway gateway) {
-        return GenericPromptAgent.of("sxpg_advice", gateway);
+    public ReportAgent sxpgAdvice(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("sxpg_advice", resolver, gateway);
     }
 }

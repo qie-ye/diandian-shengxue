@@ -36,38 +36,32 @@ public class DysxAgentConfig {
             "dysx_plan");
 
     @Bean("dysx_pathway_overview")
-    public ReportAgent dysxPathwayOverview(ModelGateway gateway) {
-        return new GenericPromptAgent("dysx_pathway_overview",
-                DysxPromptCatalog.promptFor("dysx_pathway_overview"), gateway);
+    public ReportAgent dysxPathwayOverview(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("dysx_pathway_overview", resolver, gateway);
     }
 
     @Bean("dysx_pathway_interp")
-    public ReportAgent dysxPathwayInterp(ModelGateway gateway) {
-        return new GenericPromptAgent("dysx_pathway_interp",
-                DysxPromptCatalog.promptFor("dysx_pathway_interp"), gateway);
+    public ReportAgent dysxPathwayInterp(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("dysx_pathway_interp", resolver, gateway);
     }
 
     @Bean("dysx_profile_analysis")
-    public ReportAgent dysxProfileAnalysis(ModelGateway gateway) {
-        return new GenericPromptAgent("dysx_profile_analysis",
-                DysxPromptCatalog.promptFor("dysx_profile_analysis"), gateway);
+    public ReportAgent dysxProfileAnalysis(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("dysx_profile_analysis", resolver, gateway);
     }
 
     @Bean("dysx_score_analysis")
-    public ReportAgent dysxScoreAnalysis(ModelGateway gateway) {
-        return new GenericPromptAgent("dysx_score_analysis",
-                DysxPromptCatalog.promptFor("dysx_score_analysis"), gateway);
+    public ReportAgent dysxScoreAnalysis(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("dysx_score_analysis", resolver, gateway);
     }
 
     @Bean("dysx_policy")
-    public ReportAgent dysxPolicy(ModelGateway gateway) {
-        return new GenericPromptAgent("dysx_policy",
-                DysxPromptCatalog.promptFor("dysx_policy"), gateway);
+    public ReportAgent dysxPolicy(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("dysx_policy", resolver, gateway);
     }
 
     @Bean("dysx_plan")
-    public ReportAgent dysxPlan(ModelGateway gateway) {
-        return new GenericPromptAgent("dysx_plan",
-                DysxPromptCatalog.promptFor("dysx_plan"), gateway);
+    public ReportAgent dysxPlan(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("dysx_plan", resolver, gateway);
     }
 }

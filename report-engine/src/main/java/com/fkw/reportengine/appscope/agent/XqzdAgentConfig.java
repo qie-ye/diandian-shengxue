@@ -38,44 +38,37 @@ public class XqzdAgentConfig {
             "xqzd_plan");
 
     @Bean("xqzd_score_analysis")
-    public ReportAgent xqzdScoreAnalysis(ModelGateway gateway) {
-        return new GenericPromptAgent("xqzd_score_analysis",
-                XqzdPromptCatalog.promptFor("xqzd_score_analysis"), gateway);
+    public ReportAgent xqzdScoreAnalysis(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("xqzd_score_analysis", resolver, gateway);
     }
 
     @Bean("xqzd_diagnosis")
-    public ReportAgent xqzdDiagnosis(ModelGateway gateway) {
-        return new GenericPromptAgent("xqzd_diagnosis",
-                XqzdPromptCatalog.promptFor("xqzd_diagnosis"), gateway);
+    public ReportAgent xqzdDiagnosis(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("xqzd_diagnosis", resolver, gateway);
     }
 
     @Bean("xqzd_weakness")
-    public ReportAgent xqzdWeakness(ModelGateway gateway) {
-        return new GenericPromptAgent("xqzd_weakness",
-                XqzdPromptCatalog.promptFor("xqzd_weakness"), gateway);
+    public ReportAgent xqzdWeakness(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("xqzd_weakness", resolver, gateway);
     }
 
     @Bean("xqzd_gap")
-    public ReportAgent xqzdGap(ModelGateway gateway) {
-        return new GenericPromptAgent("xqzd_gap",
-                XqzdPromptCatalog.promptFor("xqzd_gap"), gateway);
+    public ReportAgent xqzdGap(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("xqzd_gap", resolver, gateway);
     }
 
     @Bean("xqzd_improve")
-    public ReportAgent xqzdImprove(ModelGateway gateway) {
-        return new GenericPromptAgent("xqzd_improve",
-                XqzdPromptCatalog.promptFor("xqzd_improve"), gateway);
+    public ReportAgent xqzdImprove(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("xqzd_improve", resolver, gateway);
     }
 
     @Bean("xqzd_major")
-    public ReportAgent xqzdMajor(ModelGateway gateway) {
-        return new GenericPromptAgent("xqzd_major",
-                XqzdPromptCatalog.promptFor("xqzd_major"), gateway);
+    public ReportAgent xqzdMajor(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("xqzd_major", resolver, gateway);
     }
 
     @Bean("xqzd_plan")
-    public ReportAgent xqzdPlan(ModelGateway gateway) {
-        return new GenericPromptAgent("xqzd_plan",
-                XqzdPromptCatalog.promptFor("xqzd_plan"), gateway);
+    public ReportAgent xqzdPlan(PromptResolver resolver, ModelGateway gateway) {
+        return new GenericPromptAgent("xqzd_plan", resolver, gateway);
     }
 }

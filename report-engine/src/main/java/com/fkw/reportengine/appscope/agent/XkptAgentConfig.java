@@ -32,27 +32,27 @@ public class XkptAgentConfig {
             "xkpt_advice");
 
     @Bean("xkpt_ability_assess")
-    public ReportAgent xkptAbilityAssess(ModelGateway gateway) {
-        return GenericPromptAgent.of("xkpt_ability_assess", gateway);
+    public ReportAgent xkptAbilityAssess(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("xkpt_ability_assess", resolver, gateway);
     }
 
     @Bean("xkpt_combination_recommend")
-    public ReportAgent xkptCombinationRecommend(ModelGateway gateway) {
-        return GenericPromptAgent.of("xkpt_combination_recommend", gateway);
+    public ReportAgent xkptCombinationRecommend(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("xkpt_combination_recommend", resolver, gateway);
     }
 
     @Bean("xkpt_combination_compare")
-    public ReportAgent xkptCombinationCompare(ModelGateway gateway) {
-        return GenericPromptAgent.of("xkpt_combination_compare", gateway);
+    public ReportAgent xkptCombinationCompare(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("xkpt_combination_compare", resolver, gateway);
     }
 
     @Bean("xkpt_post_verify")
-    public ReportAgent xkptPostVerify(ModelGateway gateway) {
-        return GenericPromptAgent.of("xkpt_post_verify", gateway);
+    public ReportAgent xkptPostVerify(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("xkpt_post_verify", resolver, gateway);
     }
 
     @Bean("xkpt_advice")
-    public ReportAgent xkptAdvice(ModelGateway gateway) {
-        return GenericPromptAgent.of("xkpt_advice", gateway);
+    public ReportAgent xkptAdvice(PromptResolver resolver, ModelGateway gateway) {
+        return GenericPromptAgent.of("xkpt_advice", resolver, gateway);
     }
 }
