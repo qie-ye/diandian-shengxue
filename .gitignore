@@ -32,3 +32,6 @@ new-style-*.html
 
 # 本地验证文件(报告/PDF/HTML下载)不纳入版本控制
 verify_download/
+
+# 前端构建产物(admin-web npm run build 生成)
+report-engine/src/main/resources/static/admin/
