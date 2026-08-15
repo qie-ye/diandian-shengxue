@@ -585,6 +585,7 @@ public class ReportGenerationService {
     /** 运营放行：立即对用户可见（Redis + DB 同步） */
     public boolean releaseReport(String taskId, String operator) {
         ReportUserController.TaskStatus s = getTaskStatus(taskId);
+        boolean statusFound = false;
         if (s != null) {
             if (!"PENDING".equals(s.getReviewStatus())) {
                 log.warn("[ReportGenerationService] 非待审核状态，不可放行: taskId={}, reviewStatus={}",
@@ -594,16 +595,23 @@ public class ReportGenerationService {
             s.setReviewStatus("APPROVED");
             s.setProgressPercent(100);
             saveTaskStatus(taskId, s);
+            statusFound = true;
         }
+        int rows = 0;
         if (jdbcTemplate != null) {
             try {
-                jdbcTemplate.update(
+                rows = jdbcTemplate.update(
                     "UPDATE t_report_generation_log SET review_status='APPROVED', reviewed_by=?, reviewed_at=NOW(), updated_at=NOW() "
                             + "WHERE task_id=? AND review_status='PENDING'",
                     operator, taskId);
             } catch (Exception e) {
                 log.warn("[ReportGenerationService] 放行DB同步失败(非致命): taskId={}, error={}", taskId, e.getMessage());
             }
+        }
+        // 任务状态与 DB 均无该待审核记录 → 报告不存在，返回失败（与 intervention-resolve 一致）
+        if (!statusFound && rows == 0) {
+            log.warn("[ReportGenerationService] 放行失败: 待审核报告不存在 taskId={}", taskId);
+            return false;
         }
         log.info("[ReportGenerationService] 运营放行报告: taskId={}, operator={}", taskId, operator);
         return true;
@@ -831,8 +839,9 @@ public class ReportGenerationService {
                 // 前端契约字段：createTime(epoch ms) / visibleTime(submit固化) / visibleStatus
                 s.setCreateTime(log.getCreatedAt() != null ? toEpochMs(log.getCreatedAt()) : null);
                 s.setVisibleTime(log.getVisibleTime());
-                s.setVisibleStatus(isSuccessStatus(log.getStatus()) ? "yes" : "no");
+                s.setVisibleStatus(isSuccessStatus(log.getStatus()) && !"PENDING".equals(log.getReviewStatus()) ? "yes" : "no");
                 s.setReportTitle(log.getReportTitle());
+                s.setReviewStatus(log.getReviewStatus());
                 return s;
             }).toList();
         } catch (Exception e) {
