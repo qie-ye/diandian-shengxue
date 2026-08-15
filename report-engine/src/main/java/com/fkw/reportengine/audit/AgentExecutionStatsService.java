@@ -107,6 +107,38 @@ public class AgentExecutionStatsService {
         }
     }
 
+    /**
+     * <b>批量</b>：全部 agent × 模板 近 N 小时执行统计（references list 优化用）。
+     * 一次 SQL 按 (agent_code, template_code) 分组，避免 N 次单 agent 查询。
+     */
+    public Map<String, List<TemplateAgentStat>> allTemplateAgentStats(int hours) {
+        LocalDateTime since = LocalDateTime.now().minusHours(hours);
+        String sql = """
+            SELECT agent_code, template_code,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN status IN ('DEGRADED','TIMEOUT','ERROR','FAIL') THEN 1 ELSE 0 END) AS degraded
+            FROM agent_execution_log
+            WHERE create_time >= ?
+            GROUP BY agent_code, template_code
+            """;
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, since);
+            Map<String, List<TemplateAgentStat>> out = new java.util.LinkedHashMap<>();
+            for (Map<String, Object> row : rows) {
+                String agentCode = (String) row.get("agent_code");
+                TemplateAgentStat s = new TemplateAgentStat();
+                s.setTemplateCode((String) row.get("template_code"));
+                s.setTotal(((Number) row.get("total")).longValue());
+                s.setDegraded(((Number) row.get("degraded")).longValue());
+                out.computeIfAbsent(agentCode, k -> new java.util.ArrayList<>()).add(s);
+            }
+            return out;
+        } catch (Exception e) {
+            log.warn("[AgentStats] 批量模板维度查询失败(降级空): {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
     /** 近 24h 全量执行日志（看板异常行跳 /logs?object=execution:taskId 用） */
     public List<ExecutionLogRow> recentExecutions(int hours, int limit) {
         LocalDateTime since = LocalDateTime.now().minusHours(hours);
