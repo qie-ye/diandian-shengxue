@@ -54,6 +54,7 @@ public class PromptAdminController {
     private final com.fkw.reportengine.service.AdminPermissionService permissionService;
     private final com.fkw.reportengine.audit.AdminOperationLogService operationLogService;
     private final com.fkw.reportengine.render.MockAiFactory mockAiFactory;
+    private final com.fkw.reportengine.service.PromptCompareService compareService;
 
     public PromptAdminController(AgentPromptService promptService,
                                  AgentPromptReferenceService referenceService,
@@ -64,7 +65,8 @@ public class PromptAdminController {
                                  com.fkw.reportengine.service.PromptSmokeService smokeService,
                                  com.fkw.reportengine.service.AdminPermissionService permissionService,
                                  com.fkw.reportengine.audit.AdminOperationLogService operationLogService,
-                                 com.fkw.reportengine.render.MockAiFactory mockAiFactory) {
+                                 com.fkw.reportengine.render.MockAiFactory mockAiFactory,
+                                 com.fkw.reportengine.service.PromptCompareService compareService) {
         this.promptService = promptService;
         this.referenceService = referenceService;
         this.promptResolver = promptResolver;
@@ -75,6 +77,7 @@ public class PromptAdminController {
         this.permissionService = permissionService;
         this.operationLogService = operationLogService;
         this.mockAiFactory = mockAiFactory;
+        this.compareService = compareService;
     }
 
     // ============================================================
@@ -137,6 +140,17 @@ public class PromptAdminController {
         return ApiResponse.success(Map.of("runId", runId));
     }
 
+    @Operation(summary = "提示词对比生成", description = "旧发布版 vs 草稿分别调大模型，返回两栏结果（同一 mock 上下文+全局约束）")
+    @PostMapping("/compare")
+    public ApiResponse<Map<String, Object>> compare(@RequestBody CompareRequest req) {
+        permissionService.require("prompt.compare");
+        Map<String, Object> result = compareService.compare(req.getAgentCode(), req.getContent(), req.getTemplateCode());
+        operationLogService.log("prompt.compare", "prompt.compare", req.getAgentCode(),
+                "template=" + (req.getTemplateCode() != null ? req.getTemplateCode() : "auto")
+                        + ", error=" + result.getOrDefault("error", "none"));
+        return ApiResponse.success(result);
+    }
+
     // ============================================================
     //  save / publish / rollback
     // ============================================================
@@ -147,6 +161,16 @@ public class PromptAdminController {
         permissionService.require("prompt.save");
         var result = promptService.save(req.getAgentCode(), req.getContent(), req.getRevision());
         operationLogService.log("prompt.save", "prompt.save", req.getAgentCode(), "revision=" + result.revision());
+        return ApiResponse.success(result);
+    }
+
+    @Operation(summary = "新建智能体", description = "中文名自动生成 agentCode（拼音+序号），入库 v1.0/PUBLISHED，立即可被模板识别")
+    @PostMapping("/create")
+    public ApiResponse<AgentPromptService.CreateResult> create(@RequestBody CreateRequest req) {
+        permissionService.require("prompt.save");
+        var result = promptService.create(req.getModule(), req.getAgentName(), req.getContent());
+        operationLogService.log("prompt.save", "prompt.create", result.agentCode(),
+                "module=" + req.getModule() + ", name=" + req.getAgentName());
         return ApiResponse.success(result);
     }
 
@@ -355,6 +379,13 @@ public class PromptAdminController {
     // ============================================================
 
     @Data
+    public static class CreateRequest {
+        private String module;
+        private String agentName;
+        private String content;
+    }
+
+    @Data
     public static class SaveRequest {
         private String agentCode;
         private String content;
@@ -371,6 +402,15 @@ public class PromptAdminController {
     public static class RollbackRequest {
         private String targetVersion;
         private String reason;
+    }
+
+    @Data
+    public static class CompareRequest {
+        private String agentCode;
+        /** 草稿新提示词（sysPrompt 正文，不含全局约束） */
+        private String content;
+        /** 可选：mock 上下文归属模板 */
+        private String templateCode;
     }
 
     @Data

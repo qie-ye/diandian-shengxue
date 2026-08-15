@@ -231,6 +231,13 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Pinyin4j: 智能体 agentCode 自动生成（中文名转拼音） -->
+        <dependency>
+            <groupId>com.belerweb</groupId>
+            <artifactId>pinyin4j</artifactId>
+            <version>2.5.1</version>
+        </dependency>
+
         <!-- Spring Security Crypto (BCrypt) -->
         <dependency>
             <groupId>org.springframework.security</groupId>

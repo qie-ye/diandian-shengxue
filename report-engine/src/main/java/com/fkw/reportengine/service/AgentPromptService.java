@@ -72,6 +72,69 @@ public class AgentPromptService {
         return promptRepository.findByModuleOrderByIdAsc(module);
     }
 
+    // ============================================================
+    //  新建智能体（阶段 A，动态注册）
+    // ============================================================
+
+    /**
+     * 新建智能体 — 自动生成 agentCode（中文名转拼音，冲突加序号），入库 v1.0/PUBLISHED。
+     *
+     * @param module      模块（升学评估/多元升学/选科沙盘/学情诊断）
+     * @param agentName   中文名
+     * @param content     提示词正文（不含全局约束，运行时由 resolver 拼接）
+     * @return 创建结果（agentCode + versionId）
+     */
+    public CreateResult create(String module, String agentName, String content) {
+        if (module == null || !com.fkw.reportengine.appscope.agent.AgentCodeGenerator.MODULE_PREFIX.containsKey(module)) {
+            throw new ApiException(com.fkw.common.ErrorCode.PARAM_INVALID,
+                    "module 非法，必须为 升学评估/多元升学/选科沙盘/学情诊断");
+        }
+        if (agentName == null || agentName.isBlank()) {
+            throw new ApiException(com.fkw.common.ErrorCode.PARAM_INVALID, "智能体中文名不能为空");
+        }
+        if (content == null || content.isBlank()) {
+            throw new ApiException(com.fkw.common.ErrorCode.PARAM_INVALID, "提示词内容不能为空");
+        }
+
+        // 自动生成唯一 agentCode（中文名 → 拼音）
+        String base = com.fkw.reportengine.appscope.agent.AgentCodeGenerator.baseCode(module, agentName);
+        String agentCode = com.fkw.reportengine.appscope.agent.AgentCodeGenerator.uniqueCode(
+                base, code -> promptRepository.findByAgentCode(code).isPresent());
+
+        AgentPrompt p = new AgentPrompt();
+        p.setAgentCode(agentCode);
+        p.setModule(module);
+        p.setAgentName(agentName);
+        p.setDescription("新建智能体：" + agentName);
+        p.setContent(content);
+        p.setVersion("v1.0");
+        p.setPublishedAt(LocalDateTime.now());
+        p.setCreatedBy(operatorName());
+        p.setCreatedAt(LocalDateTime.now());
+        p.setUpdatedBy(operatorName());
+        p.setUpdatedAt(LocalDateTime.now());
+        promptRepository.save(p);
+
+        // 版本快照（NOT_RUN，待冒烟）
+        AgentPromptVersion v = new AgentPromptVersion();
+        v.setAgentCode(agentCode);
+        v.setVersion("v1.0");
+        v.setContent(content);
+        v.setSmokeStatus(SMOKE_NOT_RUN);
+        v.setPublishedAt(LocalDateTime.now());
+        v.setCreatedBy(operatorName());
+        versionRepository.save(v);
+
+        // 审计
+        audit(agentCode, AgentPromptChangeLog.OP_PUBLISH,
+                null, "v1.0", "v1.0", null, null, content);
+
+        log.info("[AgentPrompt] 新建智能体: code={}, name={}, module={}", agentCode, agentName, module);
+        return new CreateResult(agentCode, p.getId(), v.getId());
+    }
+
+    public record CreateResult(String agentCode, Long promptId, Long versionId) {}
+
     /**
      * 当前发布版 + 草稿（current 接口用）。
      */
