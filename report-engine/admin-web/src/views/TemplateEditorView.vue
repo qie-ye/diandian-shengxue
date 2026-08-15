@@ -2,6 +2,9 @@
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getToken, getUsername, apiFetch } from '@/api/http'
+import { useListCacheStore } from '@/stores/listCache'
+
+const listCache = useListCacheStore()
 
 /**
  * 模板编辑器页 — iframe 嵌入现有 static/editor/（拍板 #6：过渡方案）。
@@ -15,6 +18,8 @@ const ready = ref(false)
 const templateName = ref('')
 
 onMounted(async () => {
+  // 进入编辑器可能修改模板 → 失效模板列表缓存，返回时重拉保证状态新鲜
+  listCache.invalidateTemplate()
   const token = getToken()
   const username = getUsername()
   const code = route.params.templateCode as string

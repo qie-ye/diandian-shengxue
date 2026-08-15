@@ -3,6 +3,9 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
+import { useListCacheStore } from '@/stores/listCache'
+
+const listCache = useListCacheStore()
 
 /**
  * 模板管理列表页 — 按模块分组（志愿分析/升学评估/选科沙盘/多元升学/学情诊断），
@@ -43,11 +46,16 @@ const currentTemplates = computed(() =>
   templates.value.filter((t) => t.category === activeModule.value),
 )
 
-async function load() {
+async function load(force = false) {
+  if (!force && listCache.templateValid) {
+    templates.value = listCache.templateList!.data
+    return
+  }
   loading.value = true
   try {
     const res = await apiFetch<any>('/api/admin/template/list?size=100')
     templates.value = res?.content || []
+    listCache.setTemplateList(templates.value)
   } catch (e: any) {
     ElMessage.error(e?.message || '加载模板列表失败')
   } finally {
@@ -96,7 +104,7 @@ onMounted(load)
     <div class="tpl-list" v-loading="loading">
       <div class="list-header">
         <span class="lh-title">{{ MODULES[activeModule]?.label }} · 报告模板</span>
-        <el-button size="small" @click="load">刷新</el-button>
+        <el-button size="small" @click="load(true)">刷新</el-button>
       </div>
 
       <div v-if="currentTemplates.length" class="tpl-grid">

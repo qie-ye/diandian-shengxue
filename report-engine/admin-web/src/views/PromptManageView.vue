@@ -27,8 +27,10 @@ import type {
 } from '@/api/prompt'
 import { ConflictError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { useListCacheStore } from '@/stores/listCache'
 
 const auth = useAuthStore()
+const listCache = useListCacheStore()
 const canEdit = computed(() => auth.can('admin'))
 
 const route = useRoute()
@@ -112,6 +114,7 @@ async function handleSave() {
     const res = await savePrompt(activeAgent.value, editorContent.value,
       current.value.draft ? draftRevision.value : null)
     ElMessage.success(`草稿已保存（revision=${res.revision}）`)
+    listCache.invalidatePrompt()
     if (res.warnings.length > 0) {
       ElMessageBox.alert(res.warnings.join('\n'), '变量校验警告（已保存，发布时会拦截）', { type: 'warning' })
     }
@@ -154,6 +157,7 @@ async function handlePublish() {
   try {
     const res = await publishPrompt(activeAgent.value, draftBase.value, draftRevision.value)
     ElMessage.success(`发布成功：${current.value.version} → ${res.version}`)
+    listCache.invalidatePrompt()
     dirty.value = false
     await loadCurrent(activeAgent.value)
   } catch (e: any) {
@@ -198,6 +202,7 @@ async function handleRollback(targetVersion: string) {
   try {
     const res = await rollbackPrompt(activeAgent.value, targetVersion, 'MANUAL')
     ElMessage.success(`已回滚，新版本：${res.version}`)
+    listCache.invalidatePrompt()
     await loadCurrent(activeAgent.value)
   } catch (e: any) {
     ElMessage.error(e?.message || '回滚失败')
@@ -289,6 +294,7 @@ async function handleRollbackToVerified() {
   try {
     const res = await rollbackToVerified(activeAgent.value)
     ElMessage.success(`已回滚，新版本：${res.version}`)
+    listCache.invalidatePrompt()
     await loadCurrent(activeAgent.value)
     startSmokePolling()
   } catch (e: any) {

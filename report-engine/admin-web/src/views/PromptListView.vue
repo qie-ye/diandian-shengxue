@@ -4,6 +4,9 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { listPrompts } from '@/api/prompt'
 import type { PromptListItem } from '@/api/prompt'
+import { useListCacheStore } from '@/stores/listCache'
+
+const listCache = useListCacheStore()
 
 /**
  * 提示词管理列表页 — 按模块分组（升学评估/多元升学/选科沙盘/学情诊断），
@@ -32,10 +35,15 @@ const currentAgents = computed(() =>
   agents.value.filter((a) => a.module === activeModule.value),
 )
 
-async function load() {
+async function load(force = false) {
+  if (!force && listCache.promptValid) {
+    agents.value = listCache.promptList!.data
+    return
+  }
   loading.value = true
   try {
     agents.value = await listPrompts()
+    listCache.setPromptList(agents.value)
   } catch (e: any) {
     ElMessage.error(e?.message || '加载提示词列表失败')
   } finally {
@@ -78,7 +86,7 @@ onMounted(load)
     <div class="agent-list-wrap" v-loading="loading">
       <div class="list-header">
         <span class="lh-title">{{ MODULES[activeModule]?.label }} · Agent 提示词</span>
-        <el-button size="small" @click="load">刷新</el-button>
+        <el-button size="small" @click="load(true)">刷新</el-button>
       </div>
 
       <div v-if="currentAgents.length" class="agent-grid">
