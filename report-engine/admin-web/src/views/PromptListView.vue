@@ -2,7 +2,6 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import MonacoEditor from '@/components/MonacoEditor.vue'
 import { listPrompts, createPrompt, deletePrompt } from '@/api/prompt'
 import type { PromptListItem } from '@/api/prompt'
 import { useListCacheStore } from '@/stores/listCache'
@@ -185,7 +184,13 @@ onMounted(load)
           <div class="create-hint">将自动生成 agentCode（中文名转拼音，如 sxpg_zhuanyeduibifenxi）</div>
         </el-form-item>
         <el-form-item label="提示词内容" required>
-          <MonacoEditor v-if="createDialog" v-model="createForm.content" height="280px" />
+          <el-input
+            v-model="createForm.content"
+            type="textarea"
+            :rows="10"
+            placeholder="请输入提示词内容，可用 ${student.xxx} 等白名单变量"
+            style="font-family: monospace;"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
