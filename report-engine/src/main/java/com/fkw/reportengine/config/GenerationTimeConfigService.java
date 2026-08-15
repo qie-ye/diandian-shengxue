@@ -94,6 +94,42 @@ public class GenerationTimeConfigService {
     }
 
     /**
+     * 解析某报告生效的运营审核配置（提交时刻调用一次，含绝对时间戳）。
+     *
+     * @return reviewEnabled + 审核等待秒数（reviewSeconds>0 且 enabled 才进审核）
+     */
+    public ReviewConfig resolveReview(String templateCode, Integer level) {
+        GenTimeConfig cfg = getConfig();
+        if (!cfg.isReviewEnabled()) {
+            return ReviewConfig.disabled();
+        }
+        int seconds;
+        Integer override = cfg.getReviewOverrideSeconds(templateCode, level);
+        if (override != null) {
+            seconds = override;
+        } else {
+            seconds = cfg.getReviewMinutes() * 60;
+        }
+        long now = System.currentTimeMillis();
+        return new ReviewConfig(true, seconds, now + seconds * 1000L);
+    }
+
+    /** 运营审核配置解析结果（含绝对截止时刻，仅提交/完成时刻使用） */
+    @Data
+    public static class ReviewConfig {
+        /** 是否启用审核 */
+        private final boolean enabled;
+        /** 审核等待秒数 */
+        private final int reviewSeconds;
+        /** 参考截止时刻(epoch ms) */
+        private final long reviewDeadline;
+
+        public static ReviewConfig disabled() {
+            return new ReviewConfig(false, 0, 0L);
+        }
+    }
+
+    /**
      * 运营更新配置（写 Redis 即时生效 + 范围校验 + 审计落库）
      */
     public GenTimeConfig updateConfig(GenTimeConfig config) {
@@ -141,6 +177,9 @@ public class GenerationTimeConfigService {
         if (cfg.getDefaultMinutes() < 1 || cfg.getDefaultMinutes() > 1440) {
             throw new ApiException(ErrorCode.CONFIG_INVALID.getCode(), "defaultMinutes 必须在 1~1440 之间");
         }
+        if (cfg.getReviewMinutes() < 1 || cfg.getReviewMinutes() > 1440) {
+            throw new ApiException(ErrorCode.CONFIG_INVALID.getCode(), "reviewMinutes 必须在 1~1440 之间");
+        }
         if (cfg.getStatsWindowDays() < 1 || cfg.getStatsWindowDays() > 90) {
             throw new ApiException(ErrorCode.CONFIG_INVALID.getCode(), "statsWindowDays 必须在 1~90 之间");
         }
@@ -160,10 +199,16 @@ public class GenerationTimeConfigService {
             for (var byLevel : cfg.getTemplates().values()) {
                 if (byLevel == null) continue;
                 for (var ov : byLevel.values()) {
-                    if (ov != null && ov.getOverrideMinutes() != null
+                    if (ov == null) continue;
+                    if (ov.getOverrideMinutes() != null
                             && (ov.getOverrideMinutes() < 1 || ov.getOverrideMinutes() > 1440)) {
                         throw new ApiException(ErrorCode.CONFIG_INVALID.getCode(),
                             "overrideMinutes 必须在 1~1440 之间");
+                    }
+                    if (ov.getReviewOverrideMinutes() != null
+                            && (ov.getReviewOverrideMinutes() < 1 || ov.getReviewOverrideMinutes() > 1440)) {
+                        throw new ApiException(ErrorCode.CONFIG_INVALID.getCode(),
+                            "reviewOverrideMinutes 必须在 1~1440 之间");
                     }
                 }
             }

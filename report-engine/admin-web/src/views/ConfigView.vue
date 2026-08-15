@@ -13,7 +13,7 @@ const canEdit = computed(() => auth.can('admin'))
  * 按模块分组展示每报告调参表。
  */
 
-interface TemplateOverride { overrideMinutes: number | null }
+interface TemplateOverride { overrideMinutes: number | null; reviewOverrideMinutes: number | null }
 interface GenTimeConfig {
   enabled: boolean
   sourceMode: string
@@ -22,6 +22,8 @@ interface GenTimeConfig {
   statsMinSeconds: number
   statsMaxSeconds: number
   minSamples: number
+  reviewEnabled: boolean
+  reviewMinutes: number
   templates: Record<string, Record<string, TemplateOverride>>
 }
 
@@ -29,6 +31,7 @@ interface ConfigRow {
   code: string
   level: number
   minutes: number
+  reviewMinutes: number
 }
 
 const MODULES: Record<string, { label: string; icon: string }> = {
@@ -47,6 +50,8 @@ const config = ref<GenTimeConfig>({
   statsMinSeconds: 3,
   statsMaxSeconds: 120,
   minSamples: 5,
+  reviewEnabled: false,
+  reviewMinutes: 30,
   templates: {},
 })
 
@@ -93,8 +98,11 @@ async function load() {
     rows.value = []
     for (const [code, byLevel] of Object.entries(cfg.templates || {})) {
       for (const [level, ov] of Object.entries(byLevel)) {
-        if (ov?.overrideMinutes != null) {
-          rows.value.push({ code, level: Number(level), minutes: ov.overrideMinutes })
+        if (ov?.overrideMinutes != null || ov?.reviewOverrideMinutes != null) {
+          rows.value.push({
+            code, level: Number(level), minutes: ov?.overrideMinutes ?? 5,
+            reviewMinutes: ov?.reviewOverrideMinutes ?? 30,
+          })
         }
       }
     }
@@ -106,7 +114,7 @@ async function load() {
 }
 
 function addRow() {
-  rows.value.push({ code: '', level: 1, minutes: 5 })
+  rows.value.push({ code: '', level: 1, minutes: 5, reviewMinutes: 30 })
 }
 
 function removeRow(r: ConfigRow) {
@@ -120,9 +128,12 @@ async function save() {
     // rows → templates map
     const tplMap: Record<string, Record<string, TemplateOverride>> = {}
     for (const r of rows.value) {
-      if (!r.code || r.minutes == null) continue
+      if (!r.code) continue
       if (!tplMap[r.code]) tplMap[r.code] = {}
-      tplMap[r.code][String(r.level)] = { overrideMinutes: r.minutes }
+      tplMap[r.code][String(r.level)] = {
+        overrideMinutes: r.minutes,
+        reviewOverrideMinutes: r.reviewMinutes,
+      }
     }
     const payload = {
       ...config.value,
@@ -187,6 +198,21 @@ onMounted(load)
       </el-form>
     </el-card>
 
+    <!-- 运营审核（生成完成后人工放行） -->
+    <el-card shadow="never" class="cfg-card" style="margin-top: 16px">
+      <template #header>运营审核（生成完成 → 人工校验放行）</template>
+      <el-form label-width="200px" label-position="left">
+        <el-form-item label="启用运营审核">
+          <el-switch v-model="config.reviewEnabled" />
+          <span class="cfg-hint">开 = 生成完成后进入待审核窗口，运营预览放行后用户可见；超时自动放行。进度条按「生成+审核」总时长平滑走</span>
+        </el-form-item>
+        <el-form-item label="审核等待分钟">
+          <el-input-number v-model="config.reviewMinutes" :min="1" :max="1440" />
+          <span class="cfg-hint">生成完成后的等待窗口，超时未放行自动展示给用户（1~1440）</span>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
     <!-- 每报告调参 -->
     <el-card shadow="never" class="cfg-card" style="margin-top: 16px">
       <template #header>
@@ -242,9 +268,14 @@ onMounted(load)
             <el-input-number v-model="row.minutes" :min="1" :max="1440" size="small" />
           </template>
         </el-table-column>
-        <el-table-column label="生效" width="110">
+        <el-table-column label="审核等待分钟 (1~1440)" width="180">
           <template #default="{ row }">
-            <span class="effect-hint">{{ row.code || '未选模板' }} · level {{ row.level }} → {{ row.minutes }} 分钟</span>
+            <el-input-number v-model="row.reviewMinutes" :min="1" :max="1440" size="small" />
+          </template>
+        </el-table-column>
+        <el-table-column label="生效" width="200">
+          <template #default="{ row }">
+            <span class="effect-hint">{{ row.code || '未选模板' }} · level {{ row.level }} → 生成{{ row.minutes }}分 / 审核{{ row.reviewMinutes }}分</span>
           </template>
         </el-table-column>
         <el-table-column width="80">
@@ -255,7 +286,7 @@ onMounted(load)
       </el-table>
       <el-empty v-if="!currentRows.length && !loading" description="该模块暂无单独配置（走兜底默认分钟）" />
       <div class="cfg-footer-hint">
-        每个 (模板, 等级) 单独设等待分钟；保存后即时生效，无需重启
+        每个 (模板, 等级) 单独设生成等待分钟 与 审核等待分钟；保存后即时生效，无需重启
       </div>
     </el-card>
   </div>

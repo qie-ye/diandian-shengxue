@@ -100,6 +100,10 @@ public class ReportGenerationService {
     @Autowired(required = false)
     private ReportAuditService auditService;
 
+    /** 内容兜底失败人工干预站内信服务（可选，缺失不阻断） */
+    @Autowired(required = false)
+    private ReportInterventionService interventionService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final TemplateRenderer templateRenderer;
     private final JdbcTemplate jdbcTemplate;
@@ -151,6 +155,11 @@ public class ReportGenerationService {
         GenerationTimeConfigService.ResolvedResult resolved =
                 generationTimeConfigService.resolve(request.getTemplateCode(), request.getLevel());
 
+        // 运营审核: 生成完成后等待人工放行（超时自动放行）。visibleTimeDisplay 叠加审核时长，
+        // 用户端进度条从一开始按"生成+审核"总时长平滑铺；visibleTimeOriginal 仍为生成节拍基准（pacing 不变）。
+        GenerationTimeConfigService.ReviewConfig reviewConfig =
+                generationTimeConfigService.resolveReview(request.getTemplateCode(), request.getLevel());
+
         String taskId = createTaskWithLock(request, idempotencyKey);
 
         // 仪式感开启时顺延幂等TTL，覆盖等待期重复提交返回同一taskId（防重复扣能量豆）
@@ -158,7 +167,7 @@ public class ReportGenerationService {
 
         int energyCost = resolveEnergyCost(request.getLevel());
 
-        deductAndDispatch(request, taskId, energyCost, resolved);
+        deductAndDispatch(request, taskId, energyCost, resolved, reviewConfig);
         return taskId;
     }
 
@@ -335,7 +344,8 @@ public class ReportGenerationService {
      * 能量豆预扣 + 任务状态初始化 + 异步派发生成任务
      */
     private void deductAndDispatch(ReportUserController.GenerateRequest request, String taskId, int energyCost,
-                                   GenerationTimeConfigService.ResolvedResult resolved) {
+                                   GenerationTimeConfigService.ResolvedResult resolved,
+                                   GenerationTimeConfigService.ReviewConfig reviewConfig) {
         if (!tryDeductEnergy(request.getUserId(), energyCost, taskId) && energyCost > 0) {
             log.warn("[ReportGenerationService] 能量豆预扣失败(已降级跳过): userId={}, taskId={}",
                     request.getUserId(), taskId);
@@ -350,6 +360,17 @@ public class ReportGenerationService {
         if (resolved != null && resolved.isEnabled() && resolved.getReferenceSeconds() > 0) {
             status.setVisibleTimeOriginal(resolved.getVisibleTimeOriginal());
             status.setVisibleTimeDisplay(resolved.getVisibleTimeDisplay());
+        }
+        // 运营审核：visibleTimeDisplay 叠加审核时长（进度总时长=生成+审核），reviewSeconds 供 finalize 计算截止
+        if (reviewConfig != null && reviewConfig.isEnabled() && reviewConfig.getReviewSeconds() > 0) {
+            status.setReviewStatus("PENDING");
+            status.setReviewSeconds((long) reviewConfig.getReviewSeconds());
+            if (status.getVisibleTimeDisplay() != null) {
+                status.setVisibleTimeDisplay(status.getVisibleTimeDisplay() + reviewConfig.getReviewSeconds() * 1000L);
+            } else {
+                // 仪式感关闭但开启审核：以"生成完成时刻+审核时长"为进度总时长，保证进度平滑而非卡死
+                status.setVisibleTimeDisplay(status.getCreateTime() + reviewConfig.getReviewSeconds() * 1000L);
+            }
         }
         status.setVisibleStatus("no");
         saveTaskStatus(taskId, status);
@@ -457,10 +478,13 @@ public class ReportGenerationService {
             st.setTaskId(taskId);
             st.setPdfUrl(log.getPdfUrl());
             st.setCreateTime(log.getCreatedAt() != null ? toEpochMs(log.getCreatedAt()) : null);
+            // 运营审核状态从 DB 恢复（重启后 Redis 丢失，避免审核中的报告被误判为立即可见）
+            st.setReviewStatus(log.getReviewStatus());
+            st.setReviewUntil(log.getReviewUntil());
             if (log.getStatus() == ReportGenerationLog.GenerationStatus.SUCCESS) {
                 st.setStatus("SUCCESS");
-                st.setProgressPercent(100);
-                st.setVisibleStatus("yes");
+                st.setProgressPercent("PENDING".equals(log.getReviewStatus()) ? 95 : 100);
+                st.setVisibleStatus("PENDING".equals(log.getReviewStatus()) ? "no" : "yes");
             } else if (log.getStatus() == ReportGenerationLog.GenerationStatus.PENDING
                     || log.getStatus() == ReportGenerationLog.GenerationStatus.GENERATING) {
                 // 引擎重启中断的孤儿任务：DB 标记 FAILED + 返回中断提示
@@ -512,6 +536,15 @@ public class ReportGenerationService {
                 saveTaskStatus(taskId, status);
             }
         }
+        // 运营审核：超时自动放行（懒判定，幂等；DB 兜底由定时扫表负责）
+        if ("PENDING".equals(status.getReviewStatus())
+                && status.getReviewUntil() != null && now >= status.getReviewUntil()) {
+            status.setReviewStatus("AUTO_RELEASED");
+            status.setProgressPercent(100);
+            saveTaskStatus(taskId, status);
+            log.info("[ReportGenerationService] taskId={} 审核超时自动放行", taskId);
+            tryAutoReleaseDb(taskId);
+        }
         int raw = ProgressPolicy.computeRaw(status, now);
         Integer peak = getPeak(taskId);
         int peakVal = peak != null ? peak : 0;
@@ -534,7 +567,59 @@ public class ReportGenerationService {
 
     private boolean isVisible(ReportUserController.TaskStatus status) {
         String st = status.getStatus();
-        return "SUCCESS".equals(st) || "SUCCESS_HTML_ONLY".equals(st);
+        if (!("SUCCESS".equals(st) || "SUCCESS_HTML_ONLY".equals(st))) {
+            return false;
+        }
+        // 审核中不可见；放行(APPROVED/AUTO_RELEASED)或未启用(null)可见
+        return !"PENDING".equals(status.getReviewStatus());
+    }
+
+    /** 该任务是否命中运营审核（submit 时已置 reviewStatus=PENDING 且带 reviewSeconds） */
+    private boolean reviewEnabled(ReportUserController.TaskStatus s) {
+        return s != null && "PENDING".equals(s.getReviewStatus()) && s.getReviewSeconds() != null
+                && s.getReviewSeconds() > 0;
+    }
+
+    // ============ 运营审核：放行 / 自动放行 ============
+
+    /** 运营放行：立即对用户可见（Redis + DB 同步） */
+    public boolean releaseReport(String taskId, String operator) {
+        ReportUserController.TaskStatus s = getTaskStatus(taskId);
+        if (s != null) {
+            if (!"PENDING".equals(s.getReviewStatus())) {
+                log.warn("[ReportGenerationService] 非待审核状态，不可放行: taskId={}, reviewStatus={}",
+                        taskId, s.getReviewStatus());
+                return false;
+            }
+            s.setReviewStatus("APPROVED");
+            s.setProgressPercent(100);
+            saveTaskStatus(taskId, s);
+        }
+        if (jdbcTemplate != null) {
+            try {
+                jdbcTemplate.update(
+                    "UPDATE t_report_generation_log SET review_status='APPROVED', reviewed_by=?, reviewed_at=NOW(), updated_at=NOW() "
+                            + "WHERE task_id=? AND review_status='PENDING'",
+                    operator, taskId);
+            } catch (Exception e) {
+                log.warn("[ReportGenerationService] 放行DB同步失败(非致命): taskId={}, error={}", taskId, e.getMessage());
+            }
+        }
+        log.info("[ReportGenerationService] 运营放行报告: taskId={}, operator={}", taskId, operator);
+        return true;
+    }
+
+    /** 审核超时自动放行 → DB 落 AUTO_RELEASED（幂等；Redis 态由 applyDisplay 懒判定写入） */
+    private void tryAutoReleaseDb(String taskId) {
+        if (jdbcTemplate == null) return;
+        try {
+            jdbcTemplate.update(
+                "UPDATE t_report_generation_log SET review_status='AUTO_RELEASED', updated_at=NOW() "
+                        + "WHERE task_id=? AND review_status='PENDING'",
+                taskId);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 自动放行DB同步失败(非致命): taskId={}, error={}", taskId, e.getMessage());
+        }
     }
 
     private static final String PEAK_KEY_PREFIX = "report:task:peak:";
@@ -984,12 +1069,28 @@ public class ReportGenerationService {
                 ctx.dataContext.put("ai", aiData);
 
                 // 展示前自查：重试后仍缺失/降级的板块 → 记日志（模板按 fallback 显示占位，不阻断完整报告）
+                // 仍缺失时落站内信人工干预（异步、非致命）
                 try {
                     AgentConfig agentCfg = templateService.loadAgentConfig(ctx.template.getTemplateCode());
-                    Set<String> stillMissing = GenericAgentOrchestrator.collectMissingKeys(aiData, agentCfg);
+                    Set<String> stillMissing = new java.util.LinkedHashSet<>(
+                            GenericAgentOrchestrator.collectMissingKeys(aiData, agentCfg));
+                    // 旧链路（zhiyuan_*，无 agent_config）：meta Map 中出现 FALLBACK 即视为板块降级
+                    Object meta = aiData.get("meta");
+                    if (meta instanceof Map<?, ?> metaMap) {
+                        for (Map.Entry<?, ?> e : metaMap.entrySet()) {
+                            if ("FALLBACK".equals(String.valueOf(e.getValue()))) {
+                                stillMissing.add("meta." + e.getKey());
+                            }
+                        }
+                    }
                     if (!stillMissing.isEmpty()) {
                         log.warn("[ReportGenerationService] taskId={} 展示前自查: 内容仍缺失/降级(重试已尽力)={}, 报告将显示降级占位",
                                 taskId, stillMissing);
+                        if (interventionService != null) {
+                            interventionService.notifyDegraded(taskId, ctx.template.getTemplateCode(),
+                                    ctx.studentId, ctx.userId, new java.util.ArrayList<>(stillMissing),
+                                    "展示前自查发现内容缺失/降级(重试用尽): " + stillMissing);
+                        }
                     } else {
                         log.info("[ReportGenerationService] taskId={} 展示前自查通过: AI板块内容完整", taskId);
                     }
@@ -1047,6 +1148,17 @@ public class ReportGenerationService {
         if (s != null) {
             s.setPdfUrl(ctx.pdfUrl);
             s.setHtmlPreview(ctx.html);
+            // 运营审核：命中配置 → 进入 PENDING，visibleStatus=no（applyDisplay 判定），超时自动放行
+            if (Boolean.TRUE.equals(reviewEnabled(s))) {
+                long reviewSeconds = s.getReviewSeconds() != null ? s.getReviewSeconds() : 0L;
+                s.setReviewStatus("PENDING");
+                s.setReviewUntil(System.currentTimeMillis() + reviewSeconds * 1000L);
+                s.setProgressPercent(95);
+            } else {
+                s.setReviewStatus(null);
+                s.setReviewUntil(null);
+                s.setProgressPercent(100);
+            }
             saveTaskStatus(taskId, s);
         }
         // 清理动态延长计数 key，防堆积
@@ -1080,12 +1192,18 @@ public class ReportGenerationService {
             long realComputeMs = Math.max(0L, finishMs - ctx.computeStartMs - ctx.paddedMs);
             long totalCostMs = Math.max(0L, finishMs - ctx.computeStartMs);
             Long visibleTime = ctx.visibleTimeOriginal > 0 ? ctx.visibleTimeOriginal : null;
+            // 运营审核字段（从任务状态读取，finalize 已写入）
+            ReportUserController.TaskStatus ts = getTaskStatus(taskId);
+            String reviewStatus = ts != null ? ts.getReviewStatus() : null;
+            Long reviewUntil = ts != null ? ts.getReviewUntil() : null;
             String sql = """
                 INSERT INTO t_report_generation_log
                   (task_id, template_code, template_id, template_version, student_id, user_id,
                    level, status, html_content, data_context_snapshot, report_title,
-                   real_compute_ms, total_cost_ms, visible_time, created_at, updated_at)
-                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, ?, ?, ?, ?, NOW(), NOW())
+                   real_compute_ms, total_cost_ms, visible_time,
+                   review_status, review_until, reviewed_by, reviewed_at,
+                   created_at, updated_at)
+                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
                 ON DUPLICATE KEY UPDATE
                   status = VALUES(status),
                   html_content = VALUES(html_content),
@@ -1094,6 +1212,8 @@ public class ReportGenerationService {
                   real_compute_ms = VALUES(real_compute_ms),
                   total_cost_ms = VALUES(total_cost_ms),
                   visible_time = VALUES(visible_time),
+                  review_status = VALUES(review_status),
+                  review_until = VALUES(review_until),
                   updated_at = NOW()
                 """;
             long studentId = ctx.studentId;
@@ -1103,7 +1223,8 @@ public class ReportGenerationService {
                     ? ((Number) ctx.dataContext.getOrDefault("level", 1)).intValue() : 1;
             jdbcTemplate
                 .update(sql, taskId, ctx.template.getTemplateCode(),
-                    studentId, userId, level, html, snapshot, reportTitle, realComputeMs, totalCostMs, visibleTime);
+                    studentId, userId, level, html, snapshot, reportTitle, realComputeMs, totalCostMs, visibleTime,
+                    reviewStatus, reviewUntil, null, null);
             log.info("[ReportGenerationService] taskId={} 数据快照已保存, html={} chars, data={} chars, realComputeMs={}ms, totalCostMs={}ms",
                     taskId, html != null ? html.length() : 0, snapshot != null ? snapshot.length() : 0,
                     realComputeMs, totalCostMs);

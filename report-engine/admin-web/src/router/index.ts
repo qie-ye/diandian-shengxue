@@ -79,6 +79,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '操作日志', group: 'observe', nav: true },
   },
   {
+    path: '/reports',
+    name: 'reports',
+    component: () => import('@/views/ReportRecordsView.vue'),
+    meta: { title: '报告中心', group: 'observe', nav: true },
+  },
+  {
     path: '/playground',
     name: 'playground',
     component: () => import('@/views/PlaygroundView.vue'),

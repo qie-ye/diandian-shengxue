@@ -29,6 +29,17 @@ public final class ProgressPolicy {
     public static int computeRaw(TaskStatus status, long now) {
         String st = status.getStatus();
         if ("SUCCESS".equals(st) || "SUCCESS_HTML_ONLY".equals(st)) {
+            // 运营审核中：进度按"生成+审核"总时长时间曲线平滑走，封顶95（放行才到100）
+            if ("PENDING".equals(status.getReviewStatus())) {
+                Long start = status.getCreateTime();
+                Long display = status.getVisibleTimeDisplay() != null
+                        ? status.getVisibleTimeDisplay() : status.getVisibleTimeOriginal();
+                if (start == null || display == null || display <= start) {
+                    return 95;
+                }
+                double frac = Math.min(1.0, (double) (now - start) / (display - start));
+                return Math.min(95, 10 + (int) (frac * 80));
+            }
             return 100;
         }
         if ("FAILED".equals(st)) {

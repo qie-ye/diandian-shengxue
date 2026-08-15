@@ -276,6 +276,12 @@ public class ReportUserController {
         private Long visibleTimeDisplay;
         /** 可见性：SUCCESS/SUCCESS_HTML_ONLY='yes'，其余'no'（FAILED 也是 'no'，失败态以 status==FAILED 为权威标注） */
         private String visibleStatus;
+        /** 运营审核：null=未启用；PENDING=待审核；APPROVED=运营放行；AUTO_RELEASED=超时自动放行 */
+        private String reviewStatus;
+        /** 运营审核截止时刻(epoch ms)，超时未放行则自动展示 */
+        private Long reviewUntil;
+        /** 审核等待秒数（submit 时刻捕获，finalize 计算截止用） */
+        private Long reviewSeconds;
         /** 开发预览: 生成的HTML源码 */
         private String htmlPreview;
     }

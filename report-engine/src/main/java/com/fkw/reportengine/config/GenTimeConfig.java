@@ -50,6 +50,14 @@ public class GenTimeConfig {
     @Max(1000)
     private int minSamples = 5;
 
+    /** 审核总开关：true=生成完成后进入待运营审核（超时自动放行），false=完即见 */
+    private boolean reviewEnabled = false;
+
+    /** 审核等待分钟（生成完成后的等待窗口，超时未放行自动展示），1~1440 */
+    @Min(1)
+    @Max(1440)
+    private int reviewMinutes = 30;
+
     /** 每 (template_code, level) 的单独覆盖 */
     private Map<String, Map<String, TemplateOverride>> templates = new HashMap<>();
 
@@ -65,11 +73,28 @@ public class GenTimeConfig {
         return ov.getOverrideMinutes() * 60;
     }
 
+    /**
+     * 获取某报告生效的审核等待覆盖秒数（无覆盖返回 null）
+     */
+    public Integer getReviewOverrideSeconds(String templateCode, Integer level) {
+        if (templateCode == null || level == null) return null;
+        Map<String, TemplateOverride> byLevel = templates.get(templateCode);
+        if (byLevel == null) return null;
+        TemplateOverride ov = byLevel.get(String.valueOf(level));
+        if (ov == null || ov.getReviewOverrideMinutes() == null) return null;
+        return ov.getReviewOverrideMinutes() * 60;
+    }
+
     @Data
     public static class TemplateOverride {
         /** 人工覆盖分钟（必须 >0，无 0 语义），1~1440 */
         @Min(1)
         @Max(1440)
         private Integer overrideMinutes;
+
+        /** 审核等待覆盖分钟（必须 >0，无 0 语义），1~1440 */
+        @Min(1)
+        @Max(1440)
+        private Integer reviewOverrideMinutes;
     }
 }

@@ -83,6 +83,22 @@ public class ReportGenerationLog {
     @Column(name = "visible_time")
     private Long visibleTime;
 
+    /** 运营审核状态：PENDING/APPROVED/AUTO_RELEASED（NULL=未启用） */
+    @Column(name = "review_status", length = 20)
+    private String reviewStatus;
+
+    /** 审核截止时刻(epoch ms)，超时未放行自动展示 */
+    @Column(name = "review_until")
+    private Long reviewUntil;
+
+    /** 放行人 */
+    @Column(name = "reviewed_by", length = 64)
+    private String reviewedBy;
+
+    /** 放行时间 */
+    @Column(name = "reviewed_at")
+    private LocalDateTime reviewedAt;
+
     /** 数据上下文快照（JSON），记录生成时使用的输入数据，用于问题复现 */
     @Column(name = "data_context_snapshot", columnDefinition = "LONGTEXT", length = Integer.MAX_VALUE)
     private String dataContextSnapshot;
