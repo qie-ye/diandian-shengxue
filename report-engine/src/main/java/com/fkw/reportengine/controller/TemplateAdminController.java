@@ -133,6 +133,17 @@ public class TemplateAdminController {
         return ApiResponse.success(result);
     }
 
+    @Operation(summary = "复制模板为草稿", description = "复制源模板内容+可换agent_config，新模板status=0；支持新建智能体自由组合")
+    @PostMapping("/copy")
+    public ApiResponse<ReportTemplate> copy(@RequestBody CopyRequest req) {
+        permissionService.require("template.save");
+        var result = templateService.copyTemplate(
+                req.getSourceTemplateId(), req.getNewTemplateCode(), req.getNewTemplateName(), req.getNewAgentConfig());
+        operationLogService.log("template.save", "template.copy", result.getTemplateCode(),
+                "source=" + req.getSourceTemplateId());
+        return ApiResponse.success(result);
+    }
+
     /**
      * 保存模板章节
      * POST /api/admin/template/{id}/sections
@@ -748,6 +759,21 @@ public class TemplateAdminController {
         private Map<String, Object> previewData;
         /** 可选：直接传入模板源码做无状态渲染（无需先保存），优先于 templateId */
         private String htmlContent;
+    }
+
+    /**
+     * 复制模板请求。
+     */
+    @Data
+    public static class CopyRequest {
+        /** 源模板 ID */
+        private Long sourceTemplateId;
+        /** 新模板 code */
+        private String newTemplateCode;
+        /** 新模板名称 */
+        private String newTemplateName;
+        /** 新 agent_config JSON（可换编排，含新建智能体） */
+        private String newAgentConfig;
     }
 
     /**

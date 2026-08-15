@@ -312,6 +312,58 @@ public class TemplateService {
         return versionRepository.findByTemplateIdOrderBySnapshotAtDesc(templateId);
     }
 
+    /**
+     * 复制模板为草稿（阶段 B1：复制模板换 agent）。
+     *
+     * <p>复制源模板的 html/css/data_source/variables/preview，替换 agent_config 为新编排
+     * （运营可自由勾选挂配，含新建智能体），新模板 status=0（草稿）。
+     *
+     * @param sourceTemplateId 源模板 id
+     * @param newTemplateCode  新模板 code（唯一）
+     * @param newTemplateName  新模板名称
+     * @param newAgentConfig   新 agent_config JSON（可为 null = 继承源）
+     * @return 新模板
+     */
+    @Transactional
+    public ReportTemplate copyTemplate(Long sourceTemplateId, String newTemplateCode,
+                                       String newTemplateName, String newAgentConfig) {
+        if (newTemplateCode == null || newTemplateCode.isBlank()) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "新模板 code 不能为空");
+        }
+        if (templateRepository.findByTemplateCode(newTemplateCode).isPresent()) {
+            throw new ApiException(ErrorCode.TEMPLATE_CODE_EXISTS, "模板 code 已存在: " + newTemplateCode);
+        }
+        ReportTemplate src = findById(sourceTemplateId);
+
+        ReportTemplate copy = new ReportTemplate();
+        copy.setTemplateCode(newTemplateCode);
+        copy.setTemplateName(newTemplateName != null ? newTemplateName : src.getTemplateName() + "（副本）");
+        copy.setCategory(src.getCategory());
+        copy.setHtmlContent(src.getHtmlContent());
+        copy.setCssContent(src.getCssContent());
+        copy.setVariablesContract(src.getVariablesContract());
+        copy.setPreviewData(src.getPreviewData());
+        copy.setDataSourceConfig(src.getDataSourceConfig());
+        copy.setAiSchema(src.getAiSchema());
+        copy.setFactCheckConfig(src.getFactCheckConfig());
+        copy.setFallbackConfig(src.getFallbackConfig());
+        copy.setCorrectionModel(src.getCorrectionModel());
+        copy.setThemeId(src.getThemeId());
+        // agent_config：允许替换编排（新 agent 组合）
+        copy.setAgentConfig(newAgentConfig != null && !newAgentConfig.isBlank()
+                ? newAgentConfig : src.getAgentConfig());
+        copy.setVersion("v1.0");
+        copy.setStatus(0); // 草稿
+        copy.setVersionGrayPercent(0);
+        copy.setAgentGrayPercent(0);
+        copy.setCreatedAt(java.time.LocalDateTime.now());
+        copy.setUpdatedAt(java.time.LocalDateTime.now());
+
+        ReportTemplate saved = templateRepository.save(copy);
+        log.info("[TemplateService] 复制模板: {} -> {} (status=DRAFT)", src.getTemplateCode(), newTemplateCode);
+        return saved;
+    }
+
     @Transactional
     public ReportTemplate restoreVersion(Long versionId) {
         if (versionRepository == null) throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND,

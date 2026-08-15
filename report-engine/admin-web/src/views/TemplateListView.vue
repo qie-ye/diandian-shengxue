@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import AgentConfigEditor from '@/components/AgentConfigEditor.vue'
 import { apiFetch } from '@/api/http'
 import { useListCacheStore } from '@/stores/listCache'
 
@@ -9,7 +10,7 @@ const listCache = useListCacheStore()
 
 /**
  * 模板管理列表页 — 按模块分组（志愿分析/升学评估/选科沙盘/多元升学/学情诊断），
- * 点击具体报告卡片才进入模板编辑（iframe 嵌入旧编辑器）。
+ * 点击具体报告卡片进入模板编辑；支持复制为报告/新建报告（自由组合智能体）。
  */
 
 const router = useRouter()
@@ -77,6 +78,89 @@ function enterEditor(t: TemplateItem) {
   router.push(`/template/${t.templateCode}/edit`)
 }
 
+// ============ 复制为报告 ============
+const copyDialog = ref(false)
+const copyForm = ref<{ sourceTemplateId: number | null; newTemplateCode: string; newTemplateName: string; agentConfig: string }>(
+  { sourceTemplateId: null, newTemplateCode: '', newTemplateName: '', agentConfig: '' },
+)
+const copying = ref(false)
+
+async function openCopy(t: TemplateItem) {
+  copyForm.value = { sourceTemplateId: t.id, newTemplateCode: '', newTemplateName: `${t.templateName}（副本）`, agentConfig: '' }
+  // 加载源模板的 agent_config 作为默认编排
+  try {
+    const detail = await apiFetch<any>(`/api/admin/template/${t.id}`)
+    copyForm.value.agentConfig = detail?.agentConfig || '{"orchestrator":"generic_parallel","agents":[]}'
+  } catch {
+    copyForm.value.agentConfig = '{"orchestrator":"generic_parallel","agents":[]}'
+  }
+  copyDialog.value = true
+}
+
+async function submitCopy() {
+  if (!copyForm.value.newTemplateCode) { ElMessage.warning('请填写新模板 code'); return }
+  copying.value = true
+  try {
+    const res = await apiFetch('/api/admin/template/copy', {
+      method: 'POST',
+      body: copyForm.value,
+    })
+    ElMessage.success(`已复制为新模板：${res.templateCode}`)
+    copyDialog.value = false
+    listCache.invalidateTemplate()
+    await load(true)
+    router.push(`/template/${res.templateCode}/edit`)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '复制失败')
+  } finally {
+    copying.value = false
+  }
+}
+
+// ============ 新建报告（从零，第一版从简） ============
+const createDialog = ref(false)
+const createStep = ref(0)
+const createForm = ref<{ templateCode: string; templateName: string; category: string; agentConfig: string }>(
+  { templateCode: '', templateName: '', category: 'EVALUATION', agentConfig: '' },
+)
+const creating = ref(false)
+const createSteps = ['基本信息', '挂载智能体']
+
+function openCreate() {
+  createStep.value = 0
+  createForm.value = { templateCode: '', templateName: '', category: activeModule.value, agentConfig: '' }
+  createDialog.value = true
+}
+
+async function submitCreate() {
+  if (!createForm.value.templateCode) { ElMessage.warning('请填写模板 code'); return }
+  if (!createForm.value.templateName) { ElMessage.warning('请填写模板名称'); return }
+  creating.value = true
+  try {
+    // 骨架 HTML（第一版从简，板块由后续编辑器搭建）
+    const skeleton = `<html><body><h1>${createForm.value.templateName}</h1><p>（请在模板编辑器中搭建板块内容）</p></body></html>`
+    const body = {
+      templateCode: createForm.value.templateCode,
+      templateName: createForm.value.templateName,
+      category: createForm.value.category,
+      htmlContent: skeleton,
+      agentConfig: createForm.value.agentConfig || '{"orchestrator":"generic_parallel","agents":[]}',
+      status: 0,
+      version: 'v1.0',
+    }
+    const res = await apiFetch('/api/admin/template/save', { method: 'POST', body })
+    ElMessage.success(`报告已创建：${res.templateCode}`)
+    createDialog.value = false
+    listCache.invalidateTemplate()
+    await load(true)
+    router.push(`/template/${res.templateCode}/edit`)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '创建失败')
+  } finally {
+    creating.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -104,7 +188,12 @@ onMounted(load)
     <div class="tpl-list" v-loading="loading">
       <div class="list-header">
         <span class="lh-title">{{ MODULES[activeModule]?.label }} · 报告模板</span>
-        <el-button size="small" @click="load(true)">刷新</el-button>
+        <div class="lh-actions">
+          <el-button type="primary" size="small" @click="openCreate">
+            <el-icon><Plus /></el-icon> 新建报告
+          </el-button>
+          <el-button size="small" @click="load(true)">刷新</el-button>
+        </div>
       </div>
 
       <div v-if="currentTemplates.length" class="tpl-grid">
@@ -125,11 +214,67 @@ onMounted(load)
           </div>
           <div class="tc-action">
             <el-icon><Right /></el-icon> 进入编辑
+            <el-button size="small" text type="primary" style="margin-left:auto;" @click.stop="openCopy(t)">
+              复制为报告
+            </el-button>
           </div>
         </div>
       </div>
       <el-empty v-else-if="!loading" description="该模块暂无模板" />
     </div>
+
+    <!-- 复制为报告弹窗 -->
+    <el-dialog v-model="copyDialog" title="复制为报告" width="760px" top="4vh">
+      <el-form label-width="100px">
+        <el-form-item label="新模板 code" required>
+          <el-input v-model="copyForm.newTemplateCode" placeholder="如 my_report_v1" />
+        </el-form-item>
+        <el-form-item label="新模板名称" required>
+          <el-input v-model="copyForm.newTemplateName" placeholder="如：我的升学报告（副本）" />
+        </el-form-item>
+        <el-form-item label="Agent 编排">
+          <AgentConfigEditor v-model="copyForm.agentConfig" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="copyDialog = false">取消</el-button>
+        <el-button type="primary" :loading="copying" @click="submitCopy">复制</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新建报告弹窗（从零向导） -->
+    <el-dialog v-model="createDialog" title="新建报告" width="760px" top="4vh">
+      <el-steps :active="createStep" simple style="margin-bottom: 20px;">
+        <el-step title="基本信息" />
+        <el-step title="挂载智能体" />
+      </el-steps>
+
+      <template v-if="createStep === 0">
+        <el-form label-width="100px">
+          <el-form-item label="模板 code" required>
+            <el-input v-model="createForm.templateCode" placeholder="如 my_report_v1" />
+          </el-form-item>
+          <el-form-item label="模板名称" required>
+            <el-input v-model="createForm.templateName" placeholder="如：我的升学报告" />
+          </el-form-item>
+          <el-form-item label="分类">
+            <el-select v-model="createForm.category" style="width: 100%">
+              <el-option v-for="(m, code) in MODULES" :key="code" :value="code" :label="m.label" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </template>
+      <template v-else>
+        <AgentConfigEditor v-model="createForm.agentConfig" />
+      </template>
+
+      <template #footer>
+        <el-button @click="createDialog = false">取消</el-button>
+        <el-button v-if="createStep === 1" @click="createStep = 0">上一步</el-button>
+        <el-button v-if="createStep === 0" type="primary" @click="createStep = 1">下一步</el-button>
+        <el-button v-else type="primary" :loading="creating" @click="submitCreate">创建</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
