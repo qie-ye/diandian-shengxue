@@ -136,6 +136,27 @@ public class AgentPromptService {
     public record CreateResult(String agentCode, Long promptId, Long versionId) {}
 
     /**
+     * 删除智能体（物理删除主表/版本/草稿/日志）。
+     * 若该 agent 被模板 agent_config 引用，删除后模板渲染将走动态创建失败路径——调用方应确认。
+     *
+     * @param agentCode 要删除的 agent
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public void delete(String agentCode) {
+        AgentPrompt p = require(agentCode);
+        // 删除关联数据
+        for (AgentPromptVersion v : versionRepository.findByAgentCodeOrderByIdDesc(agentCode)) {
+            versionRepository.delete(v);
+        }
+        draftRepository.deleteByAgentCode(agentCode);
+        for (AgentPromptChangeLog l : changeLogRepository.findByAgentCodeOrderByChangedAtDesc(agentCode)) {
+            changeLogRepository.delete(l);
+        }
+        promptRepository.delete(p);
+        log.info("[AgentPrompt] 删除智能体: code={}, name={}", agentCode, p.getAgentName());
+    }
+
+    /**
      * 当前发布版 + 草稿（current 接口用）。
      */
     public Map<String, Object> current(String agentCode) {

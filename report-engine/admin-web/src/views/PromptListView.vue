@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import MonacoEditor from '@/components/MonacoEditor.vue'
-import { listPrompts, createPrompt } from '@/api/prompt'
+import { listPrompts, createPrompt, deletePrompt } from '@/api/prompt'
 import type { PromptListItem } from '@/api/prompt'
 import { useListCacheStore } from '@/stores/listCache'
 
@@ -54,6 +54,27 @@ async function load(force = false) {
 
 function enterEdit(a: PromptListItem) {
   router.push(`/prompt/${a.agentCode}/edit`)
+}
+
+async function removeAgent(a: PromptListItem) {
+  const refCount = a.references?.length || 0
+  try {
+    await ElMessageBox.confirm(
+      `确认删除智能体「${a.agentName || a.agentCode}」？${refCount > 0 ? `\n该智能体被 ${refCount} 个模板引用，删除后这些模板将无法使用该板块。` : ''}`,
+      '删除确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deletePrompt(a.agentCode)
+    ElMessage.success('已删除')
+    listCache.invalidatePrompt()
+    await load(true)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败')
+  }
 }
 
 // ============ 新建智能体 ============
@@ -144,6 +165,7 @@ onMounted(load)
           </div>
           <div class="ac-action">
             <el-icon><Right /></el-icon> 进入编辑
+            <el-button size="small" text type="danger" style="margin-left:auto;" @click.stop="removeAgent(a)">删除</el-button>
           </div>
         </div>
       </div>

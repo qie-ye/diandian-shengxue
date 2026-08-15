@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as monaco from 'monaco-editor'
 import { getContextKeys } from '@/api/prompt'
 
@@ -13,6 +13,7 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>()
 const containerRef = ref<HTMLElement>()
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
 let completionProvider: monaco.IDisposable | null = null
+let resizeObserver: ResizeObserver | null = null
 
 onMounted(async () => {
   if (!containerRef.value) return
@@ -60,6 +61,18 @@ onMounted(async () => {
   editor.onDidChangeModelContent(() => {
     emit('update:modelValue', editor!.getValue())
   })
+
+  // 兜底：dialog/异步容器尺寸变化时强制 layout（解决弹窗内 Monaco 无法交互/显示错乱）
+  await nextTick()
+  if (editor) editor.layout()
+  resizeObserver = new ResizeObserver(() => {
+    if (editor) {
+      editor.layout()
+      // 部分场景 overlay 层被遮挡：延迟再 layout 一次
+      setTimeout(() => editor?.layout(), 50)
+    }
+  })
+  resizeObserver.observe(containerRef.value)
 })
 
 watch(
@@ -77,6 +90,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
   completionProvider?.dispose()
   editor?.dispose()
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AgentConfigEditor from '@/components/AgentConfigEditor.vue'
 import { apiFetch } from '@/api/http'
 import { useListCacheStore } from '@/stores/listCache'
@@ -117,6 +117,26 @@ async function submitCopy() {
   }
 }
 
+async function removeTemplate(t: TemplateItem) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除模板「${t.templateName}」（${t.templateCode}）？\n删除后不可恢复。`,
+      '删除确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await apiFetch(`/api/admin/template/${t.id}`, { method: 'DELETE' })
+    ElMessage.success('已删除')
+    listCache.invalidateTemplate()
+    await load(true)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败')
+  }
+}
+
 // ============ 新建报告（从零，第一版从简） ============
 const createDialog = ref(false)
 const createStep = ref(0)
@@ -217,6 +237,7 @@ onMounted(load)
             <el-button size="small" text type="primary" style="margin-left:auto;" @click.stop="openCopy(t)">
               复制为报告
             </el-button>
+            <el-button size="small" text type="danger" @click.stop="removeTemplate(t)">删除</el-button>
           </div>
         </div>
       </div>

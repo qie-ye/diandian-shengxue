@@ -174,6 +174,15 @@ public class PromptAdminController {
         return ApiResponse.success(result);
     }
 
+    @Operation(summary = "删除智能体", description = "物理删除主表/版本/草稿/日志；若被模板引用需先确认")
+    @DeleteMapping("/{agentCode}")
+    public ApiResponse<Void> delete(@PathVariable String agentCode) {
+        permissionService.require("prompt.save");
+        promptService.delete(agentCode);
+        operationLogService.log("prompt.save", "prompt.delete", agentCode, null);
+        return ApiResponse.success();
+    }
+
     @Operation(summary = "发布草稿", description = "双校验 409 + 白名单/mock render 门禁，失败草稿不变；无草稿 400")
     @PostMapping("/{agentCode}/publish")
     public ApiResponse<AgentPromptService.PublishResult> publish(@PathVariable String agentCode,

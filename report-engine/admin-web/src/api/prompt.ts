@@ -122,6 +122,11 @@ export function createPrompt(module: string, agentName: string, content: string)
   })
 }
 
+/** 删除智能体 */
+export function deletePrompt(agentCode: string): Promise<void> {
+  return apiFetch<void>(`/api/admin/prompt/${agentCode}`, { method: 'DELETE' })
+}
+
 export function savePrompt(agentCode: string, content: string, revision?: number | null): Promise<SaveResult> {
   return apiFetch<SaveResult>('/api/admin/prompt/save', {
     method: 'POST',
