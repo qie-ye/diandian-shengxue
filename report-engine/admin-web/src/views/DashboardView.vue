@@ -3,6 +3,38 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
 
+// ============ 名称映射（code → 中文名，模板/Agent 展示用） ============
+const templateNameMap = ref<Record<string, string>>({})
+const agentNameMap = ref<Record<string, string>>({})
+
+function tplName(code: string): string {
+  return templateNameMap.value[code] || code
+}
+function agentName(code: string): string {
+  return agentNameMap.value[code] || code
+}
+
+async function loadNameMaps() {
+  try {
+    const [tplRes, promptRes] = await Promise.all([
+      apiFetch<any>('/api/admin/template/list?size=100'),
+      apiFetch<any>('/api/admin/prompt/list'),
+    ])
+    const tm: Record<string, string> = {}
+    for (const t of tplRes?.content || []) {
+      tm[t.templateCode] = t.templateName || t.templateCode
+    }
+    templateNameMap.value = tm
+    const am: Record<string, string> = {}
+    for (const p of promptRes?.data || promptRes || []) {
+      am[p.agentCode] = p.agentName || p.agentCode
+    }
+    agentNameMap.value = am
+  } catch {
+    // 静默降级：名称映射失败用 code 原样
+  }
+}
+
 // ============ 日期范围（复用现有 funnel/daily/top） ============
 const start = ref('2026-07-01')
 const end = ref(new Date().toISOString().slice(0, 10))
@@ -43,6 +75,7 @@ const executions = ref<ExecRow[]>([])
 const loadingExec = ref(false)
 
 async function loadAll() {
+  await loadNameMaps()
   await Promise.all([loadBiz(), loadAgentStats(), loadExecutions()])
 }
 
@@ -148,8 +181,15 @@ onMounted(loadAll)
           <template #header>热门模板 TOP10</template>
           <el-table :data="topTemplates" size="small" max-height="280">
             <el-table-column type="index" label="#" width="36" />
-            <el-table-column prop="templateCode" label="模板" />
-            <el-table-column prop="total" label="次数" />
+            <el-table-column label="模板">
+              <template #default="{ row }">
+                <div class="name-cell">
+                  <span class="name-main">{{ tplName(row.templateCode) }}</span>
+                  <span class="name-sub">{{ row.templateCode }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="total" label="次数" width="70" />
           </el-table>
         </el-card>
       </el-col>
@@ -159,7 +199,14 @@ onMounted(loadAll)
     <el-card shadow="never" class="dash-card" style="margin-top: 16px">
       <template #header>Agent 执行质量</template>
       <el-table :data="agentStats" v-loading="loadingStats" size="small">
-        <el-table-column prop="agentCode" label="Agent" min-width="180" />
+        <el-table-column label="Agent" min-width="200">
+          <template #default="{ row }">
+            <div class="name-cell">
+              <span class="name-main">{{ agentName(row.agentCode) }}</span>
+              <span class="name-sub">{{ row.agentCode }}</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column prop="total" label="执行量" width="90" />
         <el-table-column label="OK 率" width="100">
           <template #default="{ row }"><span style="color:#67c23a">{{ pct(row.okRate) }}</span></template>
@@ -180,10 +227,13 @@ onMounted(loadAll)
     <el-card shadow="never" class="dash-card" style="margin-top: 16px">
       <template #header>最近执行明细</template>
       <el-table :data="executions" v-loading="loadingExec" size="small" max-height="300">
-        <el-table-column label="执行对象" min-width="240">
+        <el-table-column label="执行对象" min-width="280">
           <template #default="{ row }">
             <el-link type="primary" @click="jumpToExecution(row.taskId)">
-              {{ row.taskId.slice(0, 12) }} · {{ row.templateCode }} · {{ row.agentCode }}
+              <div class="name-cell">
+                <span class="name-main">{{ tplName(row.templateCode) }} · {{ agentName(row.agentCode) }}</span>
+                <span class="name-sub">{{ row.taskId.slice(0, 12) }} · {{ row.templateCode }} · {{ row.agentCode }}</span>
+              </div>
             </el-link>
           </template>
         </el-table-column>
@@ -206,6 +256,21 @@ onMounted(loadAll)
   padding: 16px 20px;
   overflow: auto;
   height: 100%;
+}
+.name-cell {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.4;
+}
+.name-main {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.name-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  font-family: monospace;
 }
 .dash-filter {
   display: flex;
