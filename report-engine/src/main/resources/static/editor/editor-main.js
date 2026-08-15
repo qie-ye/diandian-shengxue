@@ -1133,42 +1133,42 @@ ${html}
 // ============ FreeMarker 指令保护（防 GrapeJS 破坏） ============
 // GrapeJS 会把 <#if>/<#list>/<#assign> 等 FreeMarker 指令当 HTML 标签解析，
 // 导致 </#xxx> 闭合标签丢失、属性内联指令被重写，保存后模板损坏。
-// 方案：加载进画布前把指令替换为唯一 token（纯文本，GrapeJS 不解析），
-//       保存导出后按 token 映射还原为原始指令。
-var FM_PREFIX = '%%FMDIR';
+// 方案：加载进画布前把指令替换为 HTML 注释 token（GrapesJS 对注释原样保留、不拆分成组件），
+//       保存导出后按注释序号还原为原始指令。相比裸文本 token，注释不会被 GrapesJS 拆分/包装。
+var FM_PREFIX = '<!--FMDIR-';
+var FM_SUFFIX = '-->';
 
 // 返回 { html: 保护后的html, map: token->原始指令 数组 }
 function protectFreeMarker(html) {
     var map = [];
     var idx = 0;
     var out = html;
-    // 1) FreeMarker 注释 <#-- ... --> 整体保护（含多行）
+    // 1) FreeMarker 注释 <#-- ... --> 整体保护（含多行）→ HTML 注释
     out = out.replace(/<#--[\s\S]*?-->/g, function(m) {
-        var token = FM_PREFIX + idx + '%%';
+        var token = FM_PREFIX + idx + FM_SUFFIX;
         idx++; map.push(m); return token;
     });
-    // 2) 宏调用/指令开标签: <#xxx ...> 或 <@xxx .../>（含属性值里的 >）
+    // 2) 宏调用/指令开标签: <#xxx ...> 或 <@xxx .../>（含属性值里的 >）→ HTML 注释
     out = out.replace(/<[#@]([a-zA-Z][\w]*)(?:"[^"]*"|'[^']*'|[^>])*>/g, function(m) {
-        var token = FM_PREFIX + idx + '%%';
+        var token = FM_PREFIX + idx + FM_SUFFIX;
         idx++; map.push(m); return token;
     });
-    // 3) 闭标签: </#xxx> 或 </@xxx>
+    // 3) 闭标签: </#xxx> 或 </@xxx> → HTML 注释
     out = out.replace(/<\/([#@])([a-zA-Z][\w]*)>/g, function(m) {
-        var token = FM_PREFIX + idx + '%%';
+        var token = FM_PREFIX + idx + FM_SUFFIX;
         idx++; map.push(m); return token;
     });
     return { html: out, map: map };
 }
 
-// 还原：把保护 html 中的 token 替换回原始 FreeMarker 指令
-// GrapeJS/DOM 解析时 token 可能被小写化(%%fmdir0%%)、序列化为 token="" 或 token="..."，
-// 或被画布编辑拆分（token 中间插入空白/换行/多文本节点），因此用大小写不敏感 + 兼容属性/拆分形式匹配
+// 还原：把保护 html 中的 HTML 注释 token 替换回原始 FreeMarker 指令
+// GrapesJS 对 HTML 注释原样保留（不拆分、不包装），但可能序列化为 <!--FMDIR-0--> 或 <!--FMDIR-0/-->
+// 兼容空白/换行拆分 + 自闭合注释形式
 function restoreFreeMarker(protectedHtml, map) {
     var out = protectedHtml || '';
     if (map) {
         map.forEach(function(orig, i) {
-            // 允许 token 数字前后被空白/换行拆分（GrapesJS 画布编辑可能拆分 token 文本）
-            var re = new RegExp('%%fmdir\\s*' + i + '\\s*%%(?:=""|="[^"]*")?', 'gi');
+            var re = new RegExp('<!--\\s*FMDIR\\s*-\\s*' + i + '\\s*(?:-->|--/>)', 'gi');
             out = out.replace(re, orig);
         });
     }
