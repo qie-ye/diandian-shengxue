@@ -185,7 +185,7 @@ onMounted(load)
           <div class="create-hint">将自动生成 agentCode（中文名转拼音，如 sxpg_zhuanyeduibifenxi）</div>
         </el-form-item>
         <el-form-item label="提示词内容" required>
-          <MonacoEditor v-model="createForm.content" height="280px" />
+          <MonacoEditor v-if="createDialog" v-model="createForm.content" height="280px" />
         </el-form-item>
       </el-form>
       <template #footer>
