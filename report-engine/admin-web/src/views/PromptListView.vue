@@ -2,7 +2,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { listPrompts } from '@/api/prompt'
+import MonacoEditor from '@/components/MonacoEditor.vue'
+import { listPrompts, createPrompt } from '@/api/prompt'
 import type { PromptListItem } from '@/api/prompt'
 import { useListCacheStore } from '@/stores/listCache'
 
@@ -10,7 +11,7 @@ const listCache = useListCacheStore()
 
 /**
  * 提示词管理列表页 — 按模块分组（升学评估/多元升学/选科沙盘/学情诊断），
- * 点击具体 Agent 进入编辑页。
+ * 点击具体 Agent 进入编辑页；支持新建智能体。
  */
 const router = useRouter()
 
@@ -51,12 +52,42 @@ async function load(force = false) {
   }
 }
 
-function hasDraft(a: PromptListItem): boolean {
-  return !!a.references // 列表含引用信息即可，草稿徽标由编辑页展示
-}
-
 function enterEdit(a: PromptListItem) {
   router.push(`/prompt/${a.agentCode}/edit`)
+}
+
+// ============ 新建智能体 ============
+const createDialog = ref(false)
+const createForm = ref({ module: '升学评估', agentName: '', content: '' })
+const creating = ref(false)
+
+function openCreate() {
+  createForm.value = { module: activeModule.value, agentName: '', content: '' }
+  createDialog.value = true
+}
+
+async function submitCreate() {
+  if (!createForm.value.agentName) {
+    ElMessage.warning('请填写智能体中文名')
+    return
+  }
+  if (!createForm.value.content) {
+    ElMessage.warning('请填写提示词内容')
+    return
+  }
+  creating.value = true
+  try {
+    const res = await createPrompt(createForm.value.module, createForm.value.agentName, createForm.value.content)
+    ElMessage.success(`智能体已创建：${res.agentCode}`)
+    createDialog.value = false
+    listCache.invalidatePrompt()
+    await load(true)
+    router.push(`/prompt/${res.agentCode}/edit`)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '创建失败')
+  } finally {
+    creating.value = false
+  }
 }
 
 onMounted(load)
@@ -86,7 +117,12 @@ onMounted(load)
     <div class="agent-list-wrap" v-loading="loading">
       <div class="list-header">
         <span class="lh-title">{{ MODULES[activeModule]?.label }} · Agent 提示词</span>
-        <el-button size="small" @click="load(true)">刷新</el-button>
+        <div class="lh-actions">
+          <el-button type="primary" size="small" @click="openCreate">
+            <el-icon><Plus /></el-icon> 新建智能体
+          </el-button>
+          <el-button size="small" @click="load(true)">刷新</el-button>
+        </div>
       </div>
 
       <div v-if="currentAgents.length" class="agent-grid">
@@ -113,6 +149,28 @@ onMounted(load)
       </div>
       <el-empty v-else-if="!loading" description="该模块暂无 Agent" />
     </div>
+
+    <!-- 新建智能体弹窗 -->
+    <el-dialog v-model="createDialog" title="新建智能体" width="640px" top="6vh">
+      <el-form label-width="90px">
+        <el-form-item label="所属模块" required>
+          <el-select v-model="createForm.module" style="width: 100%">
+            <el-option v-for="(m, code) in MODULES" :key="code" :value="code" :label="m.label" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="智能体名称" required>
+          <el-input v-model="createForm.agentName" placeholder="如：专业对比分析" maxlength="30" show-word-limit />
+          <div class="create-hint">将自动生成 agentCode（中文名转拼音，如 sxpg_zhuanyeduibifenxi）</div>
+        </el-form-item>
+        <el-form-item label="提示词内容" required>
+          <MonacoEditor v-model="createForm.content" height="280px" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createDialog = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">创建</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -188,6 +246,15 @@ onMounted(load)
   justify-content: space-between;
   align-items: center;
   margin-bottom: 14px;
+}
+.lh-actions {
+  display: flex;
+  gap: 8px;
+}
+.create-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 4px;
 }
 .lh-title {
   font-size: 15px;

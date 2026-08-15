@@ -108,6 +108,20 @@ export function getReferences(agentCode: string): Promise<TemplateRef[]> {
   return apiFetch<TemplateRef[]>(`/api/admin/prompt/${agentCode}/references`)
 }
 
+export interface CreateResult {
+  agentCode: string
+  promptId: number
+  versionId: number
+}
+
+/** 新建智能体：中文名自动生成 agentCode（拼音+去重） */
+export function createPrompt(module: string, agentName: string, content: string): Promise<CreateResult> {
+  return apiFetch<CreateResult>('/api/admin/prompt/create', {
+    method: 'POST',
+    body: { module, agentName, content },
+  })
+}
+
 export function savePrompt(agentCode: string, content: string, revision?: number | null): Promise<SaveResult> {
   return apiFetch<SaveResult>('/api/admin/prompt/save', {
     method: 'POST',
@@ -170,5 +184,23 @@ export function resmokePrompt(agentCode: string, version: string): Promise<{ run
 export function rollbackToVerified(agentCode: string): Promise<PublishResult> {
   return apiFetch<PublishResult>(`/api/admin/prompt/${agentCode}/rollback-to-verified`, {
     method: 'POST',
+  })
+}
+
+/** 提示词对比结果（旧发布版 vs 草稿，两栏） */
+export interface PromptCompareResult {
+  agentCode: string
+  templateCode: string | null
+  costMs: number
+  error?: string
+  original: { prompt: string; output: string; costMs?: number; error?: string }
+  modified: { prompt: string; output: string; costMs?: number; error?: string }
+}
+
+/** 提示词对比生成：旧发布版 vs 草稿分别调大模型 */
+export function comparePrompt(agentCode: string, content: string, templateCode?: string): Promise<PromptCompareResult> {
+  return apiFetch<PromptCompareResult>('/api/admin/prompt/compare', {
+    method: 'POST',
+    body: { agentCode, content, templateCode: templateCode || null },
   })
 }
