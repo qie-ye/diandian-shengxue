@@ -1161,13 +1161,14 @@ function protectFreeMarker(html) {
 }
 
 // 还原：把保护 html 中的 token 替换回原始 FreeMarker 指令
-// GrapeJS/DOM 解析时 token 可能被小写化(%%fmdir0%%)、序列化为 token="" 或 token="..."
-// 因此用大小写不敏感 + 兼容属性形式匹配
+// GrapeJS/DOM 解析时 token 可能被小写化(%%fmdir0%%)、序列化为 token="" 或 token="..."，
+// 或被画布编辑拆分（token 中间插入空白/换行/多文本节点），因此用大小写不敏感 + 兼容属性/拆分形式匹配
 function restoreFreeMarker(protectedHtml, map) {
     var out = protectedHtml || '';
     if (map) {
         map.forEach(function(orig, i) {
-            var re = new RegExp('%%fmdir' + i + '%%(?:=""|="[^"]*")?', 'gi');
+            // 允许 token 数字前后被空白/换行拆分（GrapesJS 画布编辑可能拆分 token 文本）
+            var re = new RegExp('%%fmdir\\s*' + i + '\\s*%%(?:=""|="[^"]*")?', 'gi');
             out = out.replace(re, orig);
         });
     }

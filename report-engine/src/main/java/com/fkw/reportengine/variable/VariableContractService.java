@@ -255,12 +255,7 @@ public class VariableContractService {
                 var("student.grade", "Number", "年级", "高三"),
                 var("student.subjectCombination", "String", "选科组合", "物理+化学+生物"),
                 var("student.totalScore", "Number", "总分", "675"),
-                var("student.rank", "Number", "位次排名", "8500"),
-                var("student.phone", "String", "手机号", "13800138000"),
-                var("student.idCard", "String", "身份证号", "430***********0012"),
-                var("student.gender", "String", "性别", "男"),
-                var("student.wenli", "String", "文/理科", "物理类"),
-                var("student.graduationYear", "Number", "毕业年份", "2026")
+                var("student.rank", "Number", "位次排名", "8500")
             ))
             .build());
 
@@ -273,16 +268,7 @@ public class VariableContractService {
                 var("scores[].examDate", "String", "考试日期", "2026-03-15"),
                 var("scores[].totalScore", "Number", "总分", "650"),
                 var("scores[].schoolRank", "Number", "校排名", "120"),
-                var("scores[].provinceRank", "Number", "省排名", "9200"),
-                var("scores[].yuwen", "Number", "语文", "120"),
-                var("scores[].shuxue", "Number", "数学", "135"),
-                var("scores[].yingyu", "Number", "英语", "130"),
-                var("scores[].wuli", "Number", "物理", "88"),
-                var("scores[].huaxue", "Number", "化学", "85"),
-                var("scores[].shengwu", "Number", "生物", "90"),
-                var("scores[].lishi", "Number", "历史", "75"),
-                var("scores[].dili", "Number", "地理", "80"),
-                var("scores[].zhengzhi", "Number", "政治", "82")
+                var("scores[].provinceRank", "Number", "省排名", "9200")
             ))
             .build());
 
