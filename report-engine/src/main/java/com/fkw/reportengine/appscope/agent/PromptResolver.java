@@ -94,6 +94,13 @@ public class PromptResolver {
     }
 
     /**
+     * 解析全局输出约束（Redis 优先，Code 常量兜底）——供提示词对比时对草稿拼接同一约束。
+     */
+    public String globalConstraints() {
+        return resolveGlobalConstraints();
+    }
+
+    /**
      * 失效全部缓存。
      */
     public void evictAll() {

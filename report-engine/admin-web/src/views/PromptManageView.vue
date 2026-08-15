@@ -18,12 +18,14 @@ import {
   getSmokeResult,
   resmokePrompt,
   rollbackToVerified,
+  comparePrompt,
 } from '@/api/prompt'
 import type {
   PromptCurrent,
   PromptVersion,
   PromptChangeLog,
   TemplateRef,
+  PromptCompareResult,
 } from '@/api/prompt'
 import { ConflictError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
@@ -52,7 +54,6 @@ const showDraftBadge = computed(() => !!current.value?.draft)
 const draftBase = computed(() => current.value?.draft?.baseVersion || '')
 const draftRevision = computed(() => current.value?.draft?.revision || 0)
 const draftUpdatedBy = computed(() => current.value?.draft?.updatedBy || '')
-const draftUpdatedAt = computed(() => current.value?.draft?.updatedAt || '')
 
 const onlineRefs = computed(() => references.value.filter((r) => r.online))
 const offlineRefs = computed(() => references.value.filter((r) => !r.online))
@@ -302,6 +303,34 @@ async function handleRollbackToVerified() {
   }
 }
 
+// ============ 提示词对比生成（旧发布版 vs 草稿，两栏） ============
+const compareDialog = ref(false)
+const comparing = ref(false)
+const compareResult = ref<PromptCompareResult | null>(null)
+
+async function handleCompare() {
+  if (!current.value) return
+  if (!editorContent.value.trim()) {
+    ElMessage.warning('请输入草稿提示词后再对比')
+    return
+  }
+  comparing.value = true
+  compareDialog.value = true
+  compareResult.value = null
+  try {
+    const firstRef = references.value.find((r) => r.online) ?? references.value[0]
+    compareResult.value = await comparePrompt(activeAgent.value, editorContent.value, firstRef?.templateCode)
+    if (compareResult.value?.error) {
+      ElMessage.warning(`对比失败：${compareResult.value.error}`)
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || '对比生成失败')
+    compareDialog.value = false
+  } finally {
+    comparing.value = false
+  }
+}
+
 // ============ 版本 diff 预览 ============
 const diffDialog = ref(false)
 const diffHtml = ref('')
@@ -396,6 +425,9 @@ onMounted(async () => {
           <div class="p-actions">
             <el-button :disabled="!current" @click="goPlayground">
               <el-icon><Aim /></el-icon> 试渲染
+            </el-button>
+            <el-button :disabled="!current || !dirty" @click="handleCompare">
+              <el-icon><Sort /></el-icon> 对比生成
             </el-button>
             <el-button type="primary" :loading="saving" :disabled="!dirty || !canEdit" @click="handleSave">保存草稿</el-button>
             <el-button type="success" :loading="publishing" :disabled="!showDraftBadge || !canEdit" @click="handlePublish">发布</el-button>
@@ -506,6 +538,37 @@ onMounted(async () => {
         <el-button @click="showGlobalDialog = false">取消</el-button>
         <el-button type="primary" @click="saveGlobal">保存并生效</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 提示词对比弹窗（两栏：旧发布版 vs 草稿） -->
+    <el-dialog v-model="compareDialog" title="提示词对比生成（当前发布版 vs 草稿）" width="92%" top="4vh">
+      <div v-loading="comparing" style="min-height: 300px;">
+        <div class="compare-hint">
+          同一份 mock 上下文 + 同一全局约束，仅 systemPrompt 不同。原提示词 = 当前发布版（{{ current?.version }}）。
+          <span v-if="compareResult?.costMs"> 耗时 {{ compareResult.costMs }}ms</span>
+          <el-alert v-if="compareResult?.error" type="error" :closable="false" show-icon style="margin-top:8px;">
+            {{ compareResult.error }}
+          </el-alert>
+        </div>
+        <div class="compare-grid" v-if="compareResult">
+          <div class="compare-col">
+            <div class="compare-col-title">
+              <el-tag size="small" type="info">原提示词 · 发布版 {{ current?.version }}</el-tag>
+            </div>
+            <div class="compare-prompt">{{ compareResult.original.prompt }}</div>
+            <div class="compare-col-label">模型输出</div>
+            <div class="compare-output">{{ compareResult.original.output || (compareResult.original.error ? '（生成失败：' + compareResult.original.error + '）' : '生成中/为空...') }}</div>
+          </div>
+          <div class="compare-col">
+            <div class="compare-col-title">
+              <el-tag size="small" type="warning">草稿提示词</el-tag>
+            </div>
+            <div class="compare-prompt">{{ compareResult.modified.prompt }}</div>
+            <div class="compare-col-label">模型输出</div>
+            <div class="compare-output">{{ compareResult.modified.output || (compareResult.modified.error ? '（生成失败：' + compareResult.modified.error + '）' : '生成中/为空...') }}</div>
+          </div>
+        </div>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -687,6 +750,56 @@ onMounted(async () => {
   font-size: 13px;
   color: #64748b;
   margin-bottom: 8px;
+}
+.compare-hint {
+  font-size: 13px;
+  color: #64748b;
+  margin-bottom: 12px;
+}
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.compare-col {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+  min-width: 0;
+}
+.compare-col-title {
+  margin-bottom: 8px;
+}
+.compare-prompt {
+  font-family: monospace;
+  font-size: 12px;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #f1f5f9;
+  border-radius: 6px;
+  padding: 8px;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.compare-col-label {
+  font-size: 12px;
+  color: #94a3b8;
+  margin: 10px 0 6px;
+}
+.compare-output {
+  font-size: 13px;
+  color: #1f2937;
+  line-height: 1.7;
+  background: #f8fafc;
+  border: 1px solid #f1f5f9;
+  border-radius: 6px;
+  padding: 10px;
+  max-height: 46vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 </style>
 
