@@ -37,7 +37,7 @@
         <caffeine.version>3.2.4</caffeine.version>
         <agentscope.version>2.0.0</agentscope.version>
         <minio.version>8.5.7</minio.version>
-        <springdoc.version>2.3.0</springdoc.version>
+        <springdoc.version>3.0.3</springdoc.version>
         <logstash-encoder.version>7.4</logstash-encoder.version>
         <jjwt.version>0.12.6</jjwt.version>
     </properties>
