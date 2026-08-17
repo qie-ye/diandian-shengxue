@@ -84,6 +84,9 @@ public class TemplateAdminController {
     private final com.fkw.reportengine.service.AdminPermissionService permissionService;
     /** 统一操作日志 */
     private final com.fkw.reportengine.audit.AdminOperationLogService operationLogService;
+    /** 智能体提示词库（预览 agent mock 注入查中文名；可空，缺库时回退 agentCode） */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.fkw.reportengine.repository.AgentPromptRepository agentPromptRepository;
 
     /**
      * 模板列表（分页）
@@ -145,6 +148,31 @@ public class TemplateAdminController {
     }
 
     /**
+     * 仅更新模板的 Agent 编排配置（agent_config）—— 编辑器侧边栏「Agent编排」面板调用。
+     * 不触碰 htmlContent/status/version，避免旧 iframe 编辑器保存时误清空编排。
+     * POST /api/admin/template/{id}/agent-config
+     */
+    @Operation(summary = "更新Agent编排配置", description = "只更新agent_config列，不触碰htmlContent/status/version；保存前校验agentCode可识别")
+    @PostMapping("/{id}/agent-config")
+    public ApiResponse<ReportTemplate> updateAgentConfig(
+            @Parameter(description = "模板ID") @PathVariable Long id,
+            @RequestBody AgentConfigRequest request) {
+        permissionService.require("template.save");
+        var result = templateService.updateAgentConfig(id, request.getAgentConfig());
+        operationLogService.log("template.save", "template.agent-config",
+                String.valueOf(id), "agents=" + safeAgentCount(result));
+        return ApiResponse.success(result);
+    }
+
+    /** 统计 agent_config 中编排的智能体数量（供操作日志，解析失败返回 0） */
+    private int safeAgentCount(ReportTemplate t) {
+        if (t == null || t.getAgentConfig() == null || t.getAgentConfig().isBlank()) return 0;
+        com.fkw.reportengine.appscope.agent.AgentConfig cfg =
+                com.fkw.reportengine.appscope.agent.AgentConfig.fromJson(t.getAgentConfig());
+        return cfg != null ? cfg.getAgents().size() : 0;
+    }
+
+    /**
      * 保存模板章节
      * POST /api/admin/template/{id}/sections
      */
@@ -172,6 +200,7 @@ public class TemplateAdminController {
     public ApiResponse<String> preview(@RequestBody PreviewRequest request) {
         String templateCode;
         String templateSource;
+        String agentConfig = request.getAgentConfig();
         if (request.getHtmlContent() != null && !request.getHtmlContent().isBlank()) {
             // 无状态预览：直接渲染传入的源码，无需先保存
             // 使用唯一模板名避免 FreeMarker 缓存污染（固定名 stateless_preview 会被 MruCacheStorage 缓存旧模板）
@@ -182,11 +211,17 @@ public class TemplateAdminController {
             ReportTemplate template = templateService.findById(request.getTemplateId());
             templateCode = template.getTemplateCode();
             templateSource = template.getHtmlContent();
+            // 已保存预览：未显式传 agent_config 时，从模板自身读取（编排预览场景）
+            if (agentConfig == null || agentConfig.isBlank()) {
+                agentConfig = template.getAgentConfig();
+            }
         }
         // 使用请求中的预览数据，或默认 mock 数据
         Map<String, Object> data = request.getPreviewData() != null
                 ? request.getPreviewData()
                 : buildDefaultPreviewData(templateCode);
+        // 编排可见性：按 agent_config 的 outputKey 注入占位 mock（putIfAbsent，不覆盖已有 ai 数据）
+        injectAgentConfigMock(data, agentConfig, request.getTemplateId(), templateCode);
         try {
             String rendered = templateRenderer.render(
                 templateCode, templateSource, data);
@@ -195,6 +230,77 @@ public class TemplateAdminController {
             // 渲染失败不抛异常，返回错误信息 + 源码方便调试
             log.warn("预览渲染失败: {}", e.getMessage(), e);
             return ApiResponse.success("RENDER_ERROR: " + e.getMessage() + "\n\n" + templateSource);
+        }
+    }
+
+    /**
+     * 编排可见性（TASK-1）：按 agent_config 的 agents[].outputKey 向 ai map 注入占位 mock，
+     * 使模板中 ${ai.{outputKey}} 引用在预览时能看到"该智能体内容落在这里"。
+     *
+     * <p>语义约束：
+     * <ul>
+     *   <li>注入用 putIfAbsent —— 不覆盖 buildDefaultPreviewData / previewData 已有的 ai 值；</li>
+     *   <li>无 agent_config / 解析失败 / agents 为空 → 零变更（zhiyuan 老预览不回归）；</li>
+     *   <li>非法 agent_config 不阻断预览，但必须 WARN 记录 templateId/templateCode（禁空 catch），
+     *       便于线上编排数据损坏时定位"预览为什么没有 agent 内容"。</li>
+     * </ul>
+     */
+    private void injectAgentConfigMock(Map<String, Object> data, String agentConfig,
+                                       Long templateId, String templateCode) {
+        if (data == null) return;
+        if (agentConfig == null || agentConfig.isBlank()) return;
+
+        com.fkw.reportengine.appscope.agent.AgentConfig cfg;
+        try {
+            cfg = com.fkw.reportengine.appscope.agent.AgentConfig.fromJson(agentConfig);
+        } catch (Exception e) {
+            log.warn("[TemplateAdmin] preview 跳过 agent mock 注入: agent_config 解析异常, templateId={}, templateCode={}, error={}",
+                templateId, templateCode, e.getMessage());
+            return;
+        }
+        if (cfg == null || cfg.getAgents().isEmpty()) {
+            log.warn("[TemplateAdmin] preview 跳过 agent mock 注入: agent_config 为空或结构非法, templateId={}, templateCode={}",
+                templateId, templateCode);
+            return;
+        }
+
+        Map<String, Object> ai = data.get("ai") instanceof Map<?, ?>
+                ? castAi(data.get("ai"))
+                : new java.util.LinkedHashMap<>();
+        for (com.fkw.reportengine.appscope.agent.AgentSpec spec : cfg.getAgents()) {
+            try {
+                if (spec.getOutputKey() == null || spec.getOutputKey().isBlank()) {
+                    log.warn("[TemplateAdmin] preview agent mock 注入跳过: outputKey 为空, agentCode={}, templateId={}",
+                        spec.getAgentCode(), templateId);
+                    continue;
+                }
+                if (!ai.containsKey(spec.getOutputKey())) {
+                    ai.put(spec.getOutputKey(), "【智能体：" + resolveAgentName(spec.getAgentCode()) + "】此处为该智能体生成内容（预览占位）");
+                }
+            } catch (Exception e) {
+                log.warn("[TemplateAdmin] preview agent mock 注入单个失败(继续): agentCode={}, outputKey={}, error={}",
+                    spec.getAgentCode(), spec.getOutputKey(), e.getMessage());
+            }
+        }
+        if (!ai.isEmpty()) {
+            data.put("ai", ai);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> castAi(Object v) {
+        return (Map<String, Object>) v;
+    }
+
+    /** 查询 agent 中文名（AgentPromptRepository 无该记录时回退 agentCode） */
+    private String resolveAgentName(String agentCode) {
+        try {
+            return agentPromptRepository.findByAgentCode(agentCode)
+                    .map(com.fkw.reportengine.entity.AgentPrompt::getAgentName)
+                    .filter(n -> n != null && !n.isBlank())
+                    .orElse(agentCode);
+        } catch (Exception e) {
+            return agentCode;
         }
     }
 
@@ -760,6 +866,8 @@ public class TemplateAdminController {
         private Map<String, Object> previewData;
         /** 可选：直接传入模板源码做无状态渲染（无需先保存），优先于 templateId */
         private String htmlContent;
+        /** 可选：agent_config JSON（编排预览时传入，向 ai map 注入占位 mock；无则零变更） */
+        private String agentConfig;
     }
 
     /**
@@ -775,6 +883,15 @@ public class TemplateAdminController {
         private String newTemplateName;
         /** 新 agent_config JSON（可换编排，含新建智能体） */
         private String newAgentConfig;
+    }
+
+    /**
+     * 更新 agent_config 请求。
+     */
+    @Data
+    public static class AgentConfigRequest {
+        /** agent_config JSON（可含新建智能体；空串/空白 = 清空编排） */
+        private String agentConfig;
     }
 
     /**

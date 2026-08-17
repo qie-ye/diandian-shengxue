@@ -161,7 +161,8 @@ async function submitCreate() {
   creating.value = true
   try {
     // 骨架 HTML（第一版从简，板块由后续编辑器搭建）
-    const skeleton = `<html><body><h1>${createForm.value.templateName}</h1><p>（请在模板编辑器中搭建板块内容）</p></body></html>`
+    // 若已编排 agent → 按 outputKey 生成占位段，让画布/预览能看到智能体内容位置（编排可见性 TASK-1）
+    const skeleton = buildSkeletonHtml(createForm.value.templateName, createForm.value.agentConfig)
     const body = {
       templateCode: createForm.value.templateCode,
       templateName: createForm.value.templateName,
@@ -182,6 +183,35 @@ async function submitCreate() {
   } finally {
     creating.value = false
   }
+}
+
+/** 按 agent_config 生成骨架 HTML：每个 agent 输出一个占位板块（${ai.{outputKey}} 引用） */
+function buildSkeletonHtml(templateName: string, agentConfig: string): string {
+  const agents: { agentCode: string; outputKey: string }[] = []
+  try {
+    const cfg = JSON.parse(agentConfig || '{}')
+    if (Array.isArray(cfg?.agents)) {
+      for (const a of cfg.agents) {
+        if (a?.agentCode && a?.outputKey) agents.push({ agentCode: a.agentCode, outputKey: a.outputKey })
+      }
+    }
+  } catch {
+    // 非法 agent_config → 保留原骨架
+  }
+
+  const head = `<html><body><h1>${templateName}</h1>`
+  const placeholderNote = `<p>（请在模板编辑器中搭建板块内容，或继续配置 Agent 编排）</p>`
+  if (agents.length === 0) {
+    return `${head}${placeholderNote}</body></html>`
+  }
+
+  const sections = agents
+    .map((a) =>
+      `<div class="sec"><div class="sec-title">智能体板块 · ${a.agentCode}</div>` +
+      `<div class="card text-justify">${'${ai.' + a.outputKey + '!""}'}</div></div>`,
+    )
+    .join('\n')
+  return `${head}${placeholderNote}${sections}</body></html>`
 }
 
 onMounted(load)

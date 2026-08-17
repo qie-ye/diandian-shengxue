@@ -10,6 +10,9 @@ import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.entity.TemplateChangeLog;
 import com.fkw.reportengine.entity.TemplateSection;
 import com.fkw.reportengine.entity.TemplateVersion;
+import com.fkw.reportengine.appscope.agent.AgentConfig;
+import com.fkw.reportengine.appscope.agent.AgentRegistry;
+import com.fkw.reportengine.appscope.agent.AgentSpec;
 import com.fkw.reportengine.gray.GrayWhiteListService;
 import com.fkw.reportengine.repository.SectionRepository;
 import com.fkw.reportengine.repository.TemplateRepository;
@@ -67,6 +70,8 @@ public class TemplateService {
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private final GrayWhiteListService grayWhiteListService;
     private final TemplateChangeAuditService templateChangeAuditService;
+    /** Agent 注册表（agent_config 保存时校验 agentCode 可识别） */
+    private final AgentRegistry agentRegistry;
 
     /** Redis模板（可选，未配置时仅使用L1缓存） */
     @Autowired(required = false)
@@ -279,6 +284,65 @@ public class TemplateService {
 
         log.info("[TemplateService] 模板保存成功: code={}, id={}, status={}, varStatus={}",
             saved.getTemplateCode(), saved.getId(), saved.getStatus(), varReport.getStatus());
+        return saved;
+    }
+
+    /**
+     * 仅更新模板的 Agent 编排配置（agent_config），不触碰 htmlContent/status/version 等其他字段。
+     *
+     * <p>编辑器 Vue 壳侧边栏「Agent编排」面板调用：旧 iframe 编辑器（static/editor）保存 payload
+     * 不含 agent_config（editor-main.js doSave），若走 saveTemplate 会把已编排的 agent 清空；
+     * 本接口只更新编排列，避免误清画布内容。
+     *
+     * <p>保存前校验 agent_config 为合法编排 JSON，且每个 agentCode 都能被
+     * {@link AgentRegistry#required(String)} 识别（含 DB 新建智能体，动态热加载），
+     * 未知 agentCode 直接拒绝，避免生成时才暴露。
+     *
+     * @param templateId  模板 id
+     * @param agentConfig agent_config JSON（可含新建智能体）
+     * @return 更新后的模板
+     */
+    @Transactional
+    public ReportTemplate updateAgentConfig(Long templateId, String agentConfig) {
+        if (templateId == null) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "模板 id 不能为空");
+        }
+        ReportTemplate loaded = templateRepository.findById(templateId)
+                .orElseThrow(() -> new TemplateNotFoundException(templateId));
+
+        // 容错：空串/纯空白视为清空编排
+        String normalized = (agentConfig == null || agentConfig.isBlank())
+                ? null : agentConfig.trim();
+
+        if (normalized != null) {
+            AgentConfig parsed = AgentConfig.fromJson(normalized);
+            if (parsed == null) {
+                throw new ApiException(ErrorCode.PARAM_INVALID, "agent_config 不是合法的 Agent 编排 JSON");
+            }
+            // 逐个 agentCode 校验可识别（DB 新建智能体经 required() 动态热加载后命中）
+            for (AgentSpec spec : parsed.getAgents()) {
+                try {
+                    agentRegistry.required(spec.getAgentCode());
+                } catch (IllegalStateException e) {
+                    throw new ApiException(ErrorCode.PARAM_INVALID,
+                            "智能体未被识别: " + spec.getAgentCode() + "（请先在提示词管理新建该智能体）");
+                }
+            }
+        }
+
+        ReportTemplate oldForAudit = snapshotForAudit(loaded);
+        loaded.setAgentConfig(normalized);
+        loaded.setUpdatedAt(java.time.LocalDateTime.now());
+        ReportTemplate saved = templateRepository.save(loaded);
+
+        templateChangeAuditService.auditSave(oldForAudit, saved);
+
+        evictCache(saved.getTemplateCode());
+        evictById(saved.getId());
+
+        log.info("[TemplateService] 更新 agent_config: code={}, id={}, agents={}",
+            saved.getTemplateCode(), saved.getId(),
+            normalized != null ? AgentConfig.fromJson(normalized).getAgents().size() : 0);
         return saved;
     }
 
