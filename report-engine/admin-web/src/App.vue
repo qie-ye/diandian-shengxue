@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { navRoutes, GROUPS } from '@/router'
 import { useAuthStore } from '@/stores/auth'
+import { useReportPendingStore } from '@/stores/reportPending'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const reportPending = useReportPendingStore()
+
+onMounted(() => reportPending.startPolling())
+onUnmounted(() => reportPending.stopPolling())
 
 const groups = computed(() => {
   const g = new Map<string, RouteRecordRaw[]>()
@@ -46,6 +51,10 @@ function logout() {
               <component :is="GROUPS[grp]?.icon || 'Document'" />
             </el-icon>
             <span>{{ (r.meta as any)?.title }}</span>
+            <span
+              v-if="(r.meta as any)?.badge === 'reportPending' && reportPending.hasPending"
+              class="menu-dot"
+            ></span>
           </el-menu-item>
         </template>
       </el-menu>
@@ -113,6 +122,15 @@ function logout() {
   font-size: 12px;
   color: #94a3b8;
   padding: 12px 20px 4px;
+}
+.menu-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: #f56c6c;
+  border-radius: 50%;
+  margin-left: 6px;
+  vertical-align: super;
 }
 .app-header {
   display: flex;

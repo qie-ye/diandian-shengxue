@@ -2,11 +2,14 @@ package com.fkw.common;
 
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.catalina.connector.ClientAbortException;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -102,6 +105,49 @@ public class GlobalExceptionHandler {
         }
         log.warn("资源未找到: uri={}", uri);
         return ApiResponse.fail(ErrorCode.PARAM_INVALID.getCode(), "请求的资源不存在: " + uri);
+    }
+
+    /**
+     * 客户端断开连接（浏览器刷新/关闭/导航离开/网络中断）导致响应写出失败。
+     * 属正常网络行为而非服务端故障：降噪为 DEBUG，且不再向已断开的连接写错误响应。
+     */
+    @ExceptionHandler(HttpMessageNotWritableException.class)
+    public void handleNotWritable(HttpMessageNotWritableException e, HttpServletRequest request) {
+        if (isClientDisconnect(e)) {
+            log.debug("响应写出时客户端断开连接: uri={}", request.getRequestURI());
+            return;
+        }
+        log.error("响应写出失败: uri={}, error={}", request.getRequestURI(), e.getMessage(), e);
+    }
+
+    @ExceptionHandler(ClientAbortException.class)
+    public void handleClientAbort(ClientAbortException e, HttpServletRequest request) {
+        log.debug("客户端中止连接: uri={}", request.getRequestURI());
+    }
+
+    /**
+     * 沿异常链判断是否为客户端主动断连（broken pipe / connection reset / 连接中止）。
+     */
+    private boolean isClientDisconnect(Throwable t) {
+        Throwable cur = t;
+        while (cur != null) {
+            if (cur instanceof ClientAbortException || cur instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null) {
+                String m = msg.toLowerCase();
+                if (m.contains("broken pipe")
+                        || m.contains("connection reset")
+                        || m.contains("established connection was aborted")
+                        || m.contains("中止了一个已建立的连接")
+                        || m.contains("软件中止")) {
+                    return true;
+                }
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     /**

@@ -389,6 +389,33 @@ class ZyDiagnosisOrchestratorTest {
         assertFalse(ai.containsKey("majorInsights"));
     }
 
+    @Test
+    void majorInsight_BareArray_WrapsAndParses() {
+        // 模型未按 {"majorInsights":[...]} 包裹，直接返回裸数组 [{...}] → 容错解析应包裹后正常出内容
+        java.util.List<Map<String, Object>> bareArray = List.of(Map.of(
+            "majorName", "软件工程",
+            "thresholdText", "无色盲色弱门槛", "subjectBridgeText", "选科衔接良好",
+            "careerPathText", "本科即可就业", "riskCheckText", "匹配度高"));
+        doReturn(mockAgentWithOutput(bareArray)).when(agentBuilder).buildZyMajorInsight();
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        Map<String, Object> ctx = buildDataContext();
+        ctx.put("recommendMajors", Map.of("majors", List.of(Map.of("majorName", "软件工程"))));
+
+        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批").block();
+        Map<String, Object> ai = parseResult(result);
+
+        assertEquals("OK", getMeta(ai, "majorInsight"));
+        List<?> insights = (List<?>) ai.get("majorInsights");
+        assertNotNull(insights);
+        assertFalse(insights.isEmpty());
+        Map<?, ?> m = (Map<?, ?>) insights.get(0);
+        assertEquals("软件工程", m.get("majorName"));
+        assertEquals("无色盲色弱门槛", m.get("thresholdText"));
+    }
+
     // ============ 辅助方法 ============
 
     private ZyRationalityOutput buildRationalityOutput() {

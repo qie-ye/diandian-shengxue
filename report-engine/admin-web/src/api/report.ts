@@ -79,6 +79,11 @@ export function countPendingInterventions(): Promise<{ count: number }> {
   return apiFetch<{ count: number }>('/api/admin/report/interventions/count-pending')
 }
 
+/** 待审核报告数（管理端红点/角标） */
+export function countPendingReviews(): Promise<{ count: number }> {
+  return apiFetch<{ count: number }>('/api/admin/report/records/count-pending-reviews')
+}
+
 export function resolveIntervention(id: number): Promise<void> {
   return apiFetch<void>(`/api/admin/report/interventions/${id}/resolve`, { method: 'POST' })
 }

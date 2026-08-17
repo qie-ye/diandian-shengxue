@@ -48,6 +48,13 @@ public class ReportAdminController {
         return ApiResponse.success(reportAdminService.listReports(status, templateCode, reviewStatus, limit));
     }
 
+    @Operation(summary = "待审核报告数", description = "管理端红点/角标：review_status=PENDING 的报告数")
+    @GetMapping("/records/count-pending-reviews")
+    public ApiResponse<Map<String, Object>> countPendingReviews() {
+        permissionService.require("report.view");
+        return ApiResponse.success(Map.of("count", reportAdminService.countPendingReviews()));
+    }
+
     @Operation(summary = "运营放行报告", description = "审核中(PENDING)的报告放行 → 立即对用户可见（超时未放行会自动放行）")
     @PostMapping("/records/{taskId}/release")
     public ApiResponse<Void> release(@PathVariable String taskId) {

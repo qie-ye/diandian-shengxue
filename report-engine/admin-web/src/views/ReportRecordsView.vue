@@ -11,9 +11,11 @@ import {
 } from '@/api/report'
 import type { ReportRecord, Intervention } from '@/api/report'
 import { useAuthStore } from '@/stores/auth'
+import { useReportPendingStore } from '@/stores/reportPending'
 
 const auth = useAuthStore()
 const canEdit = auth.can('admin')
+const reportPending = useReportPendingStore()
 
 // ============ 报告记录 ============
 const records = ref<ReportRecord[]>([])
@@ -107,7 +109,7 @@ async function handleResolve(row: Intervention) {
   try {
     await resolveIntervention(row.id)
     ElMessage.success('已标记处理')
-    await Promise.all([loadInterventions(), loadPendingCount()])
+    await Promise.all([loadInterventions(), loadPendingCount(), reportPending.refresh()])
   } catch (e: any) {
     ElMessage.error(e?.message || '操作失败')
   }
@@ -127,14 +129,14 @@ async function handleRelease(row: ReportRecord) {
   try {
     await releaseReport(row.taskId)
     ElMessage.success('已放行')
-    await Promise.all([loadPendingReviews(), loadRecords()])
+    await Promise.all([loadPendingReviews(), loadRecords(), reportPending.refresh()])
   } catch (e: any) {
     ElMessage.error(e?.message || '放行失败')
   }
 }
 
 onMounted(async () => {
-  await Promise.all([loadRecords(), loadPendingReviews(), loadInterventions(), loadPendingCount()])
+  await Promise.all([loadRecords(), loadPendingReviews(), loadInterventions(), loadPendingCount(), reportPending.refresh()])
 })
 
 function statusType(status: string): 'success' | 'danger' | 'warning' | 'info' {
@@ -166,7 +168,11 @@ function reviewUntilText(row: ReportRecord): string {
   <div class="report-page">
     <el-tabs>
       <!-- 待审核工作台（运营审核放行） -->
-      <el-tab-pane :label="`待审核${pendingReviews.length ? '（' + pendingReviews.length + '）' : ''}`">
+      <el-tab-pane>
+        <template #label>
+          <span>待审核</span>
+          <el-badge v-if="reportPending.reviewCount > 0" :value="reportPending.reviewCount" :max="99" class="tab-badge" />
+        </template>
         <div class="filter-bar">
           <span class="review-tip">生成完成后进入待审核，运营预览后放行即对用户可见；超时未放行自动放行（时长在运营配置·时间调节器调整）。</span>
           <el-button @click="loadPendingReviews" style="margin-left:auto;">刷新</el-button>
@@ -257,7 +263,11 @@ function reviewUntilText(row: ReportRecord): string {
       </el-tab-pane>
 
       <!-- 人工干预站内信 -->
-      <el-tab-pane :label="`人工干预${pendingCount ? '（待处理 ' + pendingCount + '）' : ''}`">
+      <el-tab-pane>
+        <template #label>
+          <span>人工干预</span>
+          <el-badge v-if="reportPending.interventionCount > 0" :value="reportPending.interventionCount" :max="99" class="tab-badge" />
+        </template>
         <div class="filter-bar">
           <el-select v-model="interventionFilter" placeholder="状态" clearable style="width: 150px" @change="loadInterventions">
             <el-option label="待处理" value="PENDING" />
@@ -321,5 +331,8 @@ function reviewUntilText(row: ReportRecord): string {
   font-size: 12px;
   color: #94a3b8;
   line-height: 32px;
+}
+.tab-badge {
+  margin-left: 6px;
 }
 </style>

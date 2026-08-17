@@ -9,5 +9,7 @@ declare module 'vue-router' {
     nav?: boolean
     keepAlive?: boolean
     iframe?: string
+    /** 导航角标：'reportPending' = 报告中心待处理红点 */
+    badge?: string
   }
 }

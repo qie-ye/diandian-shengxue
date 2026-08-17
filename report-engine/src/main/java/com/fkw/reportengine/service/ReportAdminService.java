@@ -59,6 +59,19 @@ public class ReportAdminService {
         }
     }
 
+    /** 待审核报告数（管理端红点/角标） */
+    public long countPendingReviews() {
+        try {
+            Long n = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM t_report_generation_log WHERE review_status = 'PENDING'",
+                    Long.class);
+            return n != null ? n : 0L;
+        } catch (Exception e) {
+            log.warn("[ReportAdmin] 待审核数查询失败: error={}", e.getMessage());
+            return 0L;
+        }
+    }
+
     /** 按 taskId 取报告 HTML（运营预览 iframe） */
     public String getHtml(String taskId) {
         try {
