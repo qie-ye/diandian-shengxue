@@ -150,7 +150,7 @@ public class ZyDiagnosisOrchestrator {
                 ReActAgent agent = agentBuilder.buildZyMajorInsight();
                 String prompt = buildMajorInsightPrompt(dataContext);
                 Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "m2");
-                ZyMajorInsightOutput out = parseOutput(result, ZyMajorInsightOutput.class);
+                ZyMajorInsightOutput out = parseMajorInsight(result);
                 List<Map<String, Object>> insights = new ArrayList<>();
                 if (out.majorInsights() != null) {
                     for (ZyMajorInsightOutput.MajorInsight mi : out.majorInsights()) {
@@ -290,6 +290,33 @@ public class ZyDiagnosisOrchestrator {
         String raw = result.getTextContent().trim();
         log.info("[ZyDiagnosis] Agent原始输出: {}",
             raw.length() > 500 ? raw.substring(0, 500) + "...(len=" + raw.length() + ")" : raw);
+        return parseOutputText(raw, clazz);
+    }
+
+    /**
+     * 专业解读解析（容错裸数组）：模型偶发未按 {@code {"majorInsights":[...]}} 包裹而直接返回裸数组 {@code [{...}]}，
+     * 导致反序列化失败 → 卡片5 内容缺失。此处自动包裹后再走标准解析链。
+     */
+    private ZyMajorInsightOutput parseMajorInsight(Msg result) throws Exception {
+        if (result == null || result.getTextContent() == null) {
+            throw new RuntimeException("Agent返回空");
+        }
+        String raw = result.getTextContent().trim();
+        log.info("[ZyDiagnosis] Agent原始输出: {}",
+            raw.length() > 500 ? raw.substring(0, 500) + "...(len=" + raw.length() + ")" : raw);
+        // 去 markdown 代码围栏（```json ... ```）后若为裸数组则包裹
+        if (raw.startsWith("```")) {
+            raw = raw.replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "").trim();
+        }
+        if (raw.startsWith("[")) {
+            raw = "{\"majorInsights\":" + raw + "}";
+            log.info("[ZyDiagnosis] 专业解读裸数组已自动包裹为 majorInsights");
+        }
+        return parseOutputText(raw, ZyMajorInsightOutput.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T parseOutputText(String raw, Class<T> clazz) throws Exception {
         // 优先直接解析（LLM 正常输出通常就是合法 JSON，避免额外处理引入问题）
         try {
             return objectMapper.readValue(raw, clazz);
