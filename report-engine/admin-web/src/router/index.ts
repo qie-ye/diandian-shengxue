@@ -43,6 +43,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '模板编辑', group: 'prod', nav: false },
   },
   {
+    path: '/editor-v2/:templateCode',
+    name: 'editor-v2',
+    component: () => import('@/views/editor/TemplateEditorView.vue'),
+    meta: { title: '模板编辑器(V2)', group: 'prod', nav: false },
+  },
+  {
     path: '/prompt',
     name: 'prompt',
     component: () => import('@/views/PromptListView.vue'),
@@ -82,7 +88,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/reports',
     name: 'reports',
     component: () => import('@/views/ReportRecordsView.vue'),
-    meta: { title: '报告中心', group: 'observe', nav: true },
+    meta: { title: '报告中心', group: 'observe', nav: true, badge: 'reportPending' },
   },
   {
     path: '/playground',
