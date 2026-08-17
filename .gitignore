@@ -35,3 +35,8 @@ verify_download/
 
 # 前端构建产物(admin-web npm run build 生成)
 report-engine/src/main/resources/static/admin/
+
+# 本地工具/文档/流程图等无关文件
+dsh-autostart/
+文档归档/
+流程图-*.html

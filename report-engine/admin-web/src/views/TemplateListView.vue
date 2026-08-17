@@ -25,6 +25,10 @@ interface TemplateItem {
   agentGrayPercent: number
 }
 
+interface TemplateCodeResult {
+  templateCode: string
+}
+
 const MODULES: Record<string, { label: string; icon: string; desc: string }> = {
   VOLUNTEER: { label: '志愿分析', icon: 'Aim', desc: '志愿 AI 诊断/冲稳保分析' },
   EVALUATION: { label: '升学评估', icon: 'TrendCharts', desc: '预测/定位/竞争力/冲稳保' },
@@ -101,7 +105,7 @@ async function submitCopy() {
   if (!copyForm.value.newTemplateCode) { ElMessage.warning('请填写新模板 code'); return }
   copying.value = true
   try {
-    const res = await apiFetch('/api/admin/template/copy', {
+    const res = await apiFetch<TemplateCodeResult>('/api/admin/template/copy', {
       method: 'POST',
       body: copyForm.value,
     })
@@ -144,7 +148,6 @@ const createForm = ref<{ templateCode: string; templateName: string; category: s
   { templateCode: '', templateName: '', category: 'EVALUATION', agentConfig: '' },
 )
 const creating = ref(false)
-const createSteps = ['基本信息', '挂载智能体']
 
 function openCreate() {
   createStep.value = 0
@@ -168,7 +171,7 @@ async function submitCreate() {
       status: 0,
       version: 'v1.0',
     }
-    const res = await apiFetch('/api/admin/template/save', { method: 'POST', body })
+    const res = await apiFetch<TemplateCodeResult>('/api/admin/template/save', { method: 'POST', body })
     ElMessage.success(`报告已创建：${res.templateCode}`)
     createDialog.value = false
     listCache.invalidateTemplate()

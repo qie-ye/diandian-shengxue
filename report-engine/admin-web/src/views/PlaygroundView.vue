@@ -30,7 +30,6 @@ async function loadTemplates() {
 
 // ============ mock 上下文 ============
 const mockData = ref('')
-const rawMode = ref(false)
 const rendering = ref(false)
 const renderResult = ref('')
 const renderError = ref('')
@@ -114,11 +113,6 @@ function applyDegrade() {
   } catch {
     // ignore
   }
-}
-
-// 预览 iframe
-function previewSrc(): string {
-  return ''
 }
 
 onMounted(async () => {
