@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AgentConfigEditor from '@/components/AgentConfigEditor.vue'
 import { apiFetch } from '@/api/http'
 import { useListCacheStore } from '@/stores/listCache'
+import { editorRoute } from '@/views/editor/useEditorSwitch'
 
 const listCache = useListCacheStore()
 
@@ -79,7 +80,7 @@ function statusTag(s: number): { label: string; type: 'success' | 'warning' | 'i
 }
 
 function enterEditor(t: TemplateItem) {
-  router.push(`/template/${t.templateCode}/edit`)
+  router.push(editorRoute(t.templateCode))
 }
 
 // ============ 复制为报告 ============
@@ -113,7 +114,7 @@ async function submitCopy() {
     copyDialog.value = false
     listCache.invalidateTemplate()
     await load(true)
-    router.push(`/template/${res.templateCode}/edit`)
+    router.push(editorRoute(res.templateCode))
   } catch (e: any) {
     ElMessage.error(e?.message || '复制失败')
   } finally {
@@ -177,7 +178,7 @@ async function submitCreate() {
     createDialog.value = false
     listCache.invalidateTemplate()
     await load(true)
-    router.push(`/template/${res.templateCode}/edit`)
+    router.push(editorRoute(res.templateCode))
   } catch (e: any) {
     ElMessage.error(e?.message || '创建失败')
   } finally {
