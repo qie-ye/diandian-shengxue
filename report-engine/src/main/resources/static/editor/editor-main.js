@@ -715,6 +715,38 @@ function registerComponentBehaviors(editor) {
             }
         }
     });
+
+    // FreeMarker 占位 token（protectFreeMarker 生成 <span data-fm="N">）：
+    // 标记为不可拖动/不可复制，防止用户拖动导致 token 位置错乱、复制导致 token 重复（restore 时重复还原同一指令）。
+    editor.DomComponents.addType('dd-fm-token', {
+        isComponent: function(el) {
+            return el.nodeType === 1 && el.hasAttribute && el.hasAttribute('data-fm');
+        },
+        model: {
+            defaults: {
+                draggable: false,   // 禁止拖动（拖动会改变 FTL 指令位置，破坏语义）
+                copyable: false,    // 禁止复制（复制会导致 token 序号重复，restore 重复还原）
+                removable: true,    // 允许删除（删除 FTL 指令是合法编辑操作）
+                droppable: false
+            }
+        },
+        view: {
+            onRender: function() {
+                // 画布上显示一个可见但不可操作的占位标记，让用户知道这里是一处 FreeMarker 指令
+                var el = this.el;
+                el.style.display = 'inline-block';
+                el.style.padding = '0 4px';
+                el.style.background = '#eef2ff';
+                el.style.border = '1px dashed #a3b8ff';
+                el.style.borderRadius = '3px';
+                el.style.fontSize = '11px';
+                el.style.lineHeight = '1.5';
+                el.style.color = '#4a6fd4';
+                el.style.cursor = 'default';
+                if (!el.textContent) el.textContent = 'FTL';
+            }
+        }
+    });
 }
 
 // ============ 变量目录动态加载（阶段三） ============
@@ -1131,45 +1163,189 @@ ${html}
 }
 
 // ============ FreeMarker 指令保护（防 GrapeJS 破坏） ============
-// GrapeJS 会把 <#if>/<#list>/<#assign> 等 FreeMarker 指令当 HTML 标签解析，
-// 导致 </#xxx> 闭合标签丢失、属性内联指令被重写，保存后模板损坏。
-// 方案：加载进画布前把指令替换为 HTML 注释 token（GrapesJS 对注释原样保留、不拆分成组件），
-//       保存导出后按注释序号还原为原始指令。相比裸文本 token，注释不会被 GrapesJS 拆分/包装。
-var FM_PREFIX = '<!--FMDIR-';
-var FM_SUFFIX = '-->';
-
+// GrapeJS 会把 FreeMarker 语法当 HTML 解析导致模板损坏。实测 GrapesJS 0.21.10 的破坏行为：
+//   1. 块级 FTL（元素间 <#if>/<#list> 等）被当 HTML 标签，闭合标签丢失
+//   2. 属性内联 FTL（<tag ... <#if cond> attr</#if> ...>）破坏标签属性区
+//   3. class 属性里的 ${...} 被改写（${x} -> -x-）
+//   4. style 属性（含 ${...}）被整体删除（style 会被当 CSS 解析，非法值丢弃）
+//   5. <table> 结构内（tr 之间）的占位符会被 DOM 解析器踢出 table
+//   6. <svg> 内的注释节点会被 SVG 解析器丢弃
+// 保护方案（按 GrapesJS 实测保留行为设计）：
+//   - 块级 FTL（普通位置/td 内/svg 内）→ <span data-fm="N"></span> 组件（100% 保留）
+//   - 块级 FTL（table 内 tr 之间）→ HTML 注释 <!--FMDIR-N-->（span 会被踢出 table，注释保留）
+//   - 属性内联 FTL → 自定义属性 fm-cond-N="1"（100% 保留）
+//   - class 属性内 ${...} → 纯标识符 token __FMTEXT_N__（合法 class 值，100% 保留）
+//   - style 属性（含 ${...}）→ 自定义属性 data-fmstyle-N="原始值"（值原样保留，100% 保留）
+//   - 含引号 ${...}（?then("a","b")）→ __FMTEXT_N__（引号会破坏 class/style 属性边界，先整体保护）
+// 注意：裸文本 token 会被 GrapesJS 包装/重排，不可用；id/data-*/SVG 属性/文本节点里的 ${...} 实测保留，无需保护。
+// 保存导出后按序号还原。
 // 返回 { html: 保护后的html, map: token->原始指令 数组 }
+function collectRanges(s, re) {
+    var ranges = [], m;
+    while ((m = re.exec(s)) !== null) ranges.push([m.index, re.lastIndex]);
+    return ranges;
+}
+function inRanges(pos, ranges) {
+    for (var i = 0; i < ranges.length; i++) {
+        if (pos >= ranges[i][0] && pos < ranges[i][1]) return true;
+    }
+    return false;
+}
+
+// ============ FreeMarker tokenizer（字符级扫描，替代正则识别，正确处理 lambda -> 和字符串内的 >/}/引号）============
+// 找到 FTL 指令 <#...> / <@...> 的结束 '>'：跳过字符串 "..." / '...' 和 lambda 箭头 ->
+function findDirectiveEnd(s, start) {
+    var i = start + 2, inStr = null, c;
+    while (i < s.length) {
+        c = s[i];
+        if (inStr) {
+            if (c === inStr) inStr = null;
+        } else if (c === '"' || c === "'") {
+            inStr = c;
+        } else if (c === '-' && s[i + 1] === '>') {
+            i += 2; continue; // lambda 箭头，整体跳过
+        } else if (c === '>') {
+            return i;
+        }
+        i++;
+    }
+    return s.length - 1;
+}
+// 找到插值 ${...} 的结束 '}'：跳过字符串内的 }
+function findInterpEnd(s, start) {
+    var i = start + 2, inStr = null, c;
+    while (i < s.length) {
+        c = s[i];
+        if (inStr) {
+            if (c === inStr) inStr = null;
+        } else if (c === '"' || c === "'") {
+            inStr = c;
+        } else if (c === '}') {
+            return i;
+        }
+        i++;
+    }
+    return s.length - 1;
+}
+// 扫描出所有块级 FTL 指令（注释 <#-- -->、闭标签 </#...> / </@...>、开标签 <#...> / <@...>）
+// 返回 [[startPos, text], ...]
+function scanBlockFtl(s) {
+    var blocks = [], i = 0, end;
+    while (i < s.length) {
+        var c = s[i];
+        if (c === '<' && s.slice(i, i + 4) === '<#--') {
+            end = s.indexOf('-->', i + 4);
+            blocks.push([i, s.slice(i, end + 3)]);
+            i = end + 3;
+        } else if (c === '<' && s[i + 1] === '/' && (s[i + 2] === '#' || s[i + 2] === '@')) {
+            end = s.indexOf('>', i);
+            blocks.push([i, s.slice(i, end + 1)]);
+            i = end + 1;
+        } else if (c === '<' && (s[i + 1] === '#' || s[i + 1] === '@')) {
+            end = findDirectiveEnd(s, i);
+            blocks.push([i, s.slice(i, end + 1)]);
+            i = end + 1;
+        } else {
+            i++;
+        }
+    }
+    return blocks;
+}
+
 function protectFreeMarker(html) {
     var map = [];
     var idx = 0;
     var out = html;
-    // 1) FreeMarker 注释 <#-- ... --> 整体保护（含多行）→ HTML 注释
-    out = out.replace(/<#--[\s\S]*?-->/g, function(m) {
-        var token = FM_PREFIX + idx + FM_SUFFIX;
-        idx++; map.push(m); return token;
+    // 0) 含引号 ${...}（?then("a","b") 等）→ __FMTEXT__（tokenizer 识别，正确处理字符串里的引号）
+    out = (function (s) {
+        var r = '', i = 0;
+        while (i < s.length) {
+            if (s[i] === '$' && s[i + 1] === '{') {
+                var end = findInterpEnd(s, i);
+                var seg = s.slice(i, end + 1);
+                if (seg.indexOf('"') >= 0) {
+                    var t = '__FMTEXT_' + idx + '__';
+                    map.push(seg); idx++;
+                    r += t; i = end + 1; continue;
+                }
+            }
+            r += s[i]; i++;
+        }
+        return r;
+    })(out);
+    // 1) style 属性整体保护（含 ${...} 的）：style="..." → data-fmstyle-N="..."（属性值边界用 " 界定，可靠）
+    out = out.replace(/style="([^"]*\$\{[^}]*\}[^"]*)"/g, function (m, val) {
+        var token = 'data-fmstyle-' + idx;
+        map.push(val);
+        idx++;
+        return token + '="' + val + '"';
     });
-    // 2) 宏调用/指令开标签: <#xxx ...> 或 <@xxx .../>（含属性值里的 >）→ HTML 注释
-    out = out.replace(/<[#@]([a-zA-Z][\w]*)(?:"[^"]*"|'[^']*'|[^>])*>/g, function(m) {
-        var token = FM_PREFIX + idx + FM_SUFFIX;
-        idx++; map.push(m); return token;
+    // 2) class 属性里的 ${...} → 纯标识符 token __FMTEXT_N__
+    out = out.replace(/class="([^"]*)"/g, function (m, val) {
+        if (val.indexOf('${') >= 0) {
+            var nv = val.replace(/\$\{[^}]*\}/g, function (expr) {
+                var token = '__FMTEXT_' + idx + '__';
+                map.push(expr);
+                idx++;
+                return token;
+            });
+            return 'class="' + nv + '"';
+        }
+        return m;
     });
-    // 3) 闭标签: </#xxx> 或 </@xxx> → HTML 注释
-    out = out.replace(/<\/([#@])([a-zA-Z][\w]*)>/g, function(m) {
-        var token = FM_PREFIX + idx + FM_SUFFIX;
-        idx++; map.push(m); return token;
+    // 3) 属性内联 FTL：<tag ... <#if cond> inner </#if> ...> → 自定义属性占位 fm-cond-N="1"
+    out = out.replace(/<([a-zA-Z][\w-]*)([^<>]*?)<#if\s([^>]*?)>([^<]*?)<\/#if>([^>]*)>/g, function (m, tag, pre, cond, inner, post) {
+        var token = 'fm-cond-' + idx;
+        map.push('<#if ' + cond + '>' + inner + '</#if>');
+        idx++;
+        return '<' + tag + pre.replace(/\s+$/, '') + ' ' + token + '="1"' + post + '>';
     });
+    // 4) 块级 FTL → tokenizer 扫描 + 位置判断（table 内 tr 之间用注释，svg/td/普通位置用 span）
+    var tableRanges = collectRanges(out, /<table\b[\s\S]*?<\/table>/g);
+    var tdRanges = collectRanges(out, /<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/g);
+    var blocks = scanBlockFtl(out);
+    for (var k = blocks.length - 1; k >= 0; k--) { // 从后往前替换，避免位置偏移
+        var pos = blocks[k][0], seg = blocks[k][1];
+        var n = idx; idx++; map.push(seg);
+        var token;
+        if (inRanges(pos, tableRanges) && !inRanges(pos, tdRanges)) {
+            token = '<!--FMDIR-' + n + '-->';       // table 内 tr 之间 → 注释（span 会被踢出）
+        } else {
+            token = '<span data-fm="' + n + '"></span>'; // svg/td/普通位置 → span
+        }
+        out = out.slice(0, pos) + token + out.slice(pos + seg.length);
+    }
+    // 兜底完整性校验：保护后不应残留任何「块级 FTL」（<#/</#/<@/</@）。
+    // 残留说明保护存在遗漏，会被 GrapesJS 破坏且 map 中无备份，保存后即造成不可逆内容丢失，宁可阻止加载也不静默破坏。
+    // 注：${...} 插值允许残留（文本节点 / id / data-* / SVG 属性里的插值 GrapesJS 实测原样保留，无需保护）。
+    var residual = out.match(/<#|<\/#|<@|<\/@/g);
+    if (residual && residual.length > 0) {
+        var msg = '[protectFreeMarker] 存在 ' + residual.length + ' 处未保护的 FreeMarker 块级指令，已阻止加载以免内容丢失';
+        console.error(msg, residual);
+        throw new Error(msg);
+    }
     return { html: out, map: map };
 }
 
-// 还原：把保护 html 中的 HTML 注释 token 替换回原始 FreeMarker 指令
-// GrapesJS 对 HTML 注释原样保留（不拆分、不包装），但可能序列化为 <!--FMDIR-0--> 或 <!--FMDIR-0/-->
-// 兼容空白/换行拆分 + 自闭合注释形式
+// 还原：把保护 html 中的占位替换回原始 FreeMarker 语法。
+// 每个序号 i 只会命中一种占位形式（span / 注释 / fm-cond / __FMTEXT__ / data-fmstyle），互不冲突，可安全多重替换。
 function restoreFreeMarker(protectedHtml, map) {
     var out = protectedHtml || '';
     if (map) {
         map.forEach(function(orig, i) {
-            var re = new RegExp('<!--\\s*FMDIR\\s*-\\s*' + i + '\\s*(?:-->|--/>)', 'gi');
-            out = out.replace(re, orig);
+            // span 组件占位
+            out = out.split('<span data-fm="' + i + '"></span>').join(orig);
+            // table 内注释占位（兼容 GrapesJS 可能插入空白）
+            out = out.replace(new RegExp('<!--\\s*FMDIR\\s*-\\s*' + i + '\\s*-->', 'g'), orig);
+            // 属性内联占位（值固定 "1"）
+            out = out.split('fm-cond-' + i + '="1"').join(orig);
+            // class 内插值占位 / 含引号插值占位
+            out = out.split('__FMTEXT_' + i + '__').join(orig);
+        });
+        // style 属性还原：data-fmstyle-N="..." → style="..."
+        out = out.replace(/data-fmstyle-(\d+)="[^"]*"/g, function(m, i) {
+            var orig = map[parseInt(i, 10)];
+            return 'style="' + (orig !== undefined ? orig : '') + '"';
         });
     }
     return out;

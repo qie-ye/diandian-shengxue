@@ -112,8 +112,13 @@ public class TemplateRenderer {
         } catch (TemplateException e) {
             log.error("[TemplateRenderer] FreeMarker error details: msg={}, type={}",
                 e.getMessage(), e.getClass().getSimpleName());
-            if (e instanceof InvalidReferenceException
-                || (e.getMessage() != null && e.getMessage().contains("undefined"))) {
+            if (e instanceof InvalidReferenceException) {
+                InvalidReferenceException ire = (InvalidReferenceException) e;
+                String varName = extractMissingVariable(e.getMessage());
+                String detail = "line " + ire.getLineNumber() + ", column " + ire.getColumnNumber();
+                throw new VariableMissingException(varName, detail);
+            }
+            if (e.getMessage() != null && e.getMessage().contains("undefined")) {
                 String varName = extractMissingVariable(e.getMessage());
                 throw new VariableMissingException(varName);
             }
@@ -138,23 +143,28 @@ public class TemplateRenderer {
 
     /**
      * 验证模板语法（保存时调用）
+     * 注意：FreeMarker 解析失败抛 ParseException（非 IOException），必须 catch Exception
      */
     public boolean validateSyntax(String templateName, String templateSource) {
         try {
             templateLoader.putTemplate(templateName, templateSource);
             freemarkerConfig.getTemplate(templateName);
             return true;
-        } catch (IOException e) {
+        } catch (Exception e) {
             log.warn("[TemplateRenderer] 模板语法校验失败: {}", e.getMessage());
             return false;
         }
     }
 
     /**
-     * 从异常消息中提取缺失的变量名
+     * 从异常消息中提取缺失的变量名（兼容中文/英文错误消息格式）
      */
     private String extractMissingVariable(String errorMessage) {
-        // FreeMarker错误消息格式: "???variableName???"
+        if (errorMessage == null) return "unknown";
+        // FreeMarker 英文格式: "The following has evaluated to null or missing:\n==> varName"
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("==>\\s*(\\S+)").matcher(errorMessage);
+        if (m.find()) return m.group(1);
+        // 兼容旧格式: "???variableName???"
         int start = errorMessage.indexOf("???");
         int end = errorMessage.indexOf("???", start + 3);
         if (start >= 0 && end > start) {

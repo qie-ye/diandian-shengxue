@@ -253,6 +253,7 @@ public class TemplateService {
         }
 
         validateDataSourceConfig(template.getDataSourceConfig());
+        validateNoHtmlEntityPollution(template);
 
         VariableContractValidator.ValidationReport varReport =
             variableContractService.validateOnSave(template);
@@ -684,6 +685,23 @@ public class TemplateService {
             log.error("[TemplateService] 数据源配置校验失败, 阻止保存: {}", e.getMessage());
             throw new ApiException(ErrorCode.TEMPLATE_VARIABLE_INVALID,
                 "数据源配置校验失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 保存前校验模板 HTML 未被实体污染。
+     * GrapesJS 对 FreeMarker 语法做 HTML 实体转义的典型信号：
+     *   && -> &amp;&amp;  （FreeMarker 逻辑与）
+     *   <# -> &lt;#    （FreeMarker 指令标签）
+     * 出现即说明编辑器保护层失效，保存后模板必然损坏，直接阻断。
+     */
+    private void validateNoHtmlEntityPollution(ReportTemplate template) {
+        String html = template.getHtmlContent();
+        if (html == null || html.isEmpty()) return;
+        if (html.contains("&amp;&amp;") || html.contains("&lt;#") || html.contains("&lt;/#")) {
+            log.error("[TemplateService] 检测到模板 HTML 实体污染, 阻止保存: code={}", template.getTemplateCode());
+            throw new ApiException(ErrorCode.TEMPLATE_VARIABLE_INVALID,
+                "模板疑似被 HTML 实体污染（检测到 &amp;&amp; 或 &lt;#），请检查编辑器保护层后重试");
         }
     }
 

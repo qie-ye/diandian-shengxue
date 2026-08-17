@@ -174,7 +174,8 @@ public class TemplateAdminController {
         String templateSource;
         if (request.getHtmlContent() != null && !request.getHtmlContent().isBlank()) {
             // 无状态预览：直接渲染传入的源码，无需先保存
-            templateCode = "stateless_preview";
+            // 使用唯一模板名避免 FreeMarker 缓存污染（固定名 stateless_preview 会被 MruCacheStorage 缓存旧模板）
+            templateCode = "stateless_preview_" + java.util.UUID.randomUUID();
             templateSource = request.getHtmlContent();
         } else {
             // 已保存模板预览：从数据库加载
@@ -228,7 +229,7 @@ public class TemplateAdminController {
         // E1 专用: AI 输出 mock (meta OK 状态, 让 12 卡片全部渲染)
         // 识别条件: 所有 zhiyuan_ 志愿模版 或 editor 的无状态预览
         if (templateCode != null && (templateCode.startsWith("zhiyuan_")
-            || "stateless_preview".equals(templateCode))) {
+            || templateCode.startsWith("stateless_preview"))) {
             data.put("ai", buildMockAiOutput());
 
             // strategy_guide (Card 4 批次信息)
