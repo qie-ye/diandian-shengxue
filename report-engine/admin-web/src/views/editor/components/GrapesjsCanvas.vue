@@ -125,7 +125,7 @@ function registerComponentBehaviors() {
     },
     model: {
       defaults: { textable: 0, droppable: false, classes: ['dd-var-tag'] },
-      toHTML: function () {
+      toHTML: function (this: any): string {
         const varName = this.getAttributes()['data-dd-var']
         const varType = this.getAttributes()['data-dd-type'] || 'String'
         if (!varName) { return this._defaultToHTML() }
@@ -139,7 +139,7 @@ function registerComponentBehaviors() {
           }
         }
         const styleStr = styleParts.join(';')
-        let classes = this.get('classes') || []
+        const classes = this.get('classes') || []
         let classNames: string[] = []
         if (Array.isArray(classes)) { classNames = classes }
         else if (classes.models) { classNames = classes.models.map((m: any) => (m.get('name') || '').replace(/^\./, '')) }
@@ -149,14 +149,14 @@ function registerComponentBehaviors() {
           ' data-dd-type="' + varType + '"' +
           (styleStr ? ' style="' + styleStr + '"' : '') + '>' + fm + '</' + tag + '>'
       },
-      _defaultToHTML: function () {
+      _defaultToHTML: function (this: any): string {
         const comps = this.components()
         const inner = comps.map((c: any) => c.toHTML()).join('')
         return '<' + (this.get('tagName') || 'span') + '>' + inner + '</' + (this.get('tagName') || 'span') + '>'
       }
     },
     view: {
-      onRender: function () {
+      onRender: function (this: any) {
         const model = this.model
         const varName = model.getAttributes()['data-dd-var']
         if (!varName) return
@@ -176,7 +176,7 @@ function registerComponentBehaviors() {
       defaults: { draggable: false, copyable: false, removable: true, droppable: false }
     },
     view: {
-      onRender: function () {
+      onRender: function (this: any) {
         const el = this.el
         el.style.display = 'inline-block'
         el.style.padding = '0 4px'

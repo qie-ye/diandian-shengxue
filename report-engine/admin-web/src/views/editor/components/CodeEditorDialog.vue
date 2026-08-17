@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as monaco from 'monaco-editor'
-import { ElMessage } from 'element-plus'
 import { VARIABLE_CATEGORIES } from '../lib/variables'
 
 /**
@@ -58,7 +57,7 @@ function registerTheme() {
 function registerCompletion() {
   completionProvider = monaco.languages.registerCompletionItemProvider(FTL_LANGUAGE, {
     triggerCharacters: ['$'],
-    provideCompletionItems: (model, position) => {
+    provideCompletionItems: () => {
       const allVars: Array<{ name: string; type: string; desc: string; exampleValue: string }> = []
       VARIABLE_CATEGORIES.forEach((cat) => cat.variables.forEach((v) => allVars.push(v)))
       const suggestions: monaco.languages.CompletionItem[] = allVars.map((v) => {
@@ -70,6 +69,7 @@ function registerCompletion() {
             documentation: { value: '**' + v.desc + '**\n\n`' + v.type + '` · 示例: ' + (v.exampleValue || '-') + '\n\n插入 `[#list]` 循环模板' },
             insertText: '[#list ' + v.name + ' as item]\n  ${1}\n[/#list]',
             insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+            range: new monaco.Range(0, 0, 0, 0),
           }
         }
         return {
@@ -78,6 +78,7 @@ function registerCompletion() {
           detail: v.type,
           documentation: { value: '**' + v.desc + '**\n\n类型: `' + v.type + '`\n\n示例: ' + (v.exampleValue || '-') },
           insertText: '${' + v.name + '}',
+          range: new monaco.Range(0, 0, 0, 0),
         }
       })
       return { suggestions }

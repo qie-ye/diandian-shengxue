@@ -128,10 +128,6 @@ function onSelect(c: any) {
   datasourceRef.value?.onSelect(c)
 }
 
-function onDeselect() {
-  datasourceRef.value?.onDeselect()
-}
-
 function back() { router.push('/template') }
 </script>
 

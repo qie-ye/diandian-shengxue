@@ -34,11 +34,6 @@ const selectedSectionType = computed(() =>
   selected.value?.getAttributes?.()?.['data-section-type'] || null,
 )
 
-/** 当前选中组件的 block 定义（含 dataSource） */
-const selectedBlock = computed(() =>
-  SECTION_BLOCKS.find((b: any) => b.typeCode === selectedSectionType.value) || null,
-)
-
 const isEditing = computed(() => !!selectedSectionType.value)
 
 function onSelect(component: any) {
