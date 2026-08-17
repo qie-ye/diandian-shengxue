@@ -9,6 +9,7 @@ import BlocksPanel from './components/BlocksPanel.vue'
 import VariablesPanel from './components/VariablesPanel.vue'
 import DatasourcePanel from './components/DatasourcePanel.vue'
 import PublishDialog from './components/PublishDialog.vue'
+import CodeEditorDialog from './components/CodeEditorDialog.vue'
 import AgentConfigEditor from '@/components/AgentConfigEditor.vue'
 import { useTemplateSave } from './composables/useTemplateSave'
 import { useAgentConfig } from './composables/useAgentConfig'
@@ -32,7 +33,7 @@ const variablesRef = ref<InstanceType<typeof VariablesPanel>>()
 const datasourceRef = ref<InstanceType<typeof DatasourcePanel>>()
 const editor = ref<any>(null)
 
-const { dirty, saving, loadIntoEditor, save, preview, markDirty } = useTemplateSave()
+const { dirty, saving, loadIntoEditor, save, preview, markDirty, exportFullHtml, applySourceHtml } = useTemplateSave()
 const { agentConfig, savingAgent, drawerVisible: agentDrawer, load: loadAgent, save: saveAgent } = useAgentConfig()
 
 // ============ 加载 ============
@@ -79,6 +80,22 @@ async function handlePreview() {
   } finally {
     previewing.value = false
   }
+}
+
+// ============ 源码编辑（Monaco） ============
+const codeDialog = ref(false)
+const codeHtml = ref('')
+
+function openCodeEditor() {
+  if (!editor.value) return
+  const { fullHtml } = exportFullHtml(editor.value)
+  codeHtml.value = fullHtml
+  codeDialog.value = true
+}
+
+function applyCode(html: string) {
+  applySourceHtml(editor.value, html)
+  ElMessage.success('源码已应用，请保存')
 }
 
 // ============ 发布 ============
@@ -128,6 +145,9 @@ function back() { router.push('/template') }
       <span class="eh-title">{{ templateName || '模板编辑器' }}</span>
       <span class="eh-status" :class="{ unsaved: dirty }">{{ dirty ? '未保存' : '已保存' }}</span>
       <div class="eh-spacer" />
+      <el-button size="small" @click="openCodeEditor">
+        <el-icon><Document /></el-icon> 源码
+      </el-button>
       <el-button size="small" @click="handlePreview" :loading="previewing">
         <el-icon><View /></el-icon> 预览
       </el-button>
@@ -191,6 +211,9 @@ function back() { router.push('/template') }
       />
       <el-empty v-else description="无预览内容" />
     </el-dialog>
+
+    <!-- 源码编辑 -->
+    <CodeEditorDialog v-model="codeDialog" :html="codeHtml" @apply="applyCode" />
 
     <!-- Agent 编排抽屉 -->
     <el-drawer v-model="agentDrawer" title="Agent 编排配置" size="420px" :append-to-body="true">

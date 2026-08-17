@@ -141,5 +141,19 @@ ${css}</style></head>${html}</html>`
     }
   }
 
-  return { dirty, saving, fmMap, markDirty, loadIntoEditor, save, preview, exportFullHtml, collectSections }
+  /**
+   * 从源码写回画布（Monaco 编辑确认后调用）：
+   * 完整 HTML → 重新执行 FTL 保护 → setComponents（更新还原映射）。
+   */
+  function applySourceHtml(editor: any, fullHtml: string): void {
+    if (!editor) return
+    // 提取 body 内容（与旧编辑器一致：Monaco 展示/编辑的是完整文档，画布只用 body 部分）
+    const bodyMatch = fullHtml.match(/<body>([\s\S]*?)<\/body>/)
+    const protectedHtml = protectFreeMarker(bodyMatch ? bodyMatch[1].trim() : fullHtml)
+    fmMap.value = protectedHtml.map
+    editor.setComponents(protectedHtml.html)
+    dirty.value = true
+  }
+
+  return { dirty, saving, fmMap, markDirty, loadIntoEditor, save, preview, exportFullHtml, collectSections, applySourceHtml }
 }
