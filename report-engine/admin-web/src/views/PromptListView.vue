@@ -9,7 +9,7 @@ import { useListCacheStore } from '@/stores/listCache'
 const listCache = useListCacheStore()
 
 /**
- * 提示词管理列表页 — 按模块分组（升学评估/多元升学/选科沙盘/学情诊断），
+ * 提示词管理列表页 — 按模块分组（升学评估/多元升学/选科沙盘/学情诊断/志愿分析），
  * 点击具体 Agent 进入编辑页；支持新建智能体。
  */
 const router = useRouter()
@@ -19,6 +19,7 @@ const MODULES: Record<string, { label: string; icon: string; desc: string }> = {
   '多元升学': { label: '多元升学', icon: 'Compass', desc: '路径全景/画像/申请要点' },
   '选科沙盘': { label: '选科沙盘', icon: 'Grid', desc: '能力评估/组合推荐/后效验证' },
   '学情诊断': { label: '学情诊断', icon: 'DataAnalysis', desc: '成绩/诊断/短板/提分/专业' },
+  '志愿分析': { label: '志愿分析', icon: 'Aim', desc: '合理性/就业/专业解读/冲稳保' },
 }
 
 const agents = ref<PromptListItem[]>([])

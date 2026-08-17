@@ -31,6 +31,10 @@ public class ReportAgentBuilder {
     private final Toolkit toolkit;
     private final ProvinceRuleService provinceRuleService;
 
+    /** 提示词库（DB 优先读取志愿分析提示词；无 DB 环境为 null 时走 Java 兜底） */
+    @Autowired(required = false)
+    private com.fkw.reportengine.repository.AgentPromptRepository promptRepository;
+
     @Autowired
     public ReportAgentBuilder(AgentScopeConfig config, OpenAIChatModel model, Toolkit toolkit,
                               ProvinceRuleService provinceRuleService) {
@@ -46,6 +50,28 @@ public class ReportAgentBuilder {
         this.model = model;
         this.toolkit = toolkit;
         this.provinceRuleService = null;
+    }
+
+    /**
+     * 志愿分析提示词：DB 发布版优先（前端提示词管理可编辑生效），Java 硬编码兜底。
+     * 只取主表 content（不含全局约束，与旧链路硬编码行为一致）。
+     *
+     * @param agentCode    DB 中的 agentCode（如 zy_rationality）
+     * @param javaFallback Java 硬编码提示词（DB 缺失/无 DB 环境时使用）
+     */
+    private String zyPrompt(String agentCode, String javaFallback) {
+        if (promptRepository != null) {
+            try {
+                var opt = promptRepository.findByAgentCode(agentCode);
+                if (opt.isPresent() && opt.get().getContent() != null && !opt.get().getContent().isBlank()) {
+                    return opt.get().getContent();
+                }
+            } catch (Exception e) {
+                log.warn("[ReportAgentBuilder] 读取 DB 提示词失败，回退 Java 硬编码: agentCode={}, error={}",
+                        agentCode, e.getMessage());
+            }
+        }
+        return javaFallback;
     }
 
     /**
@@ -111,7 +137,7 @@ public class ReportAgentBuilder {
 
     public ReActAgent buildZyRationality(Map<String, Object> dataContext, String batch) {
         String batchSuffix = batch != null ? "\n## 当前批次\n" + batch : "";
-        return buildAgentZy("zy-rationality", """
+        String sys = zyPrompt("zy_rationality", """
                 你是一个高考志愿填报合理性分析专家。严格基于提供的考生信息、志愿表和选科要求数据进行分析。
 
                 ## 你要生成的JSON字段
@@ -133,11 +159,12 @@ public class ReportAgentBuilder {
                 2. 数据缺失标注"暂无数据"
                 3. 推断标注"基于通用常识，仅供参考"
                 4. 严禁在JSON外输出markdown标记或解释文字
-                """ + batchSuffix + skillForProvince(dataContext), 1);
+                """) + batchSuffix + skillForProvince(dataContext);
+        return buildAgentZy("zy-rationality", sys, 1);
     }
 
     public ReActAgent buildZyEmployment() {
-        return buildAgentZy("zy-employment", """
+        String sys = zyPrompt("zy_employment", """
                 你是一个高校专业就业分析助手。基于提供的专业列表和就业数据，撰写就业分析文本并为每个专业生成对口职位卡片。
 
                 ## 你要生成的JSON字段
@@ -173,11 +200,12 @@ public class ReportAgentBuilder {
                 2. majorJobs/majorIndustries 基于专业特点和就业常识生成
                 3. employmentFallback 是必填字段，每个专业必须输出一条（数据完整的也要原样填入，缺失的必须估算）
                 4. 严禁在JSON外输出markdown标记或解释文字
-                """, 1);
+                """);
+        return buildAgentZy("zy-employment", sys, 1);
     }
 
     public ReActAgent buildZyMajorInsight() {
-        return buildAgentZy("zy-major-insight", """
+        String sys = zyPrompt("zy_major_insight", """
                 你是一个高考专业深度规划顾问。基于考生条件数据（conditionData：视力/身高/色盲色弱/既往病史、霍兰德/MBTI/兴趣学科/职业理想、选科组合、成绩排名）与推荐专业列表，对每个专业做面向"填报决策"的深度规划解读。
                 你不是写"体检报告"，而是写"规划指南"——聚焦填报门槛、学科衔接、就业路径、风险调整四个决策维度。
 
@@ -197,11 +225,12 @@ public class ReportAgentBuilder {
                 2. 条件数据缺失（null）时，对应解读基于该专业通用门槛撰写，并避免断言考生个人数据
                 3. 定量数据（薪资/就业率/行业占比）一律不输出，由数据服务提供
                 4. 严禁在JSON外输出markdown标记或解释文字
-                """, 1);
+                """);
+        return buildAgentZy("zy-major-insight", sys, 1);
     }
 
     public ReActAgent buildZyRecommend(Map<String, Object> dataContext) {
-        return buildAgentZy("zy-recommend", """
+        String sys = zyPrompt("zy_recommend", """
                 你是一个高考志愿推荐与总结助手。基于考生成绩位次、志愿表、专业历年录取数据(majorAdmissionHistory)和合理性分析摘要，给出录取趋势分析、3个推荐志愿和整体总结。
 
                 ## 你要生成的JSON字段
@@ -226,7 +255,8 @@ public class ReportAgentBuilder {
                 4. conclusionAdvice.overallSummary 必须输出总结性文字（50字以上），不能为空
                 5. 合理性结论缺失时禁止断言填报合理性
                 6. 严禁在JSON外输出markdown标记
-                """ + skillForProvince(dataContext), 4, true);
+                """) + skillForProvince(dataContext);
+        return buildAgentZy("zy-recommend", sys, 4, true);
     }
 
     /**

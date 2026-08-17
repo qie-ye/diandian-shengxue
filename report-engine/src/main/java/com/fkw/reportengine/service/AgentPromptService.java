@@ -87,7 +87,7 @@ public class AgentPromptService {
     public CreateResult create(String module, String agentName, String content) {
         if (module == null || !com.fkw.reportengine.appscope.agent.AgentCodeGenerator.MODULE_PREFIX.containsKey(module)) {
             throw new ApiException(com.fkw.common.ErrorCode.PARAM_INVALID,
-                    "module 非法，必须为 升学评估/多元升学/选科沙盘/学情诊断");
+                    "module 非法，必须为 升学评估/多元升学/选科沙盘/学情诊断/志愿分析");
         }
         if (agentName == null || agentName.isBlank()) {
             throw new ApiException(com.fkw.common.ErrorCode.PARAM_INVALID, "智能体中文名不能为空");

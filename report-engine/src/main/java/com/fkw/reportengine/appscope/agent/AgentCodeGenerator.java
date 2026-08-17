@@ -32,7 +32,8 @@ public final class AgentCodeGenerator {
             "升学评估", "sxpg",
             "多元升学", "dysx",
             "选科沙盘", "xkpt",
-            "学情诊断", "xqzd");
+            "学情诊断", "xqzd",
+            "志愿分析", "zy");
 
     private static final HanyuPinyinOutputFormat FORMAT = new HanyuPinyinOutputFormat();
 
