@@ -335,6 +335,8 @@ public class ReportUserController {
         private String createdAt;
         /** 报告名称（生成时固化，持久化在 t_report_generation_log.report_title） */
         private String reportTitle;
+        /** 运营审核状态：null=未启用；PENDING=待审核；APPROVED=放行；AUTO_RELEASED=超时自动放行 */
+        private String reviewStatus;
     }
 
     @Data

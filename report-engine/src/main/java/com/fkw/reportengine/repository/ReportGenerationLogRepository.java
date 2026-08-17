@@ -53,6 +53,8 @@ public interface ReportGenerationLogRepository extends JpaRepository<ReportGener
         String getReportTitle();
         Long getVisibleTime();
         LocalDateTime getCreatedAt();
+        /** 运营审核状态：null=未启用；PENDING=待审核；APPROVED=放行；AUTO_RELEASED=超时自动放行 */
+        String getReviewStatus();
     }
 
     /**
