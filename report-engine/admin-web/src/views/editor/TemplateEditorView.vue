@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
@@ -8,14 +8,15 @@ import GrapesjsCanvas from './components/GrapesjsCanvas.vue'
 import BlocksPanel from './components/BlocksPanel.vue'
 import VariablesPanel from './components/VariablesPanel.vue'
 import DatasourcePanel from './components/DatasourcePanel.vue'
+import PublishDialog from './components/PublishDialog.vue'
 import AgentConfigEditor from '@/components/AgentConfigEditor.vue'
-import { protectFreeMarker, restoreFreeMarker } from './lib/fmProtect'
-import { E1_TEMPLATE_CSS } from './lib/e1Css'
+import { useTemplateSave } from './composables/useTemplateSave'
+import { useAgentConfig } from './composables/useAgentConfig'
 
 /**
- * 模板编辑器（Vue 重写版，TASK-2）。
+ * 模板编辑器（Vue 重写版，TASK-2 阶段③）。
  * 独立路由 /editor-v2/:templateCode 开发调试；阶段⑤回归通过后切到正式路由。
- * 布局：顶栏 + 左侧（块/变量）+ 中间画布 + 右侧（数据源/属性/样式）+ Agent 编排抽屉
+ * 布局：顶栏 + 左侧（块/变量）+ 中间画布 + 右侧（数据源/属性/样式）+ 发布 + Agent 编排抽屉
  */
 
 const route = useRoute()
@@ -25,19 +26,14 @@ const listCache = useListCacheStore()
 const templateId = ref<number | null>(null)
 const templateName = ref('')
 const templateCode = ref('')
+const templateStatus = ref(0)
 const canvasRef = ref<InstanceType<typeof GrapesjsCanvas>>()
 const variablesRef = ref<InstanceType<typeof VariablesPanel>>()
 const datasourceRef = ref<InstanceType<typeof DatasourcePanel>>()
 const editor = ref<any>(null)
 
-// FreeMarker 保护映射
-const fmMap = ref<string[]>([])
-const dirty = ref(false)
-
-// ============ Agent 编排 ============
-const agentDrawer = ref(false)
-const agentConfig = ref('')
-const savingAgent = ref(false)
+const { dirty, saving, loadIntoEditor, save, preview, markDirty } = useTemplateSave()
+const { agentConfig, savingAgent, drawerVisible: agentDrawer, load: loadAgent, save: saveAgent } = useAgentConfig()
 
 // ============ 加载 ============
 async function loadTemplate() {
@@ -48,95 +44,66 @@ async function loadTemplate() {
     if (!t) { ElMessage.error('模板不存在'); return }
     templateId.value = t.id
     templateName.value = t.templateName || templateCode.value
+    templateStatus.value = t.status ?? 0
 
     const detail = await apiFetch<any>(`/api/admin/template/${t.id}`)
-    agentConfig.value = detail?.agentConfig || ''
-
-    // FreeMarker 保护 → 供画布解析
-    const raw = detail?.htmlContent || ''
-    const protectedHtml = protectFreeMarker(raw)
-    fmMap.value = protectedHtml.map
-    canvasRef.value?.setContent(protectedHtml.html, detail?.cssContent || '')
+    await loadAgent(t.id)
+    loadIntoEditor(editor.value, detail?.htmlContent || '', detail?.cssContent || '')
+    // 程序化加载不视为"未保存"（GrapesJS setComponents 会触发 changesCount）
+    dirty.value = false
   } catch (e: any) {
     ElMessage.error(e?.message || '加载模板失败')
   }
 }
 
-// ============ 保存 ============
-function onDirty() { dirty.value = true }
-
-async function save() {
-  if (!canvasRef.value || templateId.value == null) return
-  const { html, css } = canvasRef.value.getFullHtml()
-  const restored = restoreFreeMarker(html, fmMap.value)
-  const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><style>${E1_TEMPLATE_CSS}
-${css}</style></head>${restored}</html>`
-  try {
-    const body = {
-      id: templateId.value,
-      templateCode: templateCode.value,
-      templateName: templateName.value,
-      htmlContent: fullHtml,
-      cssContent: css,
-      agentConfig: agentConfig.value || null,
-    }
-    await apiFetch('/api/admin/template/save', { method: 'POST', body })
-    ElMessage.success('模板已保存')
-    dirty.value = false
-    listCache.invalidateTemplate()
-  } catch (e: any) {
-    ElMessage.error(e?.message || '保存失败')
-  }
+// ============ 保存 / 预览 ============
+async function handleSave() {
+  if (!editor.value || templateId.value == null) return
+  const ok = await save(editor.value, {
+    id: templateId.value, templateCode: templateCode.value, templateName: templateName.value,
+  }, agentConfig.value)
+  if (ok) listCache.invalidateTemplate()
 }
 
-// ============ 预览 ============
 const previewDialog = ref(false)
 const previewHtml = ref('')
 const previewing = ref(false)
 
-async function preview() {
-  if (!canvasRef.value) return
-  const { html, css } = canvasRef.value.getFullHtml()
-  const restored = restoreFreeMarker(html, fmMap.value)
-  const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><style>${E1_TEMPLATE_CSS}
-${css}</style></head>${restored}</html>`
+async function handlePreview() {
+  if (!editor.value) return
   previewing.value = true
   try {
-    const r = await apiFetch<string>('/api/admin/template/preview', {
-      method: 'POST',
-      body: { htmlContent: fullHtml, agentConfig: agentConfig.value || null },
-    })
+    const r = await preview(editor.value, null, agentConfig.value)
     previewHtml.value = r || ''
     previewDialog.value = true
-  } catch (e: any) {
-    ElMessage.error(e?.message || '预览失败')
   } finally {
     previewing.value = false
   }
 }
 
-// ============ Agent 编排保存 ============
-async function saveAgentConfig() {
-  if (templateId.value == null) return
-  savingAgent.value = true
-  try {
-    await apiFetch(`/api/admin/template/${templateId.value}/agent-config`, {
-      method: 'POST',
-      body: { agentConfig: agentConfig.value },
-    })
-    ElMessage.success('Agent 编排已保存')
-    agentDrawer.value = false
-    listCache.invalidateTemplate()
-  } catch (e: any) {
-    ElMessage.error(e?.message || '保存失败')
-  } finally {
-    savingAgent.value = false
-  }
+// ============ 发布 ============
+const publishDialog = ref(false)
+
+async function onPublished() {
+  listCache.invalidateTemplate()
+  const list = await apiFetch<any>('/api/admin/template/list?size=100')
+  const t = (list?.content || []).find((x: any) => x.templateCode === templateCode.value)
+  if (t) templateStatus.value = t.status ?? 0
 }
 
+// ============ Agent 编排保存 ============
+async function handleSaveAgent() {
+  const ok = await saveAgent(templateId.value)
+  if (ok) listCache.invalidateTemplate()
+}
+
+// ============ 画布事件 ============
 function onCanvasReady(e: any) {
   editor.value = e
-  variablesRef.value?.loadCatalog(templateId.value ?? undefined)
+  // 画布就绪后加载模板内容（GrapesJS 需要容器挂载后再 setComponents），随后再拉变量目录
+  loadTemplate().then(() => {
+    variablesRef.value?.loadCatalog(templateId.value ?? undefined)
+  })
 }
 
 function onSelect(c: any) {
@@ -149,8 +116,6 @@ function onDeselect() {
 }
 
 function back() { router.push('/template') }
-
-onMounted(loadTemplate)
 </script>
 
 <template>
@@ -163,13 +128,16 @@ onMounted(loadTemplate)
       <span class="eh-title">{{ templateName || '模板编辑器' }}</span>
       <span class="eh-status" :class="{ unsaved: dirty }">{{ dirty ? '未保存' : '已保存' }}</span>
       <div class="eh-spacer" />
-      <el-button size="small" @click="preview" :loading="previewing">
+      <el-button size="small" @click="handlePreview" :loading="previewing">
         <el-icon><View /></el-icon> 预览
       </el-button>
       <el-button size="small" type="primary" plain @click="agentDrawer = true">
         <el-icon><SetUp /></el-icon> Agent 编排
       </el-button>
-      <el-button size="small" type="primary" @click="save">
+      <el-button size="small" type="success" plain @click="publishDialog = true">
+        <el-icon><Promotion /></el-icon> 发布
+      </el-button>
+      <el-button size="small" type="primary" :loading="saving" @click="handleSave">
         <el-icon><Check /></el-icon> 保存
       </el-button>
     </div>
@@ -192,7 +160,7 @@ onMounted(loadTemplate)
       <div class="canvas-wrap">
         <GrapesjsCanvas
           ref="canvasRef"
-          @dirty="onDirty"
+          @dirty="markDirty"
           @ready="onCanvasReady"
           @select="onSelect"
         />
@@ -232,9 +200,17 @@ onMounted(loadTemplate)
       <AgentConfigEditor v-model="agentConfig" :template-code="String(templateId ?? '')" />
       <template #footer>
         <el-button @click="agentDrawer = false">取消</el-button>
-        <el-button type="primary" :loading="savingAgent" @click="saveAgentConfig">保存编排</el-button>
+        <el-button type="primary" :loading="savingAgent" @click="handleSaveAgent">保存编排</el-button>
       </template>
     </el-drawer>
+
+    <!-- 发布弹窗 -->
+    <PublishDialog
+      v-model="publishDialog"
+      :template-id="templateId"
+      :template-status="templateStatus"
+      @published="onPublished"
+    />
   </div>
 </template>
 

@@ -1,0 +1,145 @@
+import { ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { apiFetch } from '@/api/http'
+import { protectFreeMarker, restoreFreeMarker } from '../lib/fmProtect'
+import { E1_TEMPLATE_CSS } from '../lib/e1Css'
+import { SECTION_BLOCKS } from '../lib/blocks'
+
+/**
+ * 模板保存链路（TASK-2 阶段③，迁移自旧编辑器 saveTemplate/doSave/renumberE1Cards）。
+ * 职责：
+ * - 加载模板：FTL 字符级保护 → 画布 setContent（fmProtect 由本 composable 持有还原映射）
+ * - 保存：renumberE1Cards → getHtml → restoreFreeMarker → CSS 内联 → section 收集 → POST /template/save
+ * - 预览：同一套保护/还原逻辑 → 无状态渲染
+ */
+
+export interface TemplateInfo {
+  id: number
+  templateCode: string
+  templateName: string
+  version?: string
+  status?: number
+}
+
+export function useTemplateSave() {
+  const dirty = ref(false)
+  const saving = ref(false)
+  const fmMap = ref<string[]>([])
+
+  function markDirty() { dirty.value = true }
+
+  /**
+   * 加载模板源码并保护 FTL，返回还原映射供后续 getProtectedHtml 使用。
+   * @param editor GrapesJS 实例（含 setComponents/setStyle/getHtml/getCss/getWrapper）
+   */
+  function loadIntoEditor(editor: any, htmlContent: string, cssContent: string): void {
+    if (!editor) return
+    const protectedHtml = protectFreeMarker(htmlContent || '')
+    fmMap.value = protectedHtml.map
+    editor.setComponents(protectedHtml.html)
+    editor.setStyle(cssContent || '')
+  }
+
+  /**
+   * 移动卡片后按画布顺序重新编号 E1 卡片标题（迁移 renumberE1Cards）。
+   */
+  function renumberE1Cards(editor: any): void {
+    if (!editor) return
+    const comps = editor.getWrapper().find('[data-section-type]')
+    let num = 0
+    comps.forEach((comp: any) => {
+      const typeCode = comp.getAttributes()['data-section-type']
+      if (!typeCode || !typeCode.startsWith('e1_')) return
+      if (typeCode === 'e1_header' || typeCode === 'e1_footer') return
+      num++
+      comp.find('.sec-name').forEach((el: any) => {
+        const children = el.components()
+        if (!children || !children.length) return
+        const first = children.at(0)
+        if (!first) return
+        const txt = first.get('content')
+        if (typeof txt === 'string' && /^\s*\d+\.\s*/.test(txt)) {
+          first.set('content', txt.replace(/^\s*\d+\.\s*/, num + '. '))
+        }
+      })
+    })
+  }
+
+  /** 收集画布 Section 信息（迁移 doSave 的 section 收集） */
+  function collectSections(editor: any): any[] {
+    if (!editor) return []
+    const sections: any[] = []
+    const components = editor.getWrapper().find('[data-section-type]')
+    components.forEach((comp: any, idx: number) => {
+      const attrs = comp.getAttributes()
+      const typeCode = attrs['data-section-type']
+      const block = SECTION_BLOCKS.find((b: any) => b.typeCode === typeCode)
+      const dsConfig = attrs['data-source-config']
+      sections.push({
+        sectionCode: typeCode + '_' + idx,
+        sectionName: block?.label || typeCode,
+        typeCode: typeCode,
+        minLevel: parseInt(attrs['min-level'] || attrs['data-min-level'] || '1'),
+        renderOrder: idx,
+        aiGenerated: (typeCode.startsWith('ai_') || typeCode.startsWith('e1_')) ? 1 : 0,
+        aiWeight: (block?.content as any)?.attributes?.['data-ai-weight'] || 0,
+        dataSource: dsConfig ? JSON.parse(dsConfig) : block?.dataSource,
+        freemarker: block?.freemarker || '',
+      })
+    })
+    return sections
+  }
+
+  /** 导出画布 → 完整 HTML（保护还原 + CSS 内联） */
+  function exportFullHtml(editor: any): { fullHtml: string; css: string } {
+    renumberE1Cards(editor)
+    const rawHtml = editor.getHtml()
+    const html = restoreFreeMarker(rawHtml, fmMap.value)
+    const css = editor.getCss()
+    const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><style>${E1_TEMPLATE_CSS}
+${css}</style></head>${html}</html>`
+    return { fullHtml, css }
+  }
+
+  /** 保存模板 */
+  async function save(editor: any, info: TemplateInfo, agentConfig: string | null): Promise<boolean> {
+    if (!editor || !info.id) { ElMessage.warning('模板尚未加载'); return false }
+    saving.value = true
+    try {
+      const { fullHtml, css } = exportFullHtml(editor)
+      const body = {
+        id: info.id,
+        templateCode: info.templateCode,
+        templateName: info.templateName,
+        htmlContent: fullHtml,
+        cssContent: css,
+        agentConfig: agentConfig || null,
+      }
+      await apiFetch('/api/admin/template/save', { method: 'POST', body })
+      dirty.value = false
+      ElMessage.success('模板已保存')
+      return true
+    } catch (e: any) {
+      ElMessage.error(e?.message || '保存失败')
+      return false
+    } finally {
+      saving.value = false
+    }
+  }
+
+  /** 预览（无状态渲染，含 agent mock 注入，复用 TASK-1 后端机制） */
+  async function preview(editor: any, info: TemplateInfo | null, agentConfig: string | null): Promise<string | null> {
+    if (!editor) return null
+    const { fullHtml } = exportFullHtml(editor)
+    try {
+      const body: Record<string, unknown> = { htmlContent: fullHtml, agentConfig: agentConfig || null }
+      if (info) body.templateId = info.id
+      return await apiFetch<string>('/api/admin/template/preview', { method: 'POST', body })
+    } catch (e: any) {
+      ElMessage.error(e?.message || '预览失败')
+      return null
+    }
+  }
+
+  return { dirty, saving, fmMap, markDirty, loadIntoEditor, save, preview, exportFullHtml, collectSections }
+}
