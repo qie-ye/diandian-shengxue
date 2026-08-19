@@ -330,6 +330,13 @@ public class TemplateAdminController {
         student.put("schoolName", "预览中学");
         data.put("student", student);
 
+        // E1 短别名：V19 模板头部 #assign prov/subj/tScore/rnk 自 province/subjectCombination/student 派生，
+        // 但用户编辑的模板可能直接引用 ${prov} 等短名，预览 mock 补齐避免 InvalidReferenceException
+        data.put("prov", data.get("province"));
+        data.put("subj", data.get("subjectCombination"));
+        data.put("tScore", student.get("score"));
+        data.put("rnk", student.get("rank"));
+
         data.put("scores", java.util.List.of());
 
         // E1 专用: AI 输出 mock (meta OK 状态, 让 12 卡片全部渲染)
