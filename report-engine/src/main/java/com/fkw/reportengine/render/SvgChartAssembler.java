@@ -14,6 +14,10 @@ import java.util.Map;
  *   xLabels: [{x:150, label:"应届起薪"}, ...],
  *   lines:   [{name, color, points:"150,150 370,98 590,34", dots:[{x,y},...]}]
  * }
+ *
+ * 线数契约：recommendMajors.majors 返回 N 个专业 → 生成 N 条线（N∈[0,3]）。
+ * 专业存在即进入 series/legend；数值缺失只影响点值，不丢线。
+ * 模型层内部用 Double 区分「真实 0」与「数据缺失 null」，渲染层缺失/0 点统一落底部。
  */
 public final class SvgChartAssembler {
 
@@ -26,22 +30,29 @@ public final class SvgChartAssembler {
      * 薪酬趋势图 — 每专业 3 点（应届/三年/五年），viewBox 700x180，y 映射区间 [30,150]
      *
      * @param majors recommendMajors.majors（含 avgSalary/avgThreeSalary/avgFiveSalary，年薪）
-     * @return 图模型 Map；无有效数据返回 null
+     * @return 图模型 Map；majors 为空返回 null
      */
     public static Map<String, Object> salaryChart(List<Map<String, Object>> majors) {
-        List<double[]> series = new ArrayList<>();
+        List<Double[]> series = new ArrayList<>();
         List<String> names = new ArrayList<>();
         double min = Double.MAX_VALUE, max = Double.MIN_VALUE;
         for (Map<String, Object> m : majors) {
-            double[] v = {num(m.get("avgSalary")), num(m.get("avgThreeSalary")), num(m.get("avgFiveSalary"))};
-            if (v[0] <= 0 && v[1] <= 0 && v[2] <= 0) continue;
+            Double[] v = {
+                numOrNull(m.get("avgSalary")),
+                numOrNull(m.get("avgThreeSalary")),
+                numOrNull(m.get("avgFiveSalary"))
+            };
+            // 专业存在即进入图表（薪资缺失/全 0 不丢线，只影响点值）
             series.add(v);
             names.add(str(m.get("majorName")));
-            for (double x : v) {
-                if (x > 0) { min = Math.min(min, x); max = Math.max(max, x); }
+            for (Double x : v) {
+                if (x != null && x > 0) { min = Math.min(min, x); max = Math.max(max, x); }
             }
         }
         if (series.isEmpty()) return null;
+        // 全部缺失/全 0 时给默认区间，避免除零/空刻度
+        if (min == Double.MAX_VALUE) min = 0;
+        if (max == Double.MIN_VALUE) max = 10000;
 
         double lo = Math.floor(min / 10000) * 10000;
         double hi = Math.ceil(max / 10000) * 10000;
@@ -64,12 +75,13 @@ public final class SvgChartAssembler {
      *
      * <p>优先使用 empRateTrend:[{year,rate}] 逐年级数据；
      * 数据服务未提供时降级使用 employmentRate 单一值合成三年趋势（与 ChartRenderer 行为一致）。
+     * 就业率为空/缺失时仍保留该专业（线落底部占位），不丢线。
      *
      * @param majors recommendMajors.majors（含 empRateTrend 或 employmentRate）
-     * @return 图模型 Map；无有效数据返回 null
+     * @return 图模型 Map；majors 为空返回 null
      */
     public static Map<String, Object> employmentChart(List<Map<String, Object>> majors) {
-        List<double[]> series = new ArrayList<>();
+        List<Double[]> series = new ArrayList<>();
         List<String> names = new ArrayList<>();
         List<String> yearLabels = new ArrayList<>();
         double min = Double.MAX_VALUE, max = Double.MIN_VALUE;
@@ -77,32 +89,39 @@ public final class SvgChartAssembler {
             Object trend = m.get("empRateTrend");
             if (trend instanceof List<?> tl && !tl.isEmpty()) {
                 // 优先：逐年级 empRateTrend
-                double[] v = new double[tl.size()];
+                Double[] v = new Double[tl.size()];
                 List<String> years = new ArrayList<>();
                 for (int i = 0; i < tl.size(); i++) {
                     if (tl.get(i) instanceof Map<?, ?> t) {
-                        v[i] = num(t.get("rate"));
+                        v[i] = numOrNull(t.get("rate"));
                         years.add(str(t.get("year")) + "年");
                     }
                 }
                 if (years.size() > yearLabels.size()) yearLabels = years;
                 series.add(v);
                 names.add(str(m.get("majorName")));
-                for (double x : v) {
-                    if (x > 0) { min = Math.min(min, x); max = Math.max(max, x); }
+                for (Double x : v) {
+                    if (x != null && x > 0) { min = Math.min(min, x); max = Math.max(max, x); }
                 }
             } else {
-                // 降级：用 employmentRate 单一值合成三年趋势（current-2, current-1, current）
-                double currentRate = parseEmploymentRate(m.get("employmentRate"));
-                if (currentRate > 0) {
-                    double[] v = {Math.max(0, currentRate - 2), Math.max(0, currentRate - 1), currentRate};
-                    series.add(v);
-                    names.add(str(m.get("majorName")));
-                    for (double x : v) { min = Math.min(min, x); max = Math.max(max, x); }
+                // 降级：用 employmentRate 单一值合成三年趋势（current-2, current-1, current）；为空也保留线
+                Double currentRate = parseEmploymentRateOrNull(m.get("employmentRate"));
+                Double[] v = {
+                    currentRate != null ? Math.max(0, currentRate - 2) : null,
+                    currentRate != null ? Math.max(0, currentRate - 1) : null,
+                    currentRate
+                };
+                series.add(v);
+                names.add(str(m.get("majorName")));
+                for (Double x : v) {
+                    if (x != null && x > 0) { min = Math.min(min, x); max = Math.max(max, x); }
                 }
             }
         }
         if (series.isEmpty()) return null;
+        // 全部缺失时给默认区间
+        if (min == Double.MAX_VALUE) min = 0;
+        if (max == Double.MIN_VALUE) max = 100;
 
         // 使用 yearLabels（来自 empRateTrend）或默认三年标签
         if (yearLabels.isEmpty()) yearLabels = List.of("2023年", "2024年", "2025年");
@@ -156,12 +175,14 @@ public final class SvgChartAssembler {
         return result;
     }
 
-    private static Map<String, Object> line(String name, String color, double[] values,
+    private static Map<String, Object> line(String name, String color, Double[] values,
                                              double lo, double hi, int yTop, int yBottom) {
         StringBuilder points = new StringBuilder();
         List<Map<String, Object>> dots = new ArrayList<>();
         for (int i = 0; i < values.length; i++) {
-            double v = values[i] > 0 ? values[i] : lo;
+            Double val = values[i];
+            // null(缺失) / 真实 0 渲染层均落底部；模型层 values 保留 null 语义可区分
+            double v = (val != null && val > 0) ? val : lo;
             int x = X_POS[i % X_POS.length];
             int y = (int) Math.round(yBottom - (v - lo) / (hi - lo) * (yBottom - yTop));
             if (points.length() > 0) points.append(' ');
@@ -179,26 +200,29 @@ public final class SvgChartAssembler {
         return line;
     }
 
-    private static double parseEmploymentRate(Object v) {
+    /** 数值解析：null/空白/非法 → null（数据缺失），与真实 0 区分 */
+    private static Double numOrNull(Object o) {
+        if (o == null) return null;
+        if (o instanceof Number n) return n.doubleValue();
+        String s = o.toString().trim();
+        if (s.isEmpty()) return null;
+        try { return Double.parseDouble(s); } catch (NumberFormatException e) { return null; }
+    }
+
+    /** 就业率解析（支持 "60%"、"60-70%" 区间取均值）；null/空白/非法 → null */
+    private static Double parseEmploymentRateOrNull(Object v) {
+        if (v == null) return null;
         if (v instanceof Number n) return n.doubleValue();
-        if (v instanceof String s) {
+        if (v instanceof String s && !s.isBlank()) {
             String[] parts = s.split("-|~|%");
             double sum = 0;
             int count = 0;
             for (String p : parts) {
                 try { sum += Double.parseDouble(p.trim()); count++; } catch (NumberFormatException ignored) {}
             }
-            return count > 0 ? sum / count : 0;
+            return count > 0 ? sum / count : null;
         }
-        return 0;
-    }
-
-    private static double num(Object o) {
-        if (o instanceof Number n) return n.doubleValue();
-        if (o != null) {
-            try { return Double.parseDouble(o.toString()); } catch (NumberFormatException ignored) {}
-        }
-        return 0;
+        return null;
     }
 
     private static String str(Object o) {

@@ -4,6 +4,8 @@ import com.fkw.common.ErrorCode;
 import com.fkw.common.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fkw.reportengine.appscope.agent.AgentConfig;
+import com.fkw.reportengine.appscope.agent.AiResult;
+import com.fkw.reportengine.appscope.agent.ReportContext;
 import com.fkw.reportengine.appscope.bridge.AgentScopeBridge;
 import com.fkw.reportengine.appscope.orchestrator.GenericAgentOrchestrator;
 import com.fkw.reportengine.audit.ReportAuditService;
@@ -87,6 +89,10 @@ public class ReportGenerationService {
     /** AgentScope桥接（可选，用于AI推理） */
     @Autowired(required = false)
     private AgentScopeBridge agentScopeBridge;
+
+    /** 配置化 Agent 编排器（可选：降级板块重新生成时用于选择性重跑 Agent） */
+    @Autowired(required = false)
+    private GenericAgentOrchestrator genericOrchestrator;
 
     /** 能量豆客户端（可选） */
     @Autowired(required = false)
@@ -617,6 +623,159 @@ public class ReportGenerationService {
         return true;
     }
 
+    // ============ 降级板块重新生成（人工干预 → 编辑内容弹窗） ============
+
+    /**
+     * 重新生成降级板块内容（从 data_context_snapshot 恢复上下文，重跑 AI → 整篇重渲染）。
+     *
+     * <p>两条路径（同一方法内分支，配置驱动）：
+     * <ul>
+     *   <li>有 agent_config：走 GenericAgentOrchestrator 只跑降级 outputKey 对应的 Agent；
+     *   <li>无 agent_config（旧模板 zhiyuan_*）：走 AgentScopeBridge 整篇重跑全部 AI Agent。
+     * </ul>
+     * 两条路径后统一走 FreeMarker 整篇重渲染，结果写回 DB + Redis。
+     *
+     * @param taskId   生成任务 ID
+     * @param operator 操作人用户名
+     * @return 重新生成结果（含新 HTML、重生成板块、仍降级板块）
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public RegenerateResult regenerateDegraded(String taskId, String operator) {
+        if (taskId == null || taskId.isBlank()) {
+            return RegenerateResult.fail("taskId 不能为空");
+        }
+        // 1. 查快照
+        Map<String, Object> row = null;
+        try {
+            row = jdbcTemplate.queryForMap(
+                    "SELECT data_context_snapshot, template_code, student_id, user_id, level " +
+                    "FROM t_report_generation_log WHERE task_id = ?",
+                    taskId);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 重新生成: 快照查询失败 taskId={}, error={}", taskId, e.getMessage());
+            return RegenerateResult.fail("报告数据不存在: " + taskId);
+        }
+        String snapshotJson = (String) row.get("data_context_snapshot");
+        if (snapshotJson == null || snapshotJson.isBlank()) {
+            return RegenerateResult.fail("报告数据快照为空，无法重新生成");
+        }
+        String templateCode = (String) row.get("template_code");
+
+        // 2. 反序列化 dataContext
+        Map<String, Object> dataContext;
+        try {
+            dataContext = objectMapper.readValue(snapshotJson, Map.class);
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] 重新生成: 快照反序列化失败 taskId={}", taskId, e);
+            return RegenerateResult.fail("报告数据快照解析失败");
+        }
+
+        // 3. 加载模板 + agent_config
+        ReportTemplate template = templateService.findByCode(templateCode);
+        if (template == null) {
+            return RegenerateResult.fail("模板不存在: " + templateCode);
+        }
+        long studentId = ((Number) row.get("student_id")).longValue();
+        long userId = ((Number) row.get("user_id")).longValue();
+        int level = ((Number) row.get("level")).intValue();
+        AgentConfig agentCfg = templateService.loadAgentConfig(templateCode);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> ai = dataContext.get("ai") instanceof Map
+                ? (Map<String, Object>) dataContext.get("ai") : new LinkedHashMap<>();
+
+        List<String> regeneratedSections = new ArrayList<>();
+        List<String> stillDegraded = new ArrayList<>();
+
+        try {
+            if (agentCfg != null && !agentCfg.isEmpty() && genericOrchestrator != null) {
+                // 路径 A：只跑降级板块
+                Set<String> missing = new LinkedHashSet<>(
+                        GenericAgentOrchestrator.collectMissingKeys(ai, agentCfg));
+                if (missing.isEmpty()) {
+                    return RegenerateResult.fail("没有检测到降级板块");
+                }
+                regeneratedSections.addAll(missing);
+                log.info("[ReportGenerationService] 重新生成(路径A-Selective): taskId={}, missing={}", taskId, missing);
+
+                ReportContext rcCtx = new ReportContext(userId, studentId, level, templateCode, dataContext);
+                AiResult result = genericOrchestrator.analyze(taskId, rcCtx, agentCfg, missing).block();
+                if (result != null && result.getAi() != null) {
+                    // 只覆盖重跑板块的 key，其他板块保留旧值
+                    for (String key : missing) {
+                        Object newVal = result.getAi().get(key);
+                        if (newVal != null) {
+                            ai.put(key, newVal);
+                        }
+                    }
+                }
+                // 再次检查仍降级的板块
+                Set<String> stillMissing = GenericAgentOrchestrator.collectMissingKeys(ai, agentCfg);
+                stillDegraded.addAll(stillMissing);
+            } else if (agentScopeBridge != null) {
+                // 路径 B：旧模板整篇重跑 AI
+                log.info("[ReportGenerationService] 重新生成(路径B-Full): taskId={}, templateCode={}", taskId, templateCode);
+                String aiJson = agentScopeBridge.executeAiReasoning(
+                        taskId, userId, template.getId(), templateCode, level, studentId, dataContext).block();
+                if (aiJson != null && !aiJson.isEmpty()) {
+                    Map<String, Object> newAi = parseAiJson(aiJson);
+                    ai = newAi;
+                    dataContext.put("ai", ai);
+                }
+                // 扫描 meta 中 FALLBACK 标记
+                Object meta = ai.get("meta");
+                if (meta instanceof Map<?, ?> metaMap) {
+                    for (Map.Entry<?, ?> e : metaMap.entrySet()) {
+                        if ("FALLBACK".equals(String.valueOf(e.getValue()))) {
+                            stillDegraded.add(String.valueOf(e.getKey()));
+                        }
+                    }
+                }
+                // 旧模板无法精确知道重跑了哪些（全跑），用原 degradedSections 做记录
+                regeneratedSections.add("全部板块");
+            } else {
+                return RegenerateResult.fail("AI 推理服务不可用，无法重新生成");
+            }
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] 重新生成: AI推理失败 taskId={}", taskId, e);
+            return RegenerateResult.fail("AI 推理失败: " + e.getMessage());
+        }
+
+        // 5. 重新渲染整篇 HTML
+        String newHtml;
+        try {
+            newHtml = renderHtml(template, dataContext);
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] 重新生成: HTML渲染失败 taskId={}", taskId, e);
+            return RegenerateResult.fail("报告渲染失败: " + e.getMessage());
+        }
+
+        // 6. 写回 DB + Redis
+        try {
+            jdbcTemplate.update(
+                    "UPDATE t_report_generation_log SET html_content = ?, updated_at = NOW() WHERE task_id = ?",
+                    newHtml, taskId);
+            saveHtmlToStatus(taskId, newHtml);
+            // 关联的 PENDING 干预站内信批量置 RESOLVED
+            jdbcTemplate.update(
+                    "UPDATE t_report_intervention SET status = 'RESOLVED', handled_by = ?, handled_at = NOW() " +
+                    "WHERE task_id = ? AND status = 'PENDING'",
+                    operator, taskId);
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] 重新生成: 写回失败 taskId={}", taskId, e);
+            return RegenerateResult.fail("结果保存失败: " + e.getMessage());
+        }
+
+        String msg = "已重新生成 " + regeneratedSections.size() + " 个板块";
+        if (!stillDegraded.isEmpty()) {
+            msg += "，仍有 " + stillDegraded.size() + " 个板块降级（可手动编辑）";
+        }
+        log.info("[ReportGenerationService] 重新生成完成: taskId={}, operator={}, regenerated={}, stillDegraded={}",
+                taskId, operator, regeneratedSections, stillDegraded);
+
+        return new RegenerateResult(true, newHtml, regeneratedSections, stillDegraded, msg);
+    }
+
     /** 审核超时自动放行 → DB 落 AUTO_RELEASED（幂等；Redis 态由 applyDisplay 懒判定写入） */
     private void tryAutoReleaseDb(String taskId) {
         if (jdbcTemplate == null) return;
@@ -745,18 +904,34 @@ public class ReportGenerationService {
         }
 
         String pdfUrl = status.getPdfUrl();
+        // 本地回源：pdf_url 丢失(Redis 过期/未落库)或 MinIO 降级时，优先读 fallback 目录下的 report-{taskId}.pdf
         if (pdfUrl == null || pdfUrl.isEmpty()) {
+            byte[] local = readLocalPdf(taskId);
+            if (local != null) {
+                log.info("[ReportGenerationService] taskId={} PDF从本地fallback回源, {}KB", taskId, local.length / 1024);
+                return local;
+            }
             throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(),
                 "PDF尚未生成或已过期");
         }
 
         // 提取 objectKey: URL 格式 → http://{endpoint}/{bucket}/{objectKey}
         if (pdfUrl.startsWith("/fallback/")) {
+            byte[] local = readLocalPdf(taskId);
+            if (local != null) {
+                log.info("[ReportGenerationService] taskId={} MinIO降级, PDF从本地fallback回源, {}KB", taskId, local.length / 1024);
+                return local;
+            }
             throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(),
                 "PDF存储降级，无法下载");
         }
 
         if (fileStorageService == null) {
+            byte[] local = readLocalPdf(taskId);
+            if (local != null) {
+                log.info("[ReportGenerationService] taskId={} 文件存储服务不可用, PDF从本地fallback回源, {}KB", taskId, local.length / 1024);
+                return local;
+            }
             throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(),
                 "文件存储服务不可用");
         }
@@ -773,7 +948,35 @@ public class ReportGenerationService {
             objectKey = pdfUrl.substring(pdfUrl.lastIndexOf("/") + 1);
         }
 
-        return fileStorageService.downloadObject(objectKey);
+        try {
+            return fileStorageService.downloadObject(objectKey);
+        } catch (RuntimeException e) {
+            // MinIO 下载失败（对象被清理/网络异常），兜底本地回源
+            byte[] local = readLocalPdf(taskId);
+            if (local != null) {
+                log.warn("[ReportGenerationService] taskId={} MinIO下载失败, PDF从本地fallback回源: {}", taskId, e.getMessage());
+                return local;
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * 本地 fallback 回源：读取 fallback 目录下 report-{taskId}.pdf（生成时 saveLocalFile 的落盘副本）
+     */
+    private byte[] readLocalPdf(String taskId) {
+        try {
+            java.nio.file.Path p = desktopPath(taskId, ".pdf");
+            if (java.nio.file.Files.exists(p)) {
+                byte[] bytes = java.nio.file.Files.readAllBytes(p);
+                if (bytes.length > 0) {
+                    return bytes;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] taskId={} 本地PDF读取失败: {}", taskId, e.getMessage());
+        }
+        return null;
     }
 
     /**
@@ -1033,17 +1236,34 @@ public class ReportGenerationService {
      * 重试只重跑失败板块，但外层 .timeout 需覆盖全部轮次，否则兜底重试会被外层超时误杀，
      * 直接回退成"无 AI 内容"（比降级占位更差）。
      */
+    /**
+     * 外层 AI 阶段超时预算（秒）。
+     *
+     * <p>zhiyuan_*（志愿分析）旧链路编排器 {@code ZyDiagnosisOrchestrator} 的内部预算：
+     * a1/a2/a2b 并行（每个 Agent 内部最多重试 1 次、单次 {@code AGENT_TIMEOUT}=45s），
+     * 随后 a3 串行，最坏约 2×45s(并行) + 2×45s(a3) = 180s。
+     * 外层超时若小于该预算，DeepSeek 一慢就会被外层掐断，导致整段 {@code ai} 不注入、
+     * 卡片5 等全部显示"暂未生成"。故 zhiyuan_* 的预算固定为 180s。
+     */
+    private static final long ZHIYUAN_AI_PHASE_TIMEOUT_SECONDS = 180L;
+    private static final long DEFAULT_AI_PHASE_TIMEOUT_SECONDS = 60L;
+
     private long aiPhaseTimeoutSeconds(ReportTemplate template) {
         if (template == null || templateService == null) {
-            return 60L;
+            return DEFAULT_AI_PHASE_TIMEOUT_SECONDS;
         }
         try {
-            AgentConfig agentCfg = templateService.loadAgentConfig(template.getTemplateCode());
+            String code = template.getTemplateCode();
+            // 旧链路 zhiyuan_*（走 ZyDiagnosisOrchestrator、无 agent_config）：外层超时对齐编排器预算
+            if (code != null && code.startsWith("zhiyuan_")) {
+                return ZHIYUAN_AI_PHASE_TIMEOUT_SECONDS;
+            }
+            AgentConfig agentCfg = templateService.loadAgentConfig(code);
             int retryTimes = agentCfg != null ? Math.max(0, agentCfg.getRetryTimes()) : 0;
-            return 60L + retryTimes * 60L;
+            return DEFAULT_AI_PHASE_TIMEOUT_SECONDS + retryTimes * DEFAULT_AI_PHASE_TIMEOUT_SECONDS;
         } catch (Exception e) {
             log.warn("[ReportGenerationService] AI阶段超时计算失败(降级 60s): {}", e.getMessage());
-            return 60L;
+            return DEFAULT_AI_PHASE_TIMEOUT_SECONDS;
         }
     }
 
@@ -1208,13 +1428,14 @@ public class ReportGenerationService {
             String sql = """
                 INSERT INTO t_report_generation_log
                   (task_id, template_code, template_id, template_version, student_id, user_id,
-                   level, status, html_content, data_context_snapshot, report_title,
+                   level, status, pdf_url, html_content, data_context_snapshot, report_title,
                    real_compute_ms, total_cost_ms, visible_time,
                    review_status, review_until, reviewed_by, reviewed_at,
                    created_at, updated_at)
-                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+                VALUES (?, ?, 0, '', ?, ?, ?, 'SUCCESS', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
                 ON DUPLICATE KEY UPDATE
                   status = VALUES(status),
+                  pdf_url = VALUES(pdf_url),
                   html_content = VALUES(html_content),
                   data_context_snapshot = VALUES(data_context_snapshot),
                   report_title = VALUES(report_title),
@@ -1232,7 +1453,7 @@ public class ReportGenerationService {
                     ? ((Number) ctx.dataContext.getOrDefault("level", 1)).intValue() : 1;
             jdbcTemplate
                 .update(sql, taskId, ctx.template.getTemplateCode(),
-                    studentId, userId, level, html, snapshot, reportTitle, realComputeMs, totalCostMs, visibleTime,
+                    studentId, userId, level, ctx.pdfUrl, html, snapshot, reportTitle, realComputeMs, totalCostMs, visibleTime,
                     reviewStatus, reviewUntil, null, null);
             log.info("[ReportGenerationService] taskId={} 数据快照已保存, html={} chars, data={} chars, realComputeMs={}ms, totalCostMs={}ms",
                     taskId, html != null ? html.length() : 0, snapshot != null ? snapshot.length() : 0,
@@ -1286,6 +1507,34 @@ public class ReportGenerationService {
             this.studentId = studentId;
             this.userId = userId;
         }
+    }
+
+    /** 降级板块重新生成结果 DTO */
+    public static class RegenerateResult {
+        private final boolean success;
+        private final String html;
+        private final List<String> regeneratedSections;
+        private final List<String> stillDegraded;
+        private final String message;
+
+        public RegenerateResult(boolean success, String html, List<String> regeneratedSections,
+                                List<String> stillDegraded, String message) {
+            this.success = success;
+            this.html = html;
+            this.regeneratedSections = regeneratedSections != null ? regeneratedSections : List.of();
+            this.stillDegraded = stillDegraded != null ? stillDegraded : List.of();
+            this.message = message;
+        }
+
+        public static RegenerateResult fail(String message) {
+            return new RegenerateResult(false, null, List.of(), List.of(), message);
+        }
+
+        public boolean isSuccess() { return success; }
+        public String getHtml() { return html; }
+        public List<String> getRegeneratedSections() { return regeneratedSections; }
+        public List<String> getStillDegraded() { return stillDegraded; }
+        public String getMessage() { return message; }
     }
 
     // ========== 原有生成流程（已废弃，保留兼容） ==========

@@ -56,7 +56,7 @@ public class ChartRenderer {
                 double v1 = extractNum(m.get("avgSalary")) / 12.0;
                 double v2 = extractNum(m.get("avgThreeSalary")) / 12.0;
                 double v3 = extractNum(m.get("avgFiveSalary")) / 12.0;
-                if (v1 == 0 && v2 == 0 && v3 == 0) continue;
+                // 专业存在即进入图表（与 SvgChartAssembler 一致：薪资缺失/全 0 不丢线，只影响点值）
                 XYSeries series = chart.addSeries(
                     String.valueOf(m.getOrDefault("majorName", "专业" + (i+1))),
                     x, new double[]{v1, v2, v3});
@@ -95,8 +95,10 @@ public class ChartRenderer {
             for (int i = 0; i < majors.size() && i < COLORS.length; i++) {
                 Map<String, Object> m = majors.get(i);
                 double currentRate = parseEmploymentRate(m.get("employmentRate"));
-                if (currentRate == 0) continue;
-                double[] rates = {currentRate - 2, currentRate - 1, currentRate};
+                // 就业率为空也保留专业（与 SvgChartAssembler 一致：不丢线，落底部占位）
+                double[] rates = currentRate > 0
+                        ? new double[]{currentRate - 2, currentRate - 1, currentRate}
+                        : new double[]{0, 0, 0};
                 XYSeries series = chart.addSeries(
                     String.valueOf(m.getOrDefault("majorName", "专业" + (i+1))),
                     years, rates);

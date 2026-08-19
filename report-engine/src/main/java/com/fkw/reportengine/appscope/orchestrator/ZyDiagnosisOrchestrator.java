@@ -144,6 +144,8 @@ public class ZyDiagnosisOrchestrator {
         }).subscribeOn(Schedulers.boundedElastic());
 
         // ---- Agent 2b: 专业深度解读（独立并行，失败不影响其他组） ----
+        // 以数据服务 recommendMajors.majors 为渲染基准，逐专业产出 insight：
+        //   AI 命中 → 用 AI 内容；未命中/整体失败 → 通用兜底（保证卡片5 有专业就有内容，不再显示"暂未生成"）。
         @SuppressWarnings({"rawtypes","unchecked"})
         Mono a2b = Mono.fromRunnable(() -> {
             try {
@@ -151,36 +153,32 @@ public class ZyDiagnosisOrchestrator {
                 String prompt = buildMajorInsightPrompt(dataContext);
                 Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "m2");
                 ZyMajorInsightOutput out = parseMajorInsight(result);
-                List<Map<String, Object>> insights = new ArrayList<>();
+                List<Map<String, Object>> aiInsights = new ArrayList<>();
                 if (out.majorInsights() != null) {
                     for (ZyMajorInsightOutput.MajorInsight mi : out.majorInsights()) {
                         // 过滤：4 维度至少一项有内容才保留（防空板块伪装 OK）
-                        if (!hasAnyInsightText(mi)) continue;
-                        Map<String, Object> m = new LinkedHashMap<>();
-                        m.put("majorName", mi.majorName());
-                        // 契约兼容双写：
-                        //  - 新 key（thresholdText/subjectBridgeText/careerPathText/riskCheckText）：V38 模板 + 管理端预览
-                        //  - 旧 key（visionText/bodyText/intentText/evalText）：V38 迁移因 CRLF/LF 行尾差异在线上可能未生效，
-                        //    线上库模板仍是旧 key 时也能正常渲染。二者都写，任一版本模板均可显示卡片5。
-                        m.put("thresholdText", escapeXml(mi.thresholdText()));
-                        m.put("subjectBridgeText", escapeXml(mi.subjectBridgeText()));
-                        m.put("careerPathText", escapeXml(mi.careerPathText()));
-                        m.put("riskCheckText", escapeXml(mi.riskCheckText()));
-                        m.put("visionText", escapeXml(mi.thresholdText()));
-                        m.put("bodyText", escapeXml(mi.subjectBridgeText()));
-                        m.put("intentText", escapeXml(mi.careerPathText()));
-                        m.put("evalText", escapeXml(mi.riskCheckText()));
-                        insights.add(m);
+                        if (hasAnyInsightText(mi)) {
+                            aiInsights.add(buildInsightMap(mi.majorName(), mi));
+                        }
                     }
                 }
-                if (insights.isEmpty()) {
-                    throw new IllegalStateException("专业解读无实质产出(空/字段全空)");
+                InsightEnsured ensured = ensureMajorInsights(dataContext, aiInsights);
+                if (ensured.insights().isEmpty()) {
+                    throw new IllegalStateException("专业解读无数据专业可渲染");
                 }
-                ai.put("majorInsights", insights);
-                meta.put("majorInsight", "OK");
-                log.info("[ZyDiagnosis] 2b专业解读完成: {} 个专业", insights.size());
+                ai.put("majorInsights", ensured.insights());
+                // 审计：存在兜底即记 FALLBACK（majorInsights 仍完整渲染，meta 与渲染数据分离）
+                meta.put("majorInsight", ensured.fallback() > 0 ? "FALLBACK" : "OK");
+                log.info("[ZyDiagnosis] 2b专业解读完成: dataMajors={}, aiResults={}, matched={}, fallback={}, ignored={}",
+                        ensured.matched() + ensured.fallback(), aiInsights.size(),
+                        ensured.matched(), ensured.fallback(), ensured.ignored());
             } catch (Exception e) {
                 log.warn("[ZyDiagnosis] 2b专业解读降级: {}", e.getMessage(), e);
+                // 整体失败/超时/解析失败：为所有数据专业写入通用兜底，保证卡片5 不空
+                InsightEnsured ensured = ensureMajorInsights(dataContext, Collections.emptyList());
+                if (!ensured.insights().isEmpty()) {
+                    ai.put("majorInsights", ensured.insights());
+                }
                 meta.put("majorInsight", "FALLBACK");
             }
         }).subscribeOn(Schedulers.boundedElastic());
@@ -365,6 +363,112 @@ public class ZyDiagnosisOrchestrator {
 
     private static boolean isNotBlank(String s) {
         return s != null && !s.isBlank();
+    }
+
+    /**
+     * 以数据服务 recommendMajors.majors 为渲染基准，保证每个数据专业都有 insight：
+     * AI 命中的一对一使用 AI 内容，未命中/字段全空的用通用兜底。
+     * 匹配优先级：原始精确 → trim → 统一连续空白（→ 预留别名）；禁止子串/模糊匹配
+     * （"软件工程"不得误命中"软件工程（中外合作）"）。
+     *
+     * @return 与数据专业顺序一致的 insight 列表及 matched/fallback/ignored 计数
+     */
+    @SuppressWarnings("unchecked")
+    static InsightEnsured ensureMajorInsights(Map<String, Object> dataContext, List<Map<String, Object>> aiInsights) {
+        List<Map<String, Object>> dataMajors = extractMajors(dataContext);
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (dataMajors == null || dataMajors.isEmpty()) {
+            // 无数据专业时无卡片5 可渲染；保留 AI 结果避免可用内容丢失
+            return new InsightEnsured(new ArrayList<>(aiInsights), 0, 0, 0);
+        }
+        // 归一化 AI insights 并"一对一消费"建索引：一个数据专业最多消费一个 AI insight（首个有效结果优先）
+        Map<String, Map<String, Object>> byNorm = new LinkedHashMap<>();
+        for (Map<String, Object> ins : aiInsights) {
+            String norm = normalizeMajorName(ins.get("majorName"));
+            if (!norm.isEmpty() && !byNorm.containsKey(norm)) {
+                byNorm.put(norm, ins);
+            }
+        }
+        int matched = 0;
+        int fallback = 0;
+        for (Map<String, Object> dm : dataMajors) {
+            String dataName = String.valueOf(dm.getOrDefault("majorName", ""));
+            Map<String, Object> aiIns = byNorm.get(normalizeMajorName(dataName));
+            if (aiIns != null) {
+                Map<String, Object> ins = new LinkedHashMap<>(aiIns);
+                ins.put("majorName", dataName); // 以数据服务专业名为准，保证模板精确匹配
+                result.add(ins);
+                matched++;
+            } else {
+                result.add(buildFallbackMajorInsight(dataName));
+                fallback++;
+            }
+        }
+        int ignored = aiInsights.size() - matched;
+        log.info("[ZyDiagnosis] 2b专业解读匹配: dataMajors={}, aiResults={}, matched={}, fallback={}, ignored={}",
+                dataMajors.size(), aiInsights.size(), matched, fallback, ignored);
+        return new InsightEnsured(result, matched, fallback, ignored);
+    }
+
+    record InsightEnsured(List<Map<String, Object>> insights, int matched, int fallback, int ignored) {}
+
+    /**
+     * 专业名归一化：trim + 连续空白折叠为单空格 + 转小写。不做子串/模糊匹配。
+     */
+    static String normalizeMajorName(Object name) {
+        if (name == null) return "";
+        return name.toString().trim().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** AI 专业解读 → 渲染 Map（新旧 key 双写：模板卡片5 用旧 key visionText 等）；字段缺失做字段级补全，恒 4 维度非空 */
+    static Map<String, Object> buildInsightMap(String majorName, ZyMajorInsightOutput.MajorInsight mi) {
+        String[] fb = buildFallbackTexts(majorName);
+        String[] src = { mi.thresholdText(), mi.subjectBridgeText(), mi.careerPathText(), mi.riskCheckText() };
+        String[] filled = new String[4];
+        for (int i = 0; i < 4; i++) {
+            filled[i] = (src[i] != null && !src[i].isBlank()) ? escapeXml(src[i]) : fb[i];
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("majorName", majorName);
+        m.put("thresholdText", filled[0]);
+        m.put("subjectBridgeText", filled[1]);
+        m.put("careerPathText", filled[2]);
+        m.put("riskCheckText", filled[3]);
+        m.put("visionText", filled[0]);
+        m.put("bodyText", filled[1]);
+        m.put("intentText", filled[2]);
+        m.put("evalText", filled[3]);
+        return m;
+    }
+
+    /**
+     * 通用兜底专业解读：4 个维度均有非空文案，避免卡片5 显示"该专业个性化解读暂未生成"。
+     * 仅供 AI 未命中/整体失败时兜底，不替代 AI 内容。
+     */
+    static Map<String, Object> buildFallbackMajorInsight(String majorName) {
+        String[] fb = buildFallbackTexts(majorName);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("majorName", majorName);
+        m.put("thresholdText", fb[0]);
+        m.put("subjectBridgeText", fb[1]);
+        m.put("careerPathText", fb[2]);
+        m.put("riskCheckText", fb[3]);
+        // 新旧 key 双写，兼容 V19 模板（旧 key visionText 等）
+        m.put("visionText", fb[0]);
+        m.put("bodyText", fb[1]);
+        m.put("intentText", fb[2]);
+        m.put("evalText", fb[3]);
+        return m;
+    }
+
+    /** 4 维度通用兜底文案：视力体检 / 身高体能 / 意向匹配 / 个性化评价 */
+    private static String[] buildFallbackTexts(String majorName) {
+        String name = (majorName != null && !majorName.isBlank()) ? majorName : "该专业";
+        String vision = "报考「" + name + "」通常无特殊视力要求，具体以当年招生体检指导意见为准；如有色弱、色盲等情形请结合院校招生要求综合判断。";
+        String body = "「" + name + "」对身体条件一般无特殊硬性门槛，以当年体检指导意见和院校招生章程为准。";
+        String intent = "结合您的选科组合、成绩与职业意向，报考「" + name + "」具备一定可行性，建议结合个人兴趣与家庭规划综合评估。";
+        String eval = "「" + name + "」在本次志愿/推荐中属于高频专业，其录取、薪酬与就业趋势详见本报告后续部分，可据此权衡志愿梯度。";
+        return new String[]{vision, body, intent, eval};
     }
 
     private static Map<String, Object> toVolunteerMap(ZyRecommendOutput.RecommendedVolunteer rv) {
@@ -873,42 +977,43 @@ public class ZyDiagnosisOrchestrator {
 
     private void generateCharts(Map<String, Object> dataContext, Map<String, Object> ai, Map<String, String> meta) {
         try {
-            if ("OK".equals(meta.get("employment"))) {
-                // 优先从数据服务 recommendMajors.majors 提取专业薪资数据（salaryTrendList 不会在生产环境写入）
-                List<Map<String, Object>> majors = extractMajors(dataContext);
+            // 图表数据来自数据服务 recommendMajors.majors（纯数据可视化），
+            // 不依赖 employment Agent 是否成功（AI 是增强，不是渲染前提）。
+            // 优先从数据服务 recommendMajors.majors 提取专业薪资数据（salaryTrendList 不会在生产环境写入）
+            List<Map<String, Object>> majors = extractMajors(dataContext);
 
-                // 主路径：内联 SVG 折线图（openhtmltopdf 兼容性更好）
-                if (majors != null && !majors.isEmpty()) {
-                    Map<String, Object> salaryChart = com.fkw.reportengine.render.SvgChartAssembler.salaryChart(majors);
-                    if (salaryChart != null) ai.put("salaryChart", salaryChart);
+            // 主路径：内联 SVG 折线图（openhtmltopdf 兼容性更好）
+            if (majors != null && !majors.isEmpty()) {
+                Map<String, Object> salaryChart = com.fkw.reportengine.render.SvgChartAssembler.salaryChart(majors);
+                if (salaryChart != null) ai.put("salaryChart", salaryChart);
 
-                    Map<String, Object> empChart = com.fkw.reportengine.render.SvgChartAssembler.employmentChart(majors);
-                    if (empChart != null) ai.put("empChart", empChart);
-                }
-
-                // 降级路径：PNG 位图（供无 SVG 支持的渲染器使用）
-                // 薪资趋势 PNG
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> salaryList = (List<Map<String, Object>>) dataContext.get("salaryTrendList");
-                if (salaryList != null && !salaryList.isEmpty()) {
-                    String chart = com.fkw.reportengine.render.ChartRenderer.renderSalaryTrend(salaryList);
-                    if (chart != null) ai.put("chart_salary_png", chart);
-                } else if (majors != null && !majors.isEmpty()) {
-                    String chart = com.fkw.reportengine.render.ChartRenderer.renderSalaryTrend(majors);
-                    if (chart != null) ai.put("chart_salary_png", chart);
-                }
-
-                // 就业趋势 PNG
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> empByMajor = (List<Map<String, Object>>) dataContext.get("employmentByMajor");
-                if (empByMajor != null && !empByMajor.isEmpty()) {
-                    String chart = com.fkw.reportengine.render.ChartRenderer.renderEmploymentTrend(empByMajor);
-                    if (chart != null) ai.put("chart_employment_png", chart);
-                } else if (majors != null && !majors.isEmpty()) {
-                    String chart = com.fkw.reportengine.render.ChartRenderer.renderEmploymentTrend(majors);
-                    if (chart != null) ai.put("chart_employment_png", chart);
-                }
+                Map<String, Object> empChart = com.fkw.reportengine.render.SvgChartAssembler.employmentChart(majors);
+                if (empChart != null) ai.put("empChart", empChart);
             }
+
+            // 降级路径：PNG 位图（供无 SVG 支持的渲染器使用）
+            // 薪资趋势 PNG
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> salaryList = (List<Map<String, Object>>) dataContext.get("salaryTrendList");
+            if (salaryList != null && !salaryList.isEmpty()) {
+                String chart = com.fkw.reportengine.render.ChartRenderer.renderSalaryTrend(salaryList);
+                if (chart != null) ai.put("chart_salary_png", chart);
+            } else if (majors != null && !majors.isEmpty()) {
+                String chart = com.fkw.reportengine.render.ChartRenderer.renderSalaryTrend(majors);
+                if (chart != null) ai.put("chart_salary_png", chart);
+            }
+
+            // 就业趋势 PNG
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> empByMajor = (List<Map<String, Object>>) dataContext.get("employmentByMajor");
+            if (empByMajor != null && !empByMajor.isEmpty()) {
+                String chart = com.fkw.reportengine.render.ChartRenderer.renderEmploymentTrend(empByMajor);
+                if (chart != null) ai.put("chart_employment_png", chart);
+            } else if (majors != null && !majors.isEmpty()) {
+                String chart = com.fkw.reportengine.render.ChartRenderer.renderEmploymentTrend(majors);
+                if (chart != null) ai.put("chart_employment_png", chart);
+            }
+
             if ("OK".equals(meta.get("recommend"))) {
                 @SuppressWarnings("unchecked")
                 List<Map<String, Object>> admissionList = (List<Map<String, Object>>) dataContext.get("admissionTrendList");
@@ -923,7 +1028,7 @@ public class ZyDiagnosisOrchestrator {
     }
 
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> extractMajors(Map<String, Object> dataContext) {
+    static List<Map<String, Object>> extractMajors(Map<String, Object> dataContext) {
         Object recommendMajors = dataContext.get("recommendMajors");
         if (recommendMajors instanceof Map<?, ?> rm) {
             Object majorsObj = rm.get("majors");
