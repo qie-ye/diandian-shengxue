@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
 import { protectFreeMarker, restoreFreeMarker } from '../lib/fmProtect'
+import { splitLeadingFreeMarker } from '../lib/leadingFtl'
 import { E1_TEMPLATE_CSS } from '../lib/e1Css'
 import { SECTION_BLOCKS } from '../lib/blocks'
 
@@ -25,6 +26,8 @@ export function useTemplateSave() {
   const dirty = ref(false)
   const saving = ref(false)
   const fmMap = ref<string[]>([])
+  /** Leading FreeMarker 指令区（TASK-11）：不进 GrapesJS，导出时原样拼回 */
+  const leadingFtl = ref('')
 
   function markDirty() { dirty.value = true }
 
@@ -34,7 +37,9 @@ export function useTemplateSave() {
    */
   function loadIntoEditor(editor: any, htmlContent: string, cssContent: string): void {
     if (!editor) return
-    const protectedHtml = protectFreeMarker(htmlContent || '')
+    const parts = splitLeadingFreeMarker(htmlContent || '')
+    leadingFtl.value = parts.leadingFtl
+    const protectedHtml = protectFreeMarker(parts.html)
     fmMap.value = protectedHtml.map
     editor.setComponents(protectedHtml.html)
     editor.setStyle(cssContent || '')
@@ -90,11 +95,13 @@ export function useTemplateSave() {
     return sections
   }
 
-  /** 导出画布 → 完整 HTML（保护还原 + CSS 内联） */
+  /** 导出画布 → 完整 HTML（Leading FTL 原样拼回 + 保护还原 + CSS 内联） */
   function exportFullHtml(editor: any): { fullHtml: string; css: string } {
     renumberE1Cards(editor)
     const rawHtml = editor.getHtml()
-    const html = restoreFreeMarker(rawHtml, fmMap.value)
+    const restored = restoreFreeMarker(rawHtml, fmMap.value)
+    // TASK-11：Leading FreeMarker 指令区在导出时拼回（Preview / Save 共用本出口）
+    const html = [leadingFtl.value, restored].filter(Boolean).join('\n')
     const css = editor.getCss()
     const fullHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"/><style>${E1_TEMPLATE_CSS}
 ${css}</style></head>${html}</html>`
@@ -143,17 +150,19 @@ ${css}</style></head>${html}</html>`
 
   /**
    * 从源码写回画布（Monaco 编辑确认后调用）：
-   * 完整 HTML → 重新执行 FTL 保护 → setComponents（更新还原映射）。
+   * 完整 HTML → 拆分 Leading FTL → 重新执行 FTL 保护 → setComponents（更新还原映射）。
    */
   function applySourceHtml(editor: any, fullHtml: string): void {
     if (!editor) return
+    const parts = splitLeadingFreeMarker(fullHtml || '')
+    leadingFtl.value = parts.leadingFtl
     // 提取 body 内容（与旧编辑器一致：Monaco 展示/编辑的是完整文档，画布只用 body 部分）
-    const bodyMatch = fullHtml.match(/<body>([\s\S]*?)<\/body>/)
-    const protectedHtml = protectFreeMarker(bodyMatch ? bodyMatch[1].trim() : fullHtml)
+    const bodyMatch = parts.html.match(/<body>([\s\S]*?)<\/body>/)
+    const protectedHtml = protectFreeMarker(bodyMatch ? bodyMatch[1].trim() : parts.html)
     fmMap.value = protectedHtml.map
     editor.setComponents(protectedHtml.html)
     dirty.value = true
   }
 
-  return { dirty, saving, fmMap, markDirty, loadIntoEditor, save, preview, exportFullHtml, collectSections, applySourceHtml }
+  return { dirty, saving, fmMap, leadingFtl, markDirty, loadIntoEditor, save, preview, exportFullHtml, collectSections, applySourceHtml }
 }
