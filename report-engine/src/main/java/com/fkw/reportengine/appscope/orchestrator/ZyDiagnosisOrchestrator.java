@@ -645,22 +645,91 @@ public class ZyDiagnosisOrchestrator {
         return sb.toString();
     }
 
+    /**
+     * 序列化志愿表给 AI：以"志愿组"为计数单位，组内展开专业，避免把专业数误当志愿数。
+     *
+     * 背景：dataContext 的 majorHistory.majors 是"专业展开"的扁平列表（一个专业一条），
+     * 若逐条编号会被 AI 统计成"每行一个志愿"，导致 20 个志愿组/63 个专业 被误报为 63 个志愿。
+     * 这里按志愿组（优先 universityName/collegeName + majorGroupCode/enrollmentCode，退化为仅院校名）
+     * 归并，序列化为"志愿N|院校|冲稳保|专业1、专业2…"，并在开头明确志愿组总数与专业总数。
+     *
+     * 兼容两种输入：
+     *  - 志愿组级：每条含 majors 数组（一组一个志愿）；
+     *  - 专业级：每条一个专业（按志愿组归并）。
+     */
     private String serializeAspirations(List<Map<String, Object>> list) {
+        List<Group> groups = new ArrayList<>();
+        Map<String, Integer> indexByKey = new LinkedHashMap<>();
+        int majorCount = 0;
+        for (Map<String, Object> a : list) {
+            if (a == null) continue;
+            String college = str(a.get("universityName"));
+            if (college.isEmpty()) college = str(a.get("collegeName"));
+            String cwb = cwbLabel(String.valueOf(a.getOrDefault("cwbType", "")));
+            String isAdjust = str(a.getOrDefault("isAdjust", ""));
+            Object majorsArr = a.get("majors");
+
+            if (majorsArr instanceof List<?> ml && !ml.isEmpty()) {
+                // 志愿组级输入：一条=一个志愿组
+                Group g = new Group(college, cwb, isAdjust, new ArrayList<>());
+                for (Object m : ml) {
+                    if (m instanceof Map<?, ?> mm) {
+                        String mn = str(mm.get("majorName"));
+                        if (!mn.isEmpty()) { g.majorNames.add(mn); majorCount++; }
+                    }
+                }
+                groups.add(g);
+            } else {
+                // 专业级输入：按志愿组键归并
+                String major = str(a.get("majorName"));
+                if (major.isEmpty()) continue;
+                majorCount++;
+                String key = college + "|" + str(a.get("majorGroupCode")) + "|" + str(a.get("enrollmentCode"));
+                Integer idx = indexByKey.get(key);
+                if (idx == null) {
+                    Group g = new Group(college, cwb, isAdjust, new ArrayList<>());
+                    g.majorNames.add(major);
+                    groups.add(g);
+                    indexByKey.put(key, groups.size() - 1);
+                } else {
+                    Group g = groups.get(idx);
+                    g.majorNames.add(major);
+                    // 组内后续专业若带冲稳保标签则补充（首条已有标签时保持）
+                    if (!cwb.isEmpty() && g.cwb.isEmpty()) g.cwb = cwb;
+                }
+            }
+        }
+
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < list.size(); i++) {
-            Map<String, Object> a = list.get(i);
-            Object uniName = a.get("universityName");
-            if (uniName == null) uniName = a.get("collegeName");
-            Object majorName = a.get("majorName");
-            if (majorName == null) majorName = a.get("majors");
-            sb.append(i + 1).append("|")
-              .append(uniName != null ? uniName : "").append("|")
-              .append(a.getOrDefault("universityCode","")).append("|")
-              .append(cwbLabel(String.valueOf(a.getOrDefault("cwbType","")))).append("|")
-              .append(majorName != null ? majorName : "").append("|")
-              .append(a.getOrDefault("isAdjust","")).append("\n");
+        sb.append("（考生志愿表共 ").append(groups.size()).append(" 个志愿，内含 ").append(majorCount)
+          .append(" 个专业；1 个志愿 = 1 个志愿组，组内可含多个专业。统计志愿数量时一律按志愿组计数，禁止把专业数当作志愿数）\n");
+        for (int i = 0; i < groups.size(); i++) {
+            Group g = groups.get(i);
+            sb.append("志愿").append(i + 1).append("|")
+              .append(g.college.isEmpty() ? "-" : g.college).append("|")
+              .append(g.cwb.isEmpty() ? "-" : g.cwb).append("|")
+              .append(String.join("、", g.majorNames)).append("|")
+              .append(g.isAdjust.isEmpty() ? "-" : g.isAdjust).append("\n");
         }
         return sb.toString();
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    /** 一个志愿组：院校 + 冲稳保标签 + 是否服从调剂 + 组内专业名列表 */
+    private static final class Group {
+        final String college;
+        String cwb;
+        final String isAdjust;
+        final List<String> majorNames;
+        Group(String college, String cwb, String isAdjust, List<String> majorNames) {
+            this.college = college == null ? "" : college;
+            this.cwb = cwb == null ? "" : cwb;
+            this.isAdjust = isAdjust == null ? "" : isAdjust;
+            this.majorNames = majorNames == null ? new ArrayList<>() : majorNames;
+        }
     }
 
     /**
