@@ -27,6 +27,7 @@ cp.txt
 fmtest_tmp/
 new-style-*.html
 报表生成系统流程图.html
+engine.err
 # 测试文件不纳入版本控制
 **/src/test/
 
