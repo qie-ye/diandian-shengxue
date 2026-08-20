@@ -386,7 +386,12 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "majorInsight"));
-        assertFalse(ai.containsKey("majorInsights"));
+        // 设计意图（与 recommend 不同）：majorInsights 仍写入数据专业兜底保证卡片5 不空，meta 与渲染数据分离
+        List<?> insights = (List<?>) ai.get("majorInsights");
+        assertNotNull(insights, "AI 全空时仍应写入数据专业兜底，保证卡片5 不空");
+        assertFalse(insights.isEmpty(), "兜底内容不应为空");
+        Map<?, ?> m = (Map<?, ?>) insights.get(0);
+        assertEquals("软件工程", m.get("majorName"), "兜底应以数据专业名为准");
     }
 
     @Test

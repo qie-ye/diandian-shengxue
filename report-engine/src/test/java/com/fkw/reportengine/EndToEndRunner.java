@@ -21,14 +21,18 @@ import java.util.*;
  * 端到端 v2 数据流验证
  *
  * 模拟完整链路: 数据服务假数据 → 真实 DeepSeek API (3 Agent) → XChart 图表 → FreeMarker 渲染 → HTML
- * API Key 从 application.yml 读取
+ * API Key 从环境变量或项目根 .env 读取（DEEPSEEK_API_KEY，不硬编码密钥）
  */
 public class EndToEndRunner {
 
-    private static final String API_KEY = "sk-REPLACED";
     private static final ObjectMapper om = new ObjectMapper();
 
     public static void main(String[] args) throws Exception {
+        String apiKey = loadApiKey();
+        if (apiKey == null) {
+            System.out.println("未配置 DEEPSEEK_API_KEY（环境变量或项目根 .env），请先配置后重试");
+            return;
+        }
         System.out.println("===== 端到端 v2 数据流验证 =====\n");
 
         // 1. 构造 dataContext (模拟数据服务提供的数据)
@@ -37,7 +41,7 @@ public class EndToEndRunner {
 
         // 2. 调用真实 DeepSeek API (3 Agent)
         OpenAIChatModel model = OpenAIChatModel.builder()
-            .apiKey(API_KEY)
+            .apiKey(apiKey)
             .baseUrl("https://api.deepseek.com/v1")
             .modelName("deepseek-chat")
             .stream(false)
@@ -100,6 +104,31 @@ public class EndToEndRunner {
         System.out.println("   HTML 已保存: e2e-report.html (" + html.length() + " chars)");
 
         System.out.println("\n===== 端到端验证完成 =====");
+    }
+
+    // API Key 从环境变量或项目根 .env 读取；未配置返回 null（调用方决定退出）
+    static String loadApiKey() {
+        String env = System.getenv("DEEPSEEK_API_KEY");
+        if (env != null && !env.isBlank() && !env.startsWith("your-")) {
+            return env.trim();
+        }
+        try {
+            Path p = Path.of(".env");
+            if (Files.exists(p)) {
+                for (String line : Files.readAllLines(p)) {
+                    line = line.trim();
+                    if (line.startsWith("DEEPSEEK_API_KEY=")) {
+                        String v = line.substring("DEEPSEEK_API_KEY=".length()).trim();
+                        if (!v.isEmpty()) {
+                            return v;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 忽略读取异常，按未配置处理
+        }
+        return null;
     }
 
     // ============ 数据服务假数据 ============

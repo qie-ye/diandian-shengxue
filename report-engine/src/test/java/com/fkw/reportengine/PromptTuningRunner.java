@@ -15,18 +15,22 @@ import java.util.*;
  * Prompt 调优验证 — 用真实 DeepSeek API 调 3 个 Agent
  *
  * 运行前: 确保代理已开（能访问 api.deepseek.com）
- * API Key: 从 application.yml 读取 agentscope.deepseek.api-key
+ * API Key: 从环境变量或项目根 .env 读取（DEEPSEEK_API_KEY，不硬编码密钥）
  */
 public class PromptTuningRunner {
 
-    private static final String API_KEY = "sk-REPLACED";
     private static final ObjectMapper om = new ObjectMapper();
 
     public static void main(String[] args) {
+        String apiKey = loadApiKey();
+        if (apiKey == null) {
+            System.out.println("未配置 DEEPSEEK_API_KEY（环境变量或项目根 .env），请先配置后重试");
+            return;
+        }
         System.out.println("===== Prompt 调优验证 (真实 DeepSeek API) =====\n");
 
         OpenAIChatModel model = OpenAIChatModel.builder()
-            .apiKey(API_KEY)
+            .apiKey(apiKey)
             .baseUrl("https://api.deepseek.com/v1")
             .modelName("deepseek-chat")
             .stream(false)
@@ -46,6 +50,31 @@ public class PromptTuningRunner {
         testAgent3(model);
 
         System.out.println("\n===== 调优验证完成 =====");
+    }
+
+    // API Key 从环境变量或项目根 .env 读取；未配置返回 null（调用方决定退出）
+    static String loadApiKey() {
+        String env = System.getenv("DEEPSEEK_API_KEY");
+        if (env != null && !env.isBlank() && !env.startsWith("your-")) {
+            return env.trim();
+        }
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(".env");
+            if (java.nio.file.Files.exists(p)) {
+                for (String line : java.nio.file.Files.readAllLines(p)) {
+                    line = line.trim();
+                    if (line.startsWith("DEEPSEEK_API_KEY=")) {
+                        String v = line.substring("DEEPSEEK_API_KEY=".length()).trim();
+                        if (!v.isEmpty()) {
+                            return v;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 忽略读取异常，按未配置处理
+        }
+        return null;
     }
 
     static void testAgent1(OpenAIChatModel model) {

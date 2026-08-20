@@ -17,11 +17,38 @@ import java.util.List;
  */
 class AgentScopeVerificationTest {
 
-    private static final String API_KEY = "sk-REPLACED";
+    // API Key 从环境变量或项目根 .env 读取（不硬编码密钥）；未配置时测试跳过
+    private static final String API_KEY = loadApiKey();
     private static final String BASE_URL = "https://api.deepseek.com";
+
+    private static String loadApiKey() {
+        String env = System.getenv("DEEPSEEK_API_KEY");
+        if (env != null && !env.isBlank() && !env.startsWith("your-")) {
+            return env.trim();
+        }
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(".env");
+            if (java.nio.file.Files.exists(p)) {
+                for (String line : java.nio.file.Files.readAllLines(p)) {
+                    line = line.trim();
+                    if (line.startsWith("DEEPSEEK_API_KEY=")) {
+                        String v = line.substring("DEEPSEEK_API_KEY=".length()).trim();
+                        if (!v.isEmpty()) {
+                            return v;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 忽略读取异常，按未配置处理
+        }
+        return null;
+    }
 
     @Test
     void testReActAgentWithDeepSeek() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(API_KEY != null,
+                "未配置 DEEPSEEK_API_KEY（环境变量或项目根 .env），跳过真实 API 调用");
         OpenAIChatModel model = OpenAIChatModel.builder()
                 .apiKey(API_KEY)
                 .baseUrl(BASE_URL + "/v1")
