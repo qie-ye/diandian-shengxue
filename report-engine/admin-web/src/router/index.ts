@@ -56,6 +56,18 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '提示词管理', group: 'prod', nav: true },
   },
   {
+    path: '/builder',
+    name: 'builder',
+    component: () => import('@/views/builder/BuilderListView.vue'),
+    meta: { title: '模板编排', group: 'prod', nav: true },
+  },
+  {
+    path: '/builder/:templateCode',
+    name: 'builder-editor',
+    component: () => import('@/views/builder/BuilderEditorView.vue'),
+    meta: { title: '模板编排编辑', group: 'prod', nav: false },
+  },
+  {
     path: '/prompt/:agentCode/edit',
     name: 'prompt-edit',
     component: () => import('@/views/PromptManageView.vue'),
