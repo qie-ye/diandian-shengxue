@@ -12,9 +12,10 @@ export function useAgentConfig() {
   const savingAgent = ref(false)
   const drawerVisible = ref(false)
 
-  /** 加载模板 agent_config */
-  async function load(templateId: number | null): Promise<void> {
+  /** 加载模板 agent_config（prefetched 非空时复用已拉取的 detail 响应，避免重复请求） */
+  async function load(templateId: number | null, prefetched?: string): Promise<void> {
     if (templateId == null) { agentConfig.value = ''; return }
+    if (prefetched !== undefined) { agentConfig.value = prefetched || ''; return }
     try {
       const detail = await apiFetch<any>(`/api/admin/template/${templateId}`)
       agentConfig.value = detail?.agentConfig || ''

@@ -54,6 +54,8 @@ interface RequestOptions {
   method?: string
   body?: unknown
   headers?: Record<string, string>
+  /** 请求超时毫秒数（默认 60s，防后端 hang 时前端永远转圈） */
+  timeoutMs?: number
 }
 
 export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Promise<T> {
@@ -70,8 +72,12 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
       method: opts.method || 'GET',
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
     })
-  } catch (e) {
+  } catch (e: any) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      throw new ApiError(-1, '请求超时，请稍后重试')
+    }
     throw new ApiError(-1, '网络错误，请检查连接')
   }
 

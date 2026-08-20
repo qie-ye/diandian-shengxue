@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api/http'
@@ -9,10 +9,12 @@ import BlocksPanel from './components/BlocksPanel.vue'
 import VariablesPanel from './components/VariablesPanel.vue'
 import DatasourcePanel from './components/DatasourcePanel.vue'
 import PublishDialog from './components/PublishDialog.vue'
-import CodeEditorDialog from './components/CodeEditorDialog.vue'
 import AgentConfigEditor from '@/components/AgentConfigEditor.vue'
 import { useTemplateSave } from './composables/useTemplateSave'
 import { useAgentConfig } from './composables/useAgentConfig'
+
+// Monaco 体积大（数 MB），懒加载：首次点「源码」时才加载，避免拖慢编辑器首屏（刷新转圈）
+const CodeEditorDialog = defineAsyncComponent(() => import('./components/CodeEditorDialog.vue'))
 
 /**
  * 模板编辑器（Vue 重写版，TASK-2 阶段③）。
@@ -48,7 +50,8 @@ async function loadTemplate() {
     templateStatus.value = t.status ?? 0
 
     const detail = await apiFetch<any>(`/api/admin/template/${t.id}`)
-    await loadAgent(t.id)
+    // agentConfig 复用同一次 detail 响应，避免重复请求同一接口
+    await loadAgent(t.id, detail?.agentConfig || '')
     loadIntoEditor(editor.value, detail?.htmlContent || '', detail?.cssContent || '')
     // 程序化加载不视为"未保存"（GrapesJS setComponents 会触发 changesCount）
     dirty.value = false
@@ -208,8 +211,8 @@ function back() { router.push('/template') }
       <el-empty v-else description="无预览内容" />
     </el-dialog>
 
-    <!-- 源码编辑 -->
-    <CodeEditorDialog v-model="codeDialog" :html="codeHtml" @apply="applyCode" />
+    <!-- 源码编辑（v-if：首次点「源码」才挂载并加载 Monaco chunk） -->
+    <CodeEditorDialog v-if="codeDialog" v-model="codeDialog" :html="codeHtml" @apply="applyCode" />
 
     <!-- Agent 编排抽屉 -->
     <el-drawer v-model="agentDrawer" title="Agent 编排配置" size="420px" :append-to-body="true">

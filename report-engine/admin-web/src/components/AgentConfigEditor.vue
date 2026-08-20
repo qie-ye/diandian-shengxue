@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { listPrompts } from '@/api/prompt'
+import { ElMessage } from 'element-plus'
+import { listPrompts, createPrompt } from '@/api/prompt'
 import type { PromptListItem } from '@/api/prompt'
 
 /**
  * agent_config 编排编辑器（可复用组件）：
  * - 列出全部可用 agent（含新建智能体），运营勾选挂配
  * - 每个 agent 配 outputKey / timeoutSeconds / fallback
+ * - 支持就地新建智能体（中文名自动生成 agentCode），创建后立即可见并自动选中
  * - 输出 JSON（或从 JSON 初始化）
  */
 
@@ -29,11 +31,17 @@ const agents = ref<PromptListItem[]>([])
 const loadingAgents = ref(false)
 const rows = ref<AgentRow[]>([])
 
+/** 可用智能体折叠面板默认展开（修复打开抽屉"空白无反应"体感） */
+const activeCollapse = ref<string[]>(['agents'])
+
 const fallbackOptions = [
   { value: 'MARKER', label: 'MARKER（降级标记）' },
   { value: 'EMPTY', label: 'EMPTY（板块隐藏）' },
   { value: 'FAIL', label: 'FAIL（任务失败）' },
 ]
+
+/** 模块选项（与后端 AgentCodeGenerator.MODULE_PREFIX 一致） */
+const MODULE_OPTIONS = ['升学评估', '多元升学', '选科沙盘', '学情诊断', '志愿分析']
 
 const groupedAgents = computed(() => {
   const g: Record<string, PromptListItem[]> = {}
@@ -66,6 +74,37 @@ function addAgent(a: PromptListItem) {
     fallback: 'MARKER',
   })
   emitJson()
+}
+
+// ============ 新建智能体（就地创建，创建后立即可见并自动选中） ============
+const createVisible = ref(false)
+const creating = ref(false)
+const createForm = ref({ module: '升学评估', agentName: '', content: '' })
+
+function openCreate() {
+  createForm.value = { module: '升学评估', agentName: '', content: '' }
+  createVisible.value = true
+}
+
+async function submitCreate() {
+  const name = createForm.value.agentName.trim()
+  if (!name) { ElMessage.warning('请填写智能体中文名'); return }
+  if (!createForm.value.content.trim()) { ElMessage.warning('请填写提示词内容'); return }
+  creating.value = true
+  try {
+    const res = await createPrompt(createForm.value.module, name, createForm.value.content.trim())
+    ElMessage.success(`智能体已创建：${res.agentCode}（已自动添加到编排）`)
+    createVisible.value = false
+    // 刷新可用列表 → 新智能体立即被识别
+    await loadAgents()
+    // 自动选中新智能体进编排
+    const created = agents.value.find((a) => a.agentCode === res.agentCode)
+    if (created) addAgent(created)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '创建失败')
+  } finally {
+    creating.value = false
+  }
 }
 
 function removeRow(i: number) {
@@ -129,29 +168,38 @@ watch(() => props.modelValue, (v) => {
   <div class="agent-cfg-editor">
     <div class="ace-header">
       <span class="ace-title">Agent 编排配置</span>
-      <span class="ace-hint">勾选智能体（含新建的），配置输出键与降级策略</span>
+      <span class="ace-hint">点击下方智能体添加，或</span>
+      <el-button size="small" type="primary" plain @click="openCreate">
+        <el-icon><Plus /></el-icon> 新建智能体
+      </el-button>
     </div>
 
-    <el-collapse class="ace-available">
-      <el-collapse-item title="可用智能体（点击添加）">
-        <div v-for="[mod, items] in groupedAgents" :key="mod" class="ace-group">
-          <div class="ace-group-label">{{ mod }}</div>
-          <div class="ace-agent-list">
-            <el-tag
-              v-for="a in items"
-              :key="a.agentCode"
-              class="ace-agent-tag"
-              :class="{ selected: rows.some((r) => r.agentCode === a.agentCode) }"
-              @click="addAgent(a)"
-            >
-              {{ a.agentName || a.agentCode }}
-            </el-tag>
+    <el-collapse v-model="activeCollapse" class="ace-available">
+      <el-collapse-item name="agents" title="可用智能体（点击添加）">
+        <div v-loading="loadingAgents" class="ace-available-body">
+          <div v-for="[mod, items] in groupedAgents" :key="mod" class="ace-group">
+            <div class="ace-group-label">{{ mod }}</div>
+            <div class="ace-agent-list">
+              <el-tag
+                v-for="a in items"
+                :key="a.agentCode"
+                class="ace-agent-tag"
+                :class="{ selected: rows.some((r) => r.agentCode === a.agentCode) }"
+                @click="addAgent(a)"
+              >
+                {{ a.agentName || a.agentCode }}
+              </el-tag>
+            </div>
           </div>
+          <el-empty v-if="!loadingAgents && groupedAgents.length === 0" description="暂无可用智能体" :image-size="40" />
         </div>
       </el-collapse-item>
     </el-collapse>
 
     <el-table :data="rows" size="small" class="ace-table">
+      <template #empty>
+        <div class="ace-empty-tip">尚未编排智能体：点击上方智能体标签添加，或「新建智能体」后自动加入</div>
+      </template>
       <el-table-column label="智能体" min-width="160">
         <template #default="{ row }">
           <div class="name-cell">
@@ -183,6 +231,32 @@ watch(() => props.modelValue, (v) => {
         </template>
       </el-table-column>
     </el-table>
+
+    <!-- 新建智能体对话框 -->
+    <el-dialog v-model="createVisible" title="新建智能体" width="560px" :append-to-body="true">
+      <el-form label-width="90px">
+        <el-form-item label="模块" required>
+          <el-select v-model="createForm.module" style="width: 100%">
+            <el-option v-for="m in MODULE_OPTIONS" :key="m" :value="m" :label="m" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="中文名" required>
+          <el-input v-model="createForm.agentName" placeholder="如：专业深度解读（自动生成英文 agentCode）" />
+        </el-form-item>
+        <el-form-item label="提示词" required>
+          <el-input
+            v-model="createForm.content"
+            type="textarea"
+            :rows="8"
+            placeholder="系统提示词正文（全局约束运行时自动拼接），可使用 ${student} ${sxpg} 等白名单变量"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">创建并加入编排</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -225,6 +299,14 @@ watch(() => props.modelValue, (v) => {
 .ace-agent-tag.selected {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.ace-available-body {
+  min-height: 60px;
+}
+.ace-empty-tip {
+  font-size: 12px;
+  color: #94a3b8;
+  padding: 8px 0;
 }
 .name-cell {
   display: flex;
