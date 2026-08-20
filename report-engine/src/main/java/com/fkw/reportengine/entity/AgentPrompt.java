@@ -41,6 +41,13 @@ public class AgentPrompt {
     @Column(length = 500)
     private String description;
 
+    /**
+     * 输出契约（受限 JSON Schema 子集，根可为任意 type；NULL=未声明，绑定校验跳过路径校验）。
+     * <p>来源: V46 加列（智能体模板编排平台 B203 消费；种子分批落 V48+，D01 机制）。
+     */
+    @Column(name = "output_schema", columnDefinition = "JSON")
+    private String outputSchema;
+
     /** 当前发布版正文（不含全局约束） */
     @Column(nullable = false, columnDefinition = "LONGTEXT")
     private String content;

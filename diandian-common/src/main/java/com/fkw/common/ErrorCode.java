@@ -86,6 +86,19 @@ public enum ErrorCode {
     REPORT_GENERATING(10907, "报告生成中，请稍后再试"),
     REPORT_EXPIRED(10908, "报告已过期或不存在"),
 
+    // ========== 智能体模板编排平台（ATB）110xx 模板域 / 111xx 组件域 ==========
+    BUILDER_TEMPLATE_NOT_FOUND(11001, "编排模板不存在"),
+    BUILDER_TEMPLATE_CODE_EXISTS(11002, "模板编码已存在"),
+    BUILDER_GATEWAY_FAIL(11005, "发布门禁未通过"),
+    BUILDER_NO_ROLLBACK_TARGET(11006, "无可回滚的已验证版本"),
+    BUILDER_TREE_INVALID(11007, "模板树硬校验失败"),
+    BUILDER_COMPONENT_NOT_FOUND(11101, "组件不存在"),
+    BUILDER_COMPONENT_CODE_EXISTS(11102, "组件编码已存在"),
+    BUILDER_COMPONENT_UNPUBLISHED(11103, "引用未发布组件"),
+    BUILDER_COMPONENT_INCOMPATIBLE(11104, "组件变更破坏兼容性"),
+    BUILDER_RENDER_FAILED(11201, "预览渲染失败"),
+    BUILDER_BIND_INVALID(11202, "数据绑定非法"),
+
     // ========== 系统错误 ==========
     INTERNAL_ERROR(99999, "系统内部错误"),
     CONFIG_INVALID(99998, "配置参数非法");

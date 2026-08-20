@@ -38,6 +38,10 @@ public class AgentPromptVersion {
     @Column(nullable = false, columnDefinition = "LONGTEXT")
     private String content;
 
+    /** 该版本输出契约快照（V46 加列；NULL=未声明，合法态） */
+    @Column(name = "output_schema", columnDefinition = "JSON")
+    private String outputSchema;
+
     /** 冒烟状态: NOT_RUN/RUNNING/PASS/WARN/FAIL */
     @Column(name = "smoke_status", nullable = false, length = 16)
     private String smokeStatus = "NOT_RUN";

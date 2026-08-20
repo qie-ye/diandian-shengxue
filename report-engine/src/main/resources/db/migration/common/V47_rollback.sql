@@ -1,0 +1,5 @@
+-- V47 回滚：删除 13 个组件种子（主表 + 版本快照；草稿/日志若已产生一并清理）
+DELETE FROM t_atb_component_definition_version WHERE component_code IN ('section', 'grid_2col', 'text', 'heading', 'image', 'divider', 'spacer', 'student_info_card', 'score_table', 'bar_chart', 'agent_text_card', 'agent_list_card', 'agent_table_card');
+DELETE FROM t_atb_component_definition_draft WHERE component_code IN ('section', 'grid_2col', 'text', 'heading', 'image', 'divider', 'spacer', 'student_info_card', 'score_table', 'bar_chart', 'agent_text_card', 'agent_list_card', 'agent_table_card');
+DELETE FROM t_atb_component_change_log WHERE component_code IN ('section', 'grid_2col', 'text', 'heading', 'image', 'divider', 'spacer', 'student_info_card', 'score_table', 'bar_chart', 'agent_text_card', 'agent_list_card', 'agent_table_card');
+DELETE FROM t_atb_component_definition WHERE component_code IN ('section', 'grid_2col', 'text', 'heading', 'image', 'divider', 'spacer', 'student_info_card', 'score_table', 'bar_chart', 'agent_text_card', 'agent_list_card', 'agent_table_card');
