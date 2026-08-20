@@ -2,6 +2,7 @@ import type { RouteRecordRaw } from 'vue-router'
 import { createRouter, createWebHistory } from 'vue-router'
 import { getToken } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { useReportPendingStore } from '@/stores/reportPending'
 
 /**
  * 路由表 = 导航唯一数据源（设计 v1.3 §三.3 红线 2）。
@@ -130,6 +131,8 @@ router.beforeEach(async (to) => {
     if (!auth.role) {
       await auth.loadPermissions()
     }
+    // 登录后首次进入非 login 页时启动待处理角标轮询
+    useReportPendingStore().startPolling()
   }
   return true
 })

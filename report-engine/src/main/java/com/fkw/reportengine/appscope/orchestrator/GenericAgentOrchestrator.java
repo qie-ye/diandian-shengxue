@@ -71,7 +71,7 @@ public class GenericAgentOrchestrator {
     }
 
     public Mono<AiResult> analyze(ReportContext ctx, AgentConfig config) {
-        return analyze(null, ctx, config);
+        return analyze(null, ctx, config, null);
     }
 
     /**
@@ -81,6 +81,16 @@ public class GenericAgentOrchestrator {
      * 直到全部成功或达到 {@code retryTimes+1} 轮。重试不重复扣能量豆、不重复整任务。
      */
     public Mono<AiResult> analyze(String taskId, ReportContext ctx, AgentConfig config) {
+        return analyze(taskId, ctx, config, null);
+    }
+
+    /**
+     * 执行配置化编排（含内容兜底重试），可只跑指定 outputKey 的 Agent（用于降级板块重新生成）。
+     *
+     * @param onlyOutputKeys 仅跑这些 outputKey 对应的 AgentSpec；null/空=全跑
+     */
+    public Mono<AiResult> analyze(String taskId, ReportContext ctx, AgentConfig config,
+                                   java.util.Set<String> onlyOutputKeys) {
         if (config == null || config.isEmpty()) {
             return Mono.just(AiResult.empty(new ArrayList<>()));
         }
@@ -88,6 +98,8 @@ public class GenericAgentOrchestrator {
         String templateCode = ctx.getTemplateCode();
         List<AgentSpec> specs = config.getAgents().stream()
                 .filter(s -> s.getCondition() == null || s.getCondition().isBlank()) // v1：恒 true
+                .filter(s -> onlyOutputKeys == null || onlyOutputKeys.isEmpty()
+                        || onlyOutputKeys.contains(s.getOutputKey()))
                 .toList();
         if (specs.isEmpty()) {
             return Mono.just(AiResult.empty(new ArrayList<>()));

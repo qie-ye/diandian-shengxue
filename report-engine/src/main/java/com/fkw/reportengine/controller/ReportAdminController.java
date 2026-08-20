@@ -4,6 +4,7 @@ import com.fkw.common.ApiResponse;
 import com.fkw.reportengine.entity.ReportIntervention;
 import com.fkw.reportengine.service.AdminPermissionService;
 import com.fkw.reportengine.service.ReportAdminService;
+import com.fkw.reportengine.service.ReportGenerationService;
 import com.fkw.reportengine.service.ReportInterventionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,15 +38,21 @@ public class ReportAdminController {
 
     // ============ 报告记录 ============
 
-    @Operation(summary = "报告记录列表", description = "投影查询，不含 html_content 大字段；按时间倒序")
+    @Operation(summary = "报告记录列表", description = "投影查询，不含 html_content 大字段；服务端分页 + 真实 total")
     @GetMapping("/records")
-    public ApiResponse<List<Map<String, Object>>> records(
+    public ApiResponse<Map<String, Object>> records(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String templateCode,
             @RequestParam(required = false) String reviewStatus,
-            @RequestParam(defaultValue = "100") int limit) {
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size,
+            @RequestParam(required = false) String taskId,
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate) {
         permissionService.require("report.view");
-        return ApiResponse.success(reportAdminService.listReports(status, templateCode, reviewStatus, limit));
+        ReportAdminService.PageResult<Map<String, Object>> pr =
+                reportAdminService.listReports(status, templateCode, reviewStatus, page, size, taskId, startDate, endDate);
+        return ApiResponse.success(Map.of("content", pr.content(), "total", pr.total()));
     }
 
     @Operation(summary = "待审核报告数", description = "管理端红点/角标：review_status=PENDING 的报告数")
@@ -81,16 +88,42 @@ public class ReportAdminController {
                 .body(html);
     }
 
+    @Operation(summary = "保存报告 HTML（人工修复降级内容）", description = "运营编辑报告 HTML 后保存，同时将关联的 PENDING 干预站内信置 RESOLVED")
+    @PutMapping("/records/{taskId}/html")
+    public ApiResponse<Void> updateReportHtml(@PathVariable String taskId, @RequestBody HtmlSaveRequest req) {
+        permissionService.require("report.resolve");
+        if (req.getHtml() == null || req.getHtml().isBlank()) {
+            return ApiResponse.fail(com.fkw.common.ErrorCode.PARAM_INVALID.getCode(), "HTML 内容不能为空");
+        }
+        boolean ok = reportAdminService.updateHtml(taskId, req.getHtml(), currentUsername());
+        if (!ok) {
+            return ApiResponse.fail(com.fkw.common.ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "报告内容不存在: " + taskId);
+        }
+        return ApiResponse.success();
+    }
+
+    @Operation(summary = "重新生成降级板块", description = "从数据快照恢复上下文，重跑 AI 推理生成降级板块内容，整篇重渲染后写回。有 agent_config 只跑降级板块，无 agent_config 整篇重跑 AI。")
+    @PostMapping("/records/{taskId}/regenerate")
+    public ApiResponse<ReportGenerationService.RegenerateResult> regenerateDegraded(@PathVariable String taskId) {
+        permissionService.require("report.resolve");
+        ReportGenerationService.RegenerateResult result = reportGenerationService.regenerateDegraded(taskId, currentUsername());
+        if (!result.isSuccess()) {
+            return ApiResponse.fail(com.fkw.common.ErrorCode.PARAM_INVALID.getCode(), result.getMessage());
+        }
+        return ApiResponse.success(result);
+    }
+
     // ============ 人工干预站内信 ============
 
-    @Operation(summary = "干预站内信列表", description = "按状态过滤（null=全部），PENDING 优先、时间倒序")
+    @Operation(summary = "干预站内信列表", description = "按状态过滤（null=全部），数据库分页 + 真实 total")
     @GetMapping("/interventions")
-    public ApiResponse<List<ReportIntervention>> interventions(
+    public ApiResponse<Map<String, Object>> interventions(
             @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "100") int limit) {
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
         permissionService.require("report.view");
-        List<ReportIntervention> all = interventionService.list(status);
-        return ApiResponse.success(all.size() > limit ? all.subList(0, limit) : all);
+        org.springframework.data.domain.Page<ReportIntervention> p = interventionService.list(status, page, size);
+        return ApiResponse.success(Map.of("content", p.getContent(), "total", p.getTotalElements()));
     }
 
     @Operation(summary = "待处理干预数", description = "管理端角标")
@@ -119,5 +152,10 @@ public class ReportAdminController {
     @Data
     public static class ResolveRequest {
         private String message;
+    }
+
+    @Data
+    public static class HtmlSaveRequest {
+        private String html;
     }
 }

@@ -12,7 +12,10 @@ const router = useRouter()
 const auth = useAuthStore()
 const reportPending = useReportPendingStore()
 
-onMounted(() => reportPending.startPolling())
+onMounted(() => {
+  // 仅登录后才轮询待处理角标，否则会在 login 页发无 Token 请求
+  if (auth.isAuthed) reportPending.startPolling()
+})
 onUnmounted(() => reportPending.stopPolling())
 
 const groups = computed(() => {

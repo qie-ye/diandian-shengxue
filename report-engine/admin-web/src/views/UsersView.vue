@@ -21,20 +21,50 @@ const form = ref({ username: '', password: '', displayName: '', role: 'admin', e
 const resetDialog = ref(false)
 const resetTarget = ref<UserItem | null>(null)
 const resetPassword = ref('')
+// 分页 + 搜索状态
+const page = ref(1)
+const size = ref(50)
+const total = ref(0)
+const keyword = ref('')
+const roleFilter = ref('')
+let reqSeq = 0
 
 const roleLabel = (r: string) => ({ super_admin: '超管', admin: '管理员', viewer: '查看者' }[r] || r)
 const roleType = (r: string): 'danger' | 'primary' | 'info' =>
   r === 'super_admin' ? 'danger' : r === 'admin' ? 'primary' : 'info'
 
 async function load() {
+  const seq = ++reqSeq
   loading.value = true
   try {
-    users.value = await apiFetch<UserItem[]>('/api/admin/system/users')
+    const q = new URLSearchParams()
+    q.set('page', String(page.value - 1))
+    q.set('size', String(size.value))
+    if (keyword.value) q.set('keyword', keyword.value)
+    if (roleFilter.value) q.set('role', roleFilter.value)
+    const res = await apiFetch<{ content: UserItem[]; total: number }>(`/api/admin/system/users?${q.toString()}`)
+    if (seq !== reqSeq) return
+    users.value = res.content
+    total.value = res.total
   } catch (e: any) {
+    if (seq !== reqSeq) return
     ElMessage.error(e?.message || '加载用户失败')
   } finally {
-    loading.value = false
+    if (seq === reqSeq) loading.value = false
   }
+}
+
+function search() {
+  page.value = 1 // 筛选变化回第一页
+  load()
+}
+
+function handlePageChange() {
+  load()
+}
+function handleSizeChange() {
+  page.value = 1 // size 变化回第一页
+  load()
 }
 
 function openAdd() {
@@ -112,6 +142,10 @@ async function remove(u: UserItem) {
   try {
     await apiFetch(`/api/admin/system/users/${u.id}/delete`, { method: 'POST' })
     ElMessage.success('已删除')
+    // 删除后页码回退：若当前页只剩这一条且不在第一页，回退一页避免永久空页
+    if (users.value.length === 1 && page.value > 1) {
+      page.value--
+    }
     await load()
   } catch (e: any) {
     ElMessage.error(e?.message || '删除失败')
@@ -133,7 +167,18 @@ onMounted(load)
       </el-button>
     </div>
 
-    <el-table :data="users" v-loading="loading" size="small">
+    <div class="users-filter">
+      <el-input v-model="keyword" placeholder="用户名 / 显示名（模糊）" clearable style="width: 220px" @keyup.enter="search" />
+      <el-select v-model="roleFilter" placeholder="角色" clearable style="width: 150px" @change="search">
+        <el-option value="super_admin" label="超管" />
+        <el-option value="admin" label="管理员" />
+        <el-option value="viewer" label="查看者" />
+      </el-select>
+      <el-button type="primary" @click="search">查询</el-button>
+      <el-button @click="load">刷新</el-button>
+    </div>
+
+    <el-table :data="users" v-loading="loading" size="small" max-height="560">
       <el-table-column prop="username" label="用户名" width="140" />
       <el-table-column prop="displayName" label="显示名" width="140" />
       <el-table-column label="角色" width="110">
@@ -155,6 +200,17 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+    <div class="pager-bar">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="total"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="handlePageChange"
+        @size-change="handleSizeChange"
+      />
+    </div>
 
     <!-- 新增/编辑 -->
     <el-dialog v-model="dialogVisible" :title="editing ? '编辑用户' : '新增用户'" width="440px">
@@ -216,6 +272,16 @@ onMounted(load)
   justify-content: space-between;
   align-items: flex-start;
   margin-bottom: 16px;
+}
+.users-filter {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.pager-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 .u-title {
   font-size: 18px;

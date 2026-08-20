@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Agent 执行质量统计接口（TASK-P3 看板增强）。
@@ -30,11 +31,13 @@ public class AgentStatsController {
         return ApiResponse.success(statsService.agentStats(hours));
     }
 
-    @Operation(summary = "最近执行日志", description = "近 N 小时执行明细（异常行跳 /logs?object=execution:taskId）")
+    @Operation(summary = "最近执行日志", description = "近 N 小时执行明细（异常行跳 /logs?object=execution:taskId），数据库分页 + 真实 total")
     @GetMapping("/executions")
-    public ApiResponse<List<AgentExecutionStatsService.ExecutionLogRow>> executions(
+    public ApiResponse<Map<String, Object>> executions(
             @RequestParam(defaultValue = "24") int hours,
-            @RequestParam(defaultValue = "100") int limit) {
-        return ApiResponse.success(statsService.recentExecutions(hours, limit));
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        AgentExecutionStatsService.ExecutionLogPage p = statsService.recentExecutions(hours, page, size);
+        return ApiResponse.success(Map.of("content", p.content(), "total", p.total()));
     }
 }

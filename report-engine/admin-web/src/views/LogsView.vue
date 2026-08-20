@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, onMounted, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   listPrompts,
@@ -11,6 +11,7 @@ import { apiFetch } from '@/api/http'
 import { parseRef, refToRoute } from '@/utils/objectRef'
 
 const route = useRoute()
+const router = useRouter()
 
 // ============ 对象引用解析（供日志行跳转） ============
 function isRef(str: string): boolean {
@@ -21,11 +22,8 @@ function jumpTo(object: string) {
   const p = parseRef(object)
   if (!p) return
   const target = refToRoute(p)
-  // 用 router 跳转
-  const { name, query } = target
-  // eslint-disable-next-line no-restricted-globals
-  history.pushState(null, '', `#/${name}${query ? '?' + new URLSearchParams(query).toString() : ''}`)
-  location.reload()
+  // 用 router 跳转（createWebHistory 路由，hash+reload 不生效）
+  router.push({ name: target.name, query: target.query })
 }
 
 // ============ 提示词日志 ============
@@ -119,17 +117,44 @@ interface OpLogRow {
 }
 const opLogs = ref<OpLogRow[]>([])
 const loadingOpLogs = ref(false)
+// 操作日志分页 + 筛选状态
+const opLogPage = ref(1)
+const opLogSize = ref(50)
+const opLogTotal = ref(0)
+const opLogOperator = ref('')
+const opLogDateRange = ref<[string, string] | null>(null)
+let opLogReqSeq = 0
 
 async function loadOpLogs() {
+  const seq = ++opLogReqSeq
   loadingOpLogs.value = true
   try {
-    opLogs.value = await apiFetch<OpLogRow[]>('/api/admin/system/operation-logs?limit=300')
+    const q = new URLSearchParams()
+    q.set('page', String(opLogPage.value - 1))
+    q.set('size', String(opLogSize.value))
+    if (opLogOperator.value) q.set('operator', opLogOperator.value)
+    if (opLogDateRange.value?.[0]) q.set('startDate', opLogDateRange.value[0])
+    if (opLogDateRange.value?.[1]) q.set('endDate', opLogDateRange.value[1])
+    const res = await apiFetch<{ content: OpLogRow[]; total: number }>(`/api/admin/system/operation-logs?${q.toString()}`)
+    if (seq !== opLogReqSeq) return
+    opLogs.value = res.content
+    opLogTotal.value = res.total
   } catch (e: any) {
+    if (seq !== opLogReqSeq) return
     ElMessage.error(e?.message || '操作日志加载失败')
   } finally {
-    loadingOpLogs.value = false
+    if (seq === opLogReqSeq) loadingOpLogs.value = false
   }
 }
+
+function searchOpLogs() {
+  opLogPage.value = 1 // 筛选/size 变化回第一页
+  loadOpLogs()
+}
+
+// ============ tab 控制（供跳转定位） ============
+const activeTab = ref('op')
+const execHighlight = ref('')
 
 // 从路由 query 跳转（execution:xxx）
 onMounted(async () => {
@@ -140,6 +165,14 @@ onMounted(async () => {
     if (p?.type === 'agent') {
       selectedAgent.value = p.id
       await loadPromptLogs()
+    } else if (p?.type === 'execution') {
+      // 切到 Agent 执行日志 tab 并按 taskId 高亮
+      activeTab.value = 'exec'
+      execHighlight.value = p.id
+      await nextTick()
+      // 找到对应行并滚动到可视区域
+      const row = document.querySelector(`tr.exec-highlight`)
+      row?.scrollIntoView({ block: 'center' })
     }
   }
 })
@@ -147,9 +180,24 @@ onMounted(async () => {
 
 <template>
   <div class="logs-page">
-    <el-tabs>
+    <el-tabs v-model="activeTab">
       <!-- 统一操作日志（操作级流水，所有管理操作） -->
-      <el-tab-pane label="统一操作日志">
+      <el-tab-pane label="统一操作日志" name="op">
+        <div class="filter-bar">
+          <el-input v-model="opLogOperator" placeholder="操作人（模糊）" clearable style="width: 180px" @keyup.enter="searchOpLogs" />
+          <el-date-picker
+            v-model="opLogDateRange"
+            type="daterange"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
+            style="width: 240px"
+            @change="searchOpLogs"
+          />
+          <el-button type="primary" @click="searchOpLogs">查询</el-button>
+          <el-button @click="loadOpLogs">刷新</el-button>
+        </div>
         <el-table :data="opLogs" v-loading="loadingOpLogs" size="small" max-height="560">
           <el-table-column prop="created_at" label="时间" width="170" />
           <el-table-column prop="operator_name" label="操作人" width="100" />
@@ -166,10 +214,21 @@ onMounted(async () => {
           </el-table-column>
           <el-table-column prop="detail" label="说明" min-width="180" show-overflow-tooltip />
         </el-table>
+        <div class="pager-bar">
+          <el-pagination
+            v-model:current-page="opLogPage"
+            v-model:page-size="opLogSize"
+            :total="opLogTotal"
+            :page-sizes="[20, 50, 100]"
+            layout="total, sizes, prev, pager, next"
+            @current-change="loadOpLogs"
+            @size-change="searchOpLogs"
+          />
+        </div>
       </el-tab-pane>
 
       <!-- 提示词改动日志 -->
-      <el-tab-pane label="提示词改动日志">
+      <el-tab-pane label="提示词改动日志" name="prompt">
         <div class="filter-bar">
           <el-select v-model="selectedAgent" placeholder="选择 Agent" filterable style="width: 300px" @change="loadPromptLogs">
             <el-option
@@ -206,7 +265,7 @@ onMounted(async () => {
       </el-tab-pane>
 
       <!-- 模板改动日志 -->
-      <el-tab-pane label="模板改动日志">
+      <el-tab-pane label="模板改动日志" name="template">
         <div class="filter-bar">
           <el-select v-model="selectedTemplate" placeholder="选择模板" filterable style="width: 320px" @change="loadTemplateLogs">
             <el-option
@@ -235,8 +294,14 @@ onMounted(async () => {
       </el-tab-pane>
 
       <!-- Agent 执行日志（P3） -->
-      <el-tab-pane label="Agent 执行日志">
-        <el-table :data="executions" v-loading="loadingExec" size="small" max-height="560">
+      <el-tab-pane label="Agent 执行日志" name="exec">
+        <el-table
+          :data="executions"
+          v-loading="loadingExec"
+          size="small"
+          max-height="560"
+          :row-class-name="({ row }) => (execHighlight && row.taskId === execHighlight ? 'exec-highlight' : '')"
+        >
           <el-table-column prop="createTime" label="时间" width="165" />
           <el-table-column prop="templateCode" label="模板" width="140" />
           <el-table-column prop="agentCode" label="Agent" min-width="180" />
@@ -268,10 +333,23 @@ onMounted(async () => {
 }
 .filter-bar {
   margin-bottom: 12px;
+  display: flex;
+  gap: 8px;
+}
+.pager-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 .op-code {
   font-family: monospace;
   font-size: 12px;
   color: #2563eb;
+}
+.exec-highlight {
+  background: #fff7e6 !important;
+}
+.exec-highlight td {
+  background: #fff7e6 !important;
 }
 </style>

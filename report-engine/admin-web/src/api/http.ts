@@ -41,6 +41,12 @@ export class ApiError extends Error {
   }
 }
 
+/** 统一分页响应结构（任务卡片 V1.0 §3.2） */
+export interface PageResult<T> {
+  content: T[]
+  total: number
+}
+
 /** 409 冲突错误（提示词版本/草稿冲突，携带 detail） */
 export class ConflictError extends Error {
   detail: Record<string, unknown>

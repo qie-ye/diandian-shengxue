@@ -139,18 +139,37 @@ public class AgentExecutionStatsService {
         }
     }
 
-    /** 近 24h 全量执行日志（看板异常行跳 /logs?object=execution:taskId 用） */
-    public List<ExecutionLogRow> recentExecutions(int hours, int limit) {
+    /** 近 N 小时执行日志（看板异常行跳 /logs?object=execution:taskId 用），数据库分页 + 真实 total */
+    public ExecutionLogPage recentExecutions(int hours, int page, int size) {
         LocalDateTime since = LocalDateTime.now().minusHours(hours);
+        StringBuilder where = new StringBuilder(" WHERE create_time >= ? ");
+        java.util.List<Object> args = new java.util.ArrayList<>();
+        args.add(since);
+
+        long total = 0;
+        try {
+            Long n = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM agent_execution_log" + where, Long.class, args.toArray());
+            total = n != null ? n : 0L;
+        } catch (Exception e) {
+            log.warn("[AgentStats] 执行日志 COUNT 失败(降级 0): {}", e.getMessage());
+        }
+
+        int pageSize = Math.max(1, Math.min(100, size));
+        int pageNo = Math.max(0, page);
+        List<ExecutionLogRow> content;
         String sql = """
             SELECT task_id, template_code, agent_code, status, latency_ms, tokens_in, tokens_out, create_time
             FROM agent_execution_log
-            WHERE create_time >= ?
-            ORDER BY create_time DESC
-            LIMIT ?
+            """ + where + """
+            ORDER BY create_time DESC, id DESC
+            LIMIT ? OFFSET ?
             """;
         try {
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, since, limit);
+            java.util.List<Object> pageArgs = new java.util.ArrayList<>(args);
+            pageArgs.add(pageSize);
+            pageArgs.add(pageNo * pageSize);
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, pageArgs.toArray());
             List<ExecutionLogRow> out = new ArrayList<>();
             for (Map<String, Object> row : rows) {
                 ExecutionLogRow r = new ExecutionLogRow();
@@ -164,10 +183,19 @@ public class AgentExecutionStatsService {
                 r.setCreateTime(row.get("create_time") != null ? row.get("create_time").toString() : "");
                 out.add(r);
             }
-            return out;
+            content = out;
         } catch (Exception e) {
             log.warn("[AgentStats] 执行日志查询失败(降级空): {}", e.getMessage());
-            return List.of();
+            content = List.of();
+        }
+        return new ExecutionLogPage(content, total);
+    }
+
+    /** 执行日志分页载体 */
+    public record ExecutionLogPage(java.util.List<ExecutionLogRow> content, long total) {
+        public ExecutionLogPage {
+            content = content != null ? content : java.util.List.of();
+            total = Math.max(0, total);
         }
     }
 

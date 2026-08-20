@@ -28,34 +28,81 @@ public class ReportAdminService {
      * @param status         SUCCESS/FAILED/PENDING/GENERATING，空=全部
      * @param templateCode   模板编码过滤，空=全部
      * @param reviewStatus   PENDING/APPROVED/AUTO_RELEASED，空=全部
-     * @param limit          条数上限
+     * @param page           页码（0 基）
+     * @param size           每页条数（默认 50）
+     * @param taskId         taskId 精确匹配，空=全部
+     * @param startDate      起始日期（含当天 00:00:00），空=全部
+     * @param endDate        结束日期（含当天 23:59:59），空=全部
      */
-    public List<Map<String, Object>> listReports(String status, String templateCode, String reviewStatus, int limit) {
-        StringBuilder sql = new StringBuilder();
-        sql.append("SELECT task_id, template_code, student_id, user_id, level, status, report_title, pdf_url, ")
-           .append("total_cost_ms, real_compute_ms, rating, visible_time, review_status, review_until, reviewed_by, reviewed_at, ")
-           .append("created_at, updated_at ")
-           .append("FROM t_report_generation_log WHERE 1=1 ");
+    public PageResult<Map<String, Object>> listReports(String status, String templateCode, String reviewStatus,
+                                                       int page, int size, String taskId,
+                                                       String startDate, String endDate) {
+        StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
         if (status != null && !status.isBlank()) {
-            sql.append("AND status = ? ");
+            where.append("AND status = ? ");
             args.add(status);
         }
         if (templateCode != null && !templateCode.isBlank()) {
-            sql.append("AND template_code = ? ");
+            where.append("AND template_code = ? ");
             args.add(templateCode);
         }
         if (reviewStatus != null && !reviewStatus.isBlank()) {
-            sql.append("AND review_status = ? ");
+            where.append("AND review_status = ? ");
             args.add(reviewStatus);
         }
-        sql.append("ORDER BY created_at DESC LIMIT ?");
-        args.add(Math.max(1, Math.min(500, limit)));
+        if (taskId != null && !taskId.isBlank()) {
+            where.append("AND task_id = ? ");
+            args.add(taskId);
+        }
+        if (startDate != null && !startDate.isBlank()) {
+            where.append("AND created_at >= ? ");
+            args.add(startDate + " 00:00:00");
+        }
+        if (endDate != null && !endDate.isBlank()) {
+            // [startDate, endDate + 1 day)：含完整结束日
+            where.append("AND created_at < ? ");
+            args.add(endDate + " 23:59:59");
+        }
+        int pageSize = Math.max(1, Math.min(100, size));
+        int pageNo = Math.max(0, page);
+        int offset = pageNo * pageSize;
+
+        // COUNT 与数据查询筛选条件完全一致
+        long total = 0;
         try {
-            return jdbcTemplate.query(sql.toString(), this::rowToMap, args.toArray());
+            Long n = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_report_generation_log" + where,
+                    Long.class, args.toArray());
+            total = n != null ? n : 0L;
+        } catch (Exception e) {
+            log.warn("[ReportAdmin] 报告记录 COUNT 查询失败: error={}", e.getMessage());
+        }
+
+        List<Map<String, Object>> content;
+        try {
+            StringBuilder sql = new StringBuilder();
+            sql.append("SELECT task_id, template_code, student_id, user_id, level, status, report_title, pdf_url, ")
+               .append("total_cost_ms, real_compute_ms, rating, visible_time, review_status, review_until, reviewed_by, reviewed_at, ")
+               .append("created_at, updated_at ")
+               .append("FROM t_report_generation_log").append(where)
+               // 稳定排序：同一批数据重复请求顺序稳定
+               .append("ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?");
+            List<Object> pageArgs = new ArrayList<>(args);
+            pageArgs.add(pageSize);
+            pageArgs.add(offset);
+            content = jdbcTemplate.query(sql.toString(), this::rowToMap, pageArgs.toArray());
         } catch (Exception e) {
             log.warn("[ReportAdmin] 报告记录查询失败: error={}", e.getMessage());
-            return List.of();
+            content = List.of();
+        }
+        return new PageResult<>(content, total);
+    }
+
+    /** 分页响应载体：当前页数据 + 真实总数 */
+    public record PageResult<T>(List<T> content, long total) {
+        public PageResult {
+            content = content != null ? content : List.of();
+            total = Math.max(0, total);
         }
     }
 
@@ -82,6 +129,35 @@ public class ReportAdminService {
         } catch (Exception e) {
             log.warn("[ReportAdmin] 报告 HTML 查询失败: taskId={}, error={}", taskId, e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 运营人工编辑报告 HTML（修复降级占位内容）。
+     * 更新 html_content + updated_at，同时将关联的 PENDING 干预站内信置 RESOLVED。
+     *
+     * @param taskId  生成任务ID
+     * @param html    修改后的完整 HTML
+     * @param operator 操作人用户名
+     * @return true=更新成功, false=taskId 不存在
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public boolean updateHtml(String taskId, String html, String operator) {
+        try {
+            int rows = jdbcTemplate.update(
+                    "UPDATE t_report_generation_log SET html_content = ?, updated_at = NOW() WHERE task_id = ?",
+                    html, taskId);
+            if (rows == 0) return false;
+            // 关联的 PENDING 干预站内信批量置 RESOLVED
+            jdbcTemplate.update(
+                    "UPDATE t_report_intervention SET status = 'RESOLVED', handled_by = ?, handled_at = NOW() " +
+                    "WHERE task_id = ? AND status = 'PENDING'",
+                    operator, taskId);
+            log.info("[ReportAdmin] 报告HTML已人工修改: taskId={}, operator={}", taskId, operator);
+            return true;
+        } catch (Exception e) {
+            log.warn("[ReportAdmin] 报告 HTML 更新失败: taskId={}, error={}", taskId, e.getMessage());
+            return false;
         }
     }
 

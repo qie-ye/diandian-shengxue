@@ -51,15 +51,63 @@ public class AdminOperationLogService {
         }
     }
 
-    /** 查询操作日志（时间倒序） */
-    public java.util.List<java.util.Map<String, Object>> list(int limit) {
+    /**
+     * 查询操作日志（数据库分页 + 真实 total）。
+     *
+     * @param page      页码（0 基）
+     * @param size      每页条数（默认 50）
+     * @param operator  操作人（operator_name 模糊），空=全部
+     * @param startDate 起始日期（含当天 00:00:00），空=全部
+     * @param endDate   结束日期（含当天 23:59:59），空=全部
+     */
+    public OperationLogPage list(int page, int size, String operator, String startDate, String endDate) {
+        StringBuilder where = new StringBuilder(" WHERE 1=1 ");
+        java.util.List<Object> args = new java.util.ArrayList<>();
+        if (operator != null && !operator.isBlank()) {
+            where.append("AND operator_name LIKE ? ");
+            args.add("%" + operator + "%");
+        }
+        if (startDate != null && !startDate.isBlank()) {
+            where.append("AND created_at >= ? ");
+            args.add(startDate + " 00:00:00");
+        }
+        if (endDate != null && !endDate.isBlank()) {
+            where.append("AND created_at < ? ");
+            args.add(endDate + " 23:59:59");
+        }
+        int pageSize = Math.max(1, Math.min(100, size));
+        int pageNo = Math.max(0, page);
+
+        long total = 0;
         try {
-            return jdbcTemplate.queryForList(
+            Long n = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM t_admin_operation_log" + where, Long.class, args.toArray());
+            total = n != null ? n : 0L;
+        } catch (Exception e) {
+            log.warn("[OperationLog] COUNT 查询失败: {}", e.getMessage());
+        }
+
+        java.util.List<java.util.Map<String, Object>> content;
+        try {
+            java.util.List<Object> pageArgs = new java.util.ArrayList<>(args);
+            pageArgs.add(pageSize);
+            pageArgs.add(pageNo * pageSize);
+            content = jdbcTemplate.queryForList(
                 "SELECT id, operator_name, perm_code, operation, target, detail, created_at " +
-                "FROM t_admin_operation_log ORDER BY created_at DESC LIMIT ?", limit);
+                "FROM t_admin_operation_log" + where +
+                " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", pageArgs.toArray());
         } catch (Exception e) {
             log.warn("[OperationLog] 查询失败: {}", e.getMessage());
-            return java.util.List.of();
+            content = java.util.List.of();
+        }
+        return new OperationLogPage(content, total);
+    }
+
+    /** 操作日志分页载体 */
+    public record OperationLogPage(java.util.List<java.util.Map<String, Object>> content, long total) {
+        public OperationLogPage {
+            content = content != null ? content : java.util.List.of();
+            total = Math.max(0, total);
         }
     }
 

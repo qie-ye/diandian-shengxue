@@ -16,6 +16,16 @@ export default defineConfig({
   build: {
     outDir: '../src/main/resources/static/admin',
     emptyOutDir: true,
+    // monaco-editor 全量同步导入会触发 Rollup 内联合并，导致构建期 Zone OOM；
+    // 强制拆为独立 chunk，避免主 chunk 膨胀
+    rollupOptions: {
+      output: {
+        manualChunks: (id) => {
+          if (id.includes('node_modules/monaco-editor/') || id.includes('node_modules\\monaco-editor\\')) return 'monaco'
+        },
+      },
+    },
+    chunkSizeWarningLimit: 1500,
   },
   server: {
     port: 5173,

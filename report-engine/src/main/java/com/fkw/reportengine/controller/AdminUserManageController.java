@@ -14,6 +14,9 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -45,11 +48,19 @@ public class AdminUserManageController {
     //  用户管理
     // ============================================================
 
-    @Operation(summary = "用户列表")
+    @Operation(summary = "用户列表", description = "分页 + keyword(用户名/显示名模糊) + role 精确匹配")
     @GetMapping("/users")
-    public ApiResponse<List<Map<String, Object>>> listUsers() {
+    public ApiResponse<Map<String, Object>> listUsers(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String role) {
         permissionService.require("user.view");
-        List<Map<String, Object>> out = adminUserRepository.findAll().stream().map(u -> {
+        int pageNo = Math.max(0, page);
+        int pageSize = Math.max(1, Math.min(100, size));
+        PageRequest pageable = PageRequest.of(pageNo, pageSize, Sort.by(Sort.Direction.DESC, "id"));
+        Page<AdminUser> p = adminUserRepository.search(keyword, role, pageable);
+        List<Map<String, Object>> out = p.getContent().stream().map(u -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", u.getId());
             m.put("username", u.getUsername());
@@ -60,7 +71,7 @@ public class AdminUserManageController {
             m.put("updatedAt", u.getUpdatedAt());
             return m;
         }).toList();
-        return ApiResponse.success(out);
+        return ApiResponse.success(Map.of("content", out, "total", p.getTotalElements()));
     }
 
     @Operation(summary = "新增用户")
@@ -170,11 +181,17 @@ public class AdminUserManageController {
     //  统一操作日志查询
     // ============================================================
 
-    @Operation(summary = "统一操作日志", description = "所有管理操作流水（时间倒序）")
+    @Operation(summary = "统一操作日志", description = "所有管理操作流水（分页 + 操作人/日期筛选）")
     @GetMapping("/operation-logs")
-    public ApiResponse<List<Map<String, Object>>> operationLogs(@RequestParam(defaultValue = "200") int limit) {
+    public ApiResponse<Map<String, Object>> operationLogs(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size,
+            @RequestParam(required = false) String operator,
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate) {
         permissionService.require("logs.view");
-        return ApiResponse.success(operationLogService.list(limit));
+        AdminOperationLogService.OperationLogPage p = operationLogService.list(page, size, operator, startDate, endDate);
+        return ApiResponse.success(Map.of("content", p.content(), "total", p.total()));
     }
 
     // ============================================================

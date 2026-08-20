@@ -4,6 +4,9 @@ import com.fkw.reportengine.entity.ReportIntervention;
 import com.fkw.reportengine.repository.ReportInterventionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,13 +60,16 @@ public class ReportInterventionService {
         }
     }
 
-    /** 管理端列表：按状态过滤（null=全部），PENDING 优先、时间倒序 */
+    /** 管理端列表：按状态过滤（null=全部），PENDING 优先、时间倒序，数据库分页 */
     @Transactional(readOnly = true)
-    public List<ReportIntervention> list(String status) {
+    public Page<ReportIntervention> list(String status, int page, int size) {
+        int pageNo = Math.max(0, page);
+        int pageSize = Math.max(1, Math.min(100, size));
+        PageRequest pageable = PageRequest.of(pageNo, pageSize, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         if (status == null || status.isBlank()) {
-            return repository.findAllByOrderByCreatedAtDesc();
+            return repository.findAll(pageable);
         }
-        return repository.findByStatusOrderByCreatedAtDesc(status);
+        return repository.findByStatus(status, pageable);
     }
 
     /** 待处理数量（管理端角标） */

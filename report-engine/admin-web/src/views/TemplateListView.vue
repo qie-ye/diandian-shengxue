@@ -41,11 +41,17 @@ const MODULES: Record<string, { label: string; icon: string; desc: string }> = {
 const templates = ref<TemplateItem[]>([])
 const loading = ref(false)
 const activeModule = ref('VOLUNTEER')
+// 分页状态（当前模块内分页，用后端 Pageable + total）
+const page = ref(1)
+const size = ref(50)
+const total = ref(0)
+let reqSeq = 0
 
 const moduleList = computed(() => Object.entries(MODULES).map(([code, m]) => ({
   code,
   ...m,
-  count: templates.value.filter((t) => t.category === code).length,
+  // 当前激活模块显示后端真实总数，其余模块显示前端已加载子集计数
+  count: code === activeModule.value ? total.value : templates.value.filter((t) => t.category === code).length,
 })))
 
 const currentTemplates = computed(() =>
@@ -55,18 +61,43 @@ const currentTemplates = computed(() =>
 async function load(force = false) {
   if (!force && listCache.templateValid) {
     templates.value = listCache.templateList!.data
+    // 缓存命中：total 用当前模块缓存条数近似（强制刷新后用后端 totalElements 校准）
+    total.value = templates.value.filter((t) => t.category === activeModule.value).length
     return
   }
+  const seq = ++reqSeq
   loading.value = true
   try {
-    const res = await apiFetch<any>('/api/admin/template/list?size=100')
+    const q = new URLSearchParams()
+    q.set('page', String(page.value - 1))
+    q.set('size', String(size.value))
+    q.set('category', activeModule.value)
+    const res = await apiFetch<any>(`/api/admin/template/list?${q.toString()}`)
+    if (seq !== reqSeq) return
     templates.value = res?.content || []
+    // 后端返回 Spring Page 结构：totalElements 是真实总数
+    total.value = res?.totalElements ?? templates.value.length
     listCache.setTemplateList(templates.value)
   } catch (e: any) {
+    if (seq !== reqSeq) return
     ElMessage.error(e?.message || '加载模板列表失败')
   } finally {
-    loading.value = false
+    if (seq === reqSeq) loading.value = false
   }
+}
+
+function switchModule(code: string) {
+  activeModule.value = code
+  page.value = 1 // 切换模块回第一页
+  load(true)
+}
+
+function handlePageChange() {
+  load(true)
+}
+function handleSizeChange() {
+  page.value = 1 // size 变化回第一页
+  load(true)
 }
 
 function statusTag(s: number): { label: string; type: 'success' | 'warning' | 'info' | 'danger' } {
@@ -227,7 +258,7 @@ onMounted(load)
         :key="m.code"
         class="module-card"
         :class="{ active: m.code === activeModule }"
-        @click="activeModule = m.code"
+        @click="switchModule(m.code)"
       >
         <div class="m-icon"><el-icon :size="22"><component :is="m.icon" /></el-icon></div>
         <div class="m-body">
@@ -276,6 +307,17 @@ onMounted(load)
         </div>
       </div>
       <el-empty v-else-if="!loading" description="该模块暂无模板" />
+      <div v-if="total > size" class="pager-bar">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="size"
+          :total="total"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="handlePageChange"
+          @size-change="handleSizeChange"
+        />
+      </div>
     </div>
 
     <!-- 复制为报告弹窗 -->
@@ -399,6 +441,11 @@ onMounted(load)
   border: 1px solid #e5e7eb;
   border-radius: 10px;
   padding: 16px;
+}
+.pager-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
 }
 .list-header {
   display: flex;
