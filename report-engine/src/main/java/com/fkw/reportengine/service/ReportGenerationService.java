@@ -1295,6 +1295,9 @@ public class ReportGenerationService {
 
                 // 解析AI JSON → 注入为结构化Map（FreeMarker可访问子字段）
                 Map<String, Object> aiData = parseAiJson(validated);
+                // 深层解析：将 aiData 中嵌套的 JSON 字符串值（如 reportData）递归解析为 Map
+                // 避免模板使用 ?eval 解析（SAFER_RESOLVER 禁用 ?eval）
+                deepParseJsonStrings(aiData);
                 ctx.dataContext.put("ai", aiData);
 
                 // 展示前自查：重试后仍缺失/降级的板块 → 记日志（模板按 fallback 显示占位，不阻断完整报告）
@@ -1352,6 +1355,36 @@ public class ReportGenerationService {
         } catch (Exception e) {
             log.warn("[ReportGenerationService] AI JSON parse failed, using raw string: {}", e.getMessage());
             return Map.of("raw", json);
+        }
+    }
+
+    /**
+     * 深层解析：将 Map 中值为 JSON 字符串的字段递归解析为 Map/List。
+     * 避免模板使用 ?eval 解析（SAFER_RESOLVER 禁用 ?eval 内置函数）。
+     */
+    @SuppressWarnings("unchecked")
+    private void deepParseJsonStrings(Map<String, Object> map) {
+        if (map == null) return;
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            if (entry.getValue() instanceof String strVal) {
+                String trimmed = strVal.trim();
+                if ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+                    (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+                    try {
+                        Object parsed = objectMapper.readValue(trimmed, Object.class);
+                        if (parsed instanceof Map) {
+                            Map<String, Object> nestedMap = (Map<String, Object>) parsed;
+                            deepParseJsonStrings(nestedMap); // 递归解析嵌套 JSON
+                            entry.setValue(nestedMap);
+                        } else {
+                            entry.setValue(parsed);
+                        }
+                    } catch (Exception e) {
+                        // 不是 JSON 或解析失败，保持原值
+                        log.debug("[ReportGenerationService] deepParseJsonStrings: 非JSON字符串, key={}", entry.getKey());
+                    }
+                }
+            }
         }
     }
 
