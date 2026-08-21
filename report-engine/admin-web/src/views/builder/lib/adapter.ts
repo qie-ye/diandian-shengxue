@@ -36,11 +36,46 @@ export function nanoid12(): string {
   return s
 }
 
+/** 画布占位子节点样式（API §3.1 拍板 #10：block+缩略渲染；纯空 div 高度为 0 不可见） */
+const PLACEHOLDER_STYLE: Record<string, string> = {
+  minHeight: '28px',
+  margin: '2px 0',
+  padding: '6px 10px',
+  border: '1px dashed rgba(102,102,102,0.45)',
+  borderRadius: '4px',
+  color: '#909399',
+  fontSize: '12px',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+}
+
+/**
+ * 画布占位子节点：虚线框 + 组件名。
+ * 不可选/不可拖/不可复制（点击穿透到父节点）；带 data-atb-ph 标记，
+ * 保存与预览走 data-atb-code 过滤（gjsToTree/gjsNodeToTree），不会进入树 JSON。
+ */
+function placeholderNode(label: string): Record<string, unknown> {
+  return {
+    tagName: 'div',
+    attributes: { 'data-atb-ph': '1' },
+    style: PLACEHOLDER_STYLE,
+    content: label,
+    editable: false,
+    selectable: false,
+    draggable: false,
+    droppable: false,
+    removable: false,
+    copyable: false,
+  }
+}
+
 /**
  * 树节点 → GrapesJS component 定义。
  * @param node ATB 节点（page 根时取其 children）
+ * @param names componentCode → 中文名映射（占位标签用；缺省回退 componentCode）
  */
-export function treeToGjsNode(node: AtbNode): Record<string, unknown> {
+export function treeToGjsNode(node: AtbNode, names?: Record<string, string>): Record<string, unknown> {
   const attrs: Record<string, string> = {
     'data-atb-id': node.id || nanoid12(),
     'data-atb-code': node.componentCode,
@@ -50,14 +85,17 @@ export function treeToGjsNode(node: AtbNode): Record<string, unknown> {
   if (node.style && Object.keys(node.style).length > 0) attrs['data-atb-style'] = JSON.stringify(node.style)
   const gjs: Record<string, unknown> = { tagName: 'div', attributes: attrs }
   if (node.children && node.children.length > 0) {
-    gjs.components = node.children.map((c) => treeToGjsNode(c))
+    gjs.components = node.children.map((c) => treeToGjsNode(c, names))
+  } else {
+    // 无子节点时挂占位子节点，保证拖入/载入的组件在画布上可见可点（拖入与载入同一路径，行为一致）
+    gjs.components = [placeholderNode(names?.[node.componentCode] || node.componentCode)]
   }
   return gjs
 }
 
 /** 顶层 ATB 节点数组 → GrapesJS components */
-export function treeToGjs(root: AtbNode): Record<string, unknown>[] {
-  return (root.children || []).map((c) => treeToGjsNode(c))
+export function treeToGjs(root: AtbNode, names?: Record<string, string>): Record<string, unknown>[] {
+  return (root.children || []).map((c) => treeToGjsNode(c, names))
 }
 
 /** 从 GrapesJS 顶层 DOM 元素还原 ATB 节点 */
@@ -127,7 +165,7 @@ export function contractToBlocks(groups: { category: string; name: string; compo
         id: `atb-${c.componentCode}`,
         label: c.name,
         category: g.name,
-        content: treeToGjsNode(node),
+        content: treeToGjsNode(node, { [c.componentCode]: c.name }),
         select: true,
         activate: true,
       })

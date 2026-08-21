@@ -2,28 +2,27 @@
 /**
  * 模板编排编辑器（P1A 基座 + P1B 面板/保存）— GrapesJS 画布 + 契约驱动组件栏 + Schema 属性面板 + 409 冲突弹窗。
  *
- * P1A：路由视图 + 画布（GrapesJS Adapter）+ 组件栏（3.1 契约）+ 新建向导 + draft 打开。
+ * P1A：路由视图 + 画布（GrapesJS Adapter）+ 组件栏（3.1 契约 → GrapesJS block 拖拽）+ 新建向导 + draft 打开。
  * P1B：右侧 RightPanel（propsSchema 属性 + dataSource 三态绑定 + styleSchema 槽位）+ 保存 409 冲突弹窗 + 软错误列表。
  * P1C：预览/发布/回滚。
  */
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import grapesCSS from '@/vendor/grapes.min.css?url'
 import grapesJS from '@/vendor/grapes.min.js?url'
-import blocksBasicJS from '@/vendor/grapesjs-blocks-basic.min.js?url'
 import {
   fetchComponents, fetchAgents, getDraft, getTemplate, saveTemplate,
   type ComponentGroup, type ComponentContract,
 } from '@/api/builder'
-import { contractToBlocks, treeToGjs, gjsToTree, parseTree, nanoid12, type AtbNode } from './lib/adapter'
+import { contractToBlocks, treeToGjs, gjsToTree, parseTree, nanoid12 } from './lib/adapter'
 import RightPanel from './components/RightPanel.vue'
 import PreviewDialog from './components/PreviewDialog.vue'
 import PublishDialog from './components/PublishDialog.vue'
 import VersionDialog from './components/VersionDialog.vue'
 
 declare global {
-  interface Window { grapesjs: any; grapesjsBlocksBasic: any }
+  interface Window { grapesjs: any }
 }
 
 const route = useRoute()
@@ -66,6 +65,13 @@ const contractIndex = computed<Record<string, ComponentContract>>(() => {
   return idx
 })
 
+/** componentCode → 中文名（画布占位标签用，来自契约接口） */
+const nameIndex = computed<Record<string, string>>(() => {
+  const idx: Record<string, string> = {}
+  for (const g of groups.value) for (const c of g.components) idx[c.componentCode] = c.name
+  return idx
+})
+
 function findContract(code: string): ComponentContract | null {
   return contractIndex.value[code] || null
 }
@@ -83,6 +89,51 @@ function onSelect(component: any) {
   selectedContract.value = code ? findContract(code) : null
 }
 
+// ========== 节点 id 唯一性与占位清理（component:add 兜底） ==========
+
+/** 递归收集树上全部 data-atb-id（排除 exclude 自身） */
+function collectIds(comp: any, exclude: any, acc: Set<string>): Set<string> {
+  if (!comp) return acc
+  if (comp !== exclude) {
+    const attrs = comp.get?.('attributes') || {}
+    if (attrs['data-atb-id']) acc.add(attrs['data-atb-id'])
+  }
+  comp.components?.()?.each?.((child: any) => collectIds(child, exclude, acc))
+  return acc
+}
+
+/**
+ * 保证 ATB 节点 data-atb-id 全局唯一（Schema §8.2 硬校验，撞 id 会被服务端 11007 拒存）。
+ * block content 静态复用 / 复制粘贴都会携带重复 id，此处在 component:add 时碰撞检测兜底重发；
+ * loadDraft 载入的唯一 id 不受影响（无碰撞不重发）。
+ */
+function ensureUniqueId(component: any) {
+  if (!component || !editor) return
+  const attrs = component.get('attributes') || {}
+  if (!attrs['data-atb-code']) return
+  const existing = collectIds(editor.getWrapper(), component, new Set())
+  if (!attrs['data-atb-id'] || existing.has(attrs['data-atb-id'])) {
+    component.addAttributes({ 'data-atb-id': nanoid12() })
+  }
+}
+
+/** 容器内出现真实子组件后移除占位子节点（避免占位长期残留画布；占位不进树 JSON） */
+function cleanupPlaceholders(component: any) {
+  const parent = component?.parent?.()
+  if (!parent) return
+  const parentAttrs = parent.get('attributes') || {}
+  if (!parentAttrs['data-atb-code']) return
+  const comps = parent.components()
+  const hasReal = comps.filter((c: any) => (c.get('attributes') || {})['data-atb-code']).length > 0
+  if (!hasReal) return
+  // 先收集再统一删除：each 遍历中直接 remove 会使集合缩短、下一次迭代越界
+  const phs: any[] = []
+  comps.each((c: any) => {
+    if ((c.get('attributes') || {})['data-atb-ph']) phs.push(c)
+  })
+  phs.forEach((c: any) => c.remove())
+}
+
 // ========== GrapesJS 加载与初始化 ==========
 
 function loadScript(src: string): Promise<void> {
@@ -98,7 +149,6 @@ function loadScript(src: string): Promise<void> {
 async function initEditor() {
   try {
     await loadScript(grapesJS)
-    await loadScript(blocksBasicJS)
   } catch (e: any) {
     errorMsg.value = e.message || 'GrapesJS 加载失败'
     loading.value = false
@@ -110,9 +160,12 @@ async function initEditor() {
     height: '100%',
     storageManager: false,
     avoidInlineStyle: false,
-    blockManager: { appendTo: '#atb-blocks-host', blocks: contractToBlocks(groups.value) },
+    // 组件栏：GrapesJS 原生 block 面板挂到左侧 #atb-blocks-host（拖拽源；blocks 在 init 后注册）
+    blockManager: { appendTo: '#atb-blocks-host', blocks: [] },
     styleManager: false,
     panels: { defaults: [] },
+    // 画布宽度对齐移动端报告产物宽度（树根 page.props.width=750），编辑即所见移动端比例
+    deviceManager: { devices: [{ name: '手机报告', width: '750px' }] },
     canvas: {
       styles: [grapesCSS],
       scripts: [],
@@ -121,6 +174,12 @@ async function initEditor() {
     // 组件模型：ATB 节点用 div + data-atb-* 属性
     domComponents: { defaultType: 'default' },
   })
+
+  // 注册组件 blocks：init 后 BlockManager.add（与旧编辑器同款已验证模式；分组顺序=契约返回顺序 layout→basic→business→agent）
+  const bm = editor.BlockManager
+  for (const b of contractToBlocks(groups.value) as any[]) {
+    bm.add(b.id, { label: b.label, category: b.category, content: b.content, select: true, activate: true })
+  }
 
   // 加载已保存草稿：必须等 GrapesJS 画布 iframe 就绪（load 事件）——过早 setComponents 会被画布重建静默丢弃
   editor.on('load', async () => {
@@ -131,9 +190,10 @@ async function initEditor() {
     }
   })
   editor.on('component:update', () => markDirty())
-  editor.on('component:add', () => markDirty())
+  editor.on('component:add', (c: any) => { ensureUniqueId(c); cleanupPlaceholders(c); markDirty() })
   editor.on('component:remove', () => markDirty())
   editor.on('component:selected', (c: any) => onSelect(c))
+  editor.on('component:deselected', () => onSelect(null))
   editor.on('component:styleUpdate', () => markDirty())
 }
 
@@ -144,7 +204,7 @@ async function loadDraft() {
     currentRevision.value = draft.revision
     currentVersion.value = draft.baseVersion
     const root = parseTree(draft.content)
-    editor.setComponents(treeToGjs(root))
+    editor.setComponents(treeToGjs(root, nameIndex.value))
   } catch {
     // 模板不存在或未保存草稿：留空画布（新建场景）
   }
@@ -152,31 +212,6 @@ async function loadDraft() {
 
 function markDirty() {
   lastSave.value = ''
-}
-
-// ========== 组件栏交互：点击加入画布 ==========
-
-function addComponent(contract: any) {
-  const node: AtbNode = {
-    id: nanoid12(),
-    componentCode: contract.componentCode,
-    props: contract.defaultProps ? { ...contract.defaultProps } : {},
-  }
-  // 插入到选中容器（若选中了带 data-atb-code 的容器组件），否则 append 到画布根
-  const selected = editor.getSelected()
-  const target = selected && selected.get('attributes')?.['data-atb-code'] ? selected : editor.getWrapper()
-  target.append({ tagName: 'div', attributes: buildAttrs(node) })
-}
-
-function buildAttrs(node: AtbNode): Record<string, string> {
-  const attrs: Record<string, string> = {
-    'data-atb-id': node.id,
-    'data-atb-code': node.componentCode,
-  }
-  if (node.props && Object.keys(node.props).length > 0) attrs['data-atb-props'] = JSON.stringify(node.props)
-  if (node.dataSource) attrs['data-atb-ds'] = JSON.stringify(node.dataSource)
-  if (node.style && Object.keys(node.style).length > 0) attrs['data-atb-style'] = JSON.stringify(node.style)
-  return attrs
 }
 
 // ========== 保存（P1A 最小闭环：调 #2，revision=0 或当前草稿 revision） ==========
@@ -238,10 +273,19 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+onBeforeUnmount(() => {
+  // 销毁编辑器实例（含画布 iframe），避免路由切换后实例/监听残留
+  editor?.destroy?.()
+  editor = null
+})
 </script>
 
 <template>
   <div class="atb-editor">
+    <!-- GrapesJS 编辑器 UI 样式必须加载到主文档（canvas.styles 只注入画布 iframe），否则画布/面板塌陷 -->
+    <link rel="stylesheet" :href="grapesCSS" />
+
     <!-- 顶部操作栏 -->
     <div class="atb-toolbar">
       <el-breadcrumb separator="/">
@@ -259,20 +303,9 @@ onMounted(async () => {
     </div>
 
     <div class="atb-editor__body">
-      <!-- 左侧组件栏（3.1 契约驱动，分组渲染） -->
+      <!-- 左侧组件栏：GrapesJS 原生 block 面板挂载点（拖拽源，blocks 由契约接口动态注册） -->
       <aside class="atb-sidebar">
-        <template v-for="g in groups" :key="g.category">
-          <div class="atb-sidebar__group">{{ g.name }}</div>
-          <div
-            v-for="c in g.components"
-            :key="c.componentCode"
-            class="atb-sidebar__block"
-            @click="addComponent(c)"
-          >
-            <div class="atb-sidebar__block-name">{{ c.name }}</div>
-            <div class="atb-sidebar__block-desc">{{ c.description }}</div>
-          </div>
-        </template>
+        <div id="atb-blocks-host" />
       </aside>
 
       <!-- 中间画布 -->
@@ -354,45 +387,18 @@ onMounted(async () => {
   width: 240px;
   overflow-y: auto;
   border-right: 1px solid var(--el-border-color-light);
-  padding: 8px;
   flex-shrink: 0;
-}
-.atb-sidebar__group {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin: 10px 4px 6px;
-}
-.atb-sidebar__block {
-  border: 1px solid var(--el-border-color);
-  border-radius: 8px;
-  padding: 8px 10px;
-  margin-bottom: 6px;
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-.atb-sidebar__block:hover {
-  border-color: var(--el-color-primary);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-}
-.atb-sidebar__block-name {
-  font-size: 13px;
-  font-weight: 500;
-}
-.atb-sidebar__block-desc {
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .atb-canvas {
   flex: 1;
   min-width: 0;
   position: relative;
+  display: flex;
+  flex-direction: column;
 }
 .atb-canvas__host {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
 }
 .atb-canvas__loading,
 .atb-canvas__error {
