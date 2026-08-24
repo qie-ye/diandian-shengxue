@@ -856,7 +856,8 @@ public class ReportGenerationService {
         if (status != null) {
             String html = status.getHtmlPreview();
             if (html != null && !html.isEmpty()) {
-                return html;
+                // 幂等补注入页脚防遮挡样式：旧报告（修复前生成）也能保证免责声明不被底部操作栏遮挡
+                return injectFooterClearance(html);
             }
             // Redis 中有任务但 HTML 未生成：生成中明确提示，避免 web-view 加载裸 404
             String st = status.getStatus();
@@ -868,7 +869,7 @@ public class ReportGenerationService {
         // Redis 未命中/HTML 缺失 → 从数据库恢复已落库的 HTML（Redis 7天过期后兜底）
         String recovered = recoverHtmlFromDb(taskId);
         if (recovered != null) {
-            return recovered;
+            return injectFooterClearance(recovered);
         }
         throw new ApiException(ErrorCode.REPORT_EXPIRED.getCode(),
             "报告已过期或不存在: " + taskId);
@@ -1746,6 +1747,44 @@ public class ReportGenerationService {
     }
 
     /**
+     * 页脚免责声明防遮挡样式（注入渲染后 HTML）。
+     * 宿主页（小程序 web-view / 报告详情页）底部常驻固定操作栏（下载PDF/转发邮箱），
+     * 报告末尾的免责声明（footer-note）会被其遮挡，仅露出上半部分甚至完全不可见。
+     * 此处为 body 预留底部空间，滚动到底时免责声明可完整露出。
+     * 安全：仅 @media screen 生效；openhtmltopdf 以 print 媒介渲染，@media screen 整块跳过，
+     *       PDF 输出零影响（与 V23 移动端适配层同一策略）。
+     */
+    private static final String FOOTER_CLEARANCE_CSS =
+        "<style>\n"
+        + "/* 报告页脚防遮挡：为宿主页底部固定操作栏（下载PDF/转发邮箱）预留空间，免责声明完整可见 */\n"
+        + "@media screen {\n"
+        + "  body { padding-bottom: 128px; }\n"
+        + "}\n"
+        + "</style>\n";
+
+    /** 注入标记（幂等判断用）：已注入过的 HTML 不再重复注入 */
+    private static final String FOOTER_CLEARANCE_MARKER = "报告页脚防遮挡";
+
+    /** 渲染后注入页脚防遮挡样式（无 </head> 时降级到 </body> 前 / 文档末尾）；幂等：已注入则跳过 */
+    private String injectFooterClearance(String html) {
+        if (html == null || html.isEmpty()) {
+            return html;
+        }
+        if (html.contains(FOOTER_CLEARANCE_MARKER)) {
+            return html;
+        }
+        int headEnd = html.indexOf("</head>");
+        if (headEnd >= 0) {
+            return html.substring(0, headEnd) + FOOTER_CLEARANCE_CSS + html.substring(headEnd);
+        }
+        int bodyEnd = html.indexOf("</body>");
+        if (bodyEnd >= 0) {
+            return html.substring(0, bodyEnd) + FOOTER_CLEARANCE_CSS + html.substring(bodyEnd);
+        }
+        return html + FOOTER_CLEARANCE_CSS;
+    }
+
+    /**
      * FreeMarker渲染HTML
      */
     private String renderHtml(ReportTemplate template, Map<String, Object> dataContext) {
@@ -1753,8 +1792,9 @@ public class ReportGenerationService {
             return "";
         }
         try {
-            return templateRenderer.render(
+            String rendered = templateRenderer.render(
                 template.getTemplateCode(), template.getHtmlContent(), dataContext);
+            return injectFooterClearance(rendered);
         } catch (Exception e) {
             log.warn("[ReportGenerationService] FreeMarker渲染失败: {}", e.getMessage());
             if (e.getCause() != null) {

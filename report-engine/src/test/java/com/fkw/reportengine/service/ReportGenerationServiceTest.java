@@ -273,6 +273,56 @@ class ReportGenerationServiceTest {
         assertNotEquals(genKeys.get(0), genKeys.get(1), "换报告名再生成应命中不同幂等key");
     }
 
+    // ========== 页脚免责声明防遮挡（renderHtml 注入 @media screen 底部预留） ==========
+
+    @Test
+    @DisplayName("injectFooterClearance: 有 </head> 时在 </head> 前注入防遮挡样式")
+    void injectFooterClearance_HeadPresent_InsertsBeforeHead() throws Exception {
+        String html = "<html><head><style>.x{}</style></head><body>报告正文</body></html>";
+        String result = invokeInjectFooterClearance(html);
+        assertTrue(result.contains("@media screen"), "应注入 @media screen 媒体查询");
+        assertTrue(result.contains("padding-bottom: 128px"), "应为 body 预留 128px 底部空间");
+        assertTrue(result.indexOf("@media screen") < result.indexOf("</head>"),
+                "样式应注入到 </head> 之前（保证优先级高于模板自带样式）");
+        assertTrue(result.endsWith("</html>"), "不应破坏文档结构");
+    }
+
+    @Test
+    @DisplayName("injectFooterClearance: 无 </head> 时降级到 </body> 前注入")
+    void injectFooterClearance_NoHead_InsertsBeforeBody() throws Exception {
+        String html = "<html><body>报告正文</body></html>";
+        String result = invokeInjectFooterClearance(html);
+        assertTrue(result.contains("@media screen"));
+        assertTrue(result.indexOf("@media screen") < result.indexOf("</body>"));
+    }
+
+    @Test
+    @DisplayName("injectFooterClearance: 空串/无标记时不重复注入且原样返回")
+    void injectFooterClearance_EmptyOrNoAnchor_ReturnsAsIs() throws Exception {
+        assertEquals("", invokeInjectFooterClearance(""));
+        String plain = "报告正文";
+        assertEquals(plain + "<style>\n"
+                + "/* 报告页脚防遮挡：为宿主页底部固定操作栏（下载PDF/转发邮箱）预留空间，免责声明完整可见 */\n"
+                + "@media screen {\n"
+                + "  body { padding-bottom: 128px; }\n"
+                + "}\n"
+                + "</style>\n", invokeInjectFooterClearance(plain));
+    }
+
+    @Test
+    @DisplayName("injectFooterClearance: 已注入过（幂等标记命中）时原样返回，不重复注入")
+    void injectFooterClearance_AlreadyInjected_ReturnsAsIs() throws Exception {
+        String html = "<html><head>/* 报告页脚防遮挡 */</head><body>报告正文</body></html>";
+        assertEquals(html, invokeInjectFooterClearance(html));
+    }
+
+    private String invokeInjectFooterClearance(String html) throws Exception {
+        java.lang.reflect.Method m =
+                ReportGenerationService.class.getDeclaredMethod("injectFooterClearance", String.class);
+        m.setAccessible(true);
+        return (String) m.invoke(reportGenerationService, html);
+    }
+
     // ========== Helpers ==========
 
     private ReportUserController.GenerateRequest createRequest() {
