@@ -1,9 +1,9 @@
--- V57: Phase 2-A 志愿分析组件种子批 2（5 个）— 结构族 2 + 业务卡族 3
+-- V58: Phase 2-A 志愿分析组件种子批 2（5 个）— 结构族 2 + 业务卡族 3
 -- 来源: 2026-08-21 批 1 计划（对齐老编辑器 e1_header/e1_footer/卡5/卡8/卡9）
 -- 结构族走 context 绑定（student/province 等），业务卡族为 agent/array 结构化展示 freemarker 片段
 -- 生成: tasks/智能体模板编排平台-V55-执行种子批2.py（payload 由 json.dumps 生成，避免多层引号转义错误）
--- 序号 V57：V55/V56 已被 D1 修复占用（commit 513acf5/d9a1df3），批 1 改走 V57
--- 回滚: V57_rollback.sql
+-- 序号 V58：V55/V56 被 D1 修复占用，V57 被 D1 nested scores 占用（另一会话），批 1 改走 V58
+-- 回滚: V58_rollback.sql
 
 INSERT IGNORE INTO t_atb_component_definition
   (component_code, name, category, container, renderer_key, status, version, payload, published_at, created_by, created_at, updated_by, updated_at)
