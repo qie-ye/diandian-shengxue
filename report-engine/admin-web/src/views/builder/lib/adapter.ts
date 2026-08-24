@@ -23,9 +23,11 @@ export function parseTree(json: string): AtbNode {
   return root as AtbNode
 }
 
-/** 节点 → 树 JSON 字符串（page 根包装） */
-export function treeToJson(nodes: AtbNode[]): string {
-  return JSON.stringify({ type: 'page', props: { width: 750 }, children: nodes })
+/** 节点 → 树 JSON 字符串（page 根包装；themeId 可选，页面级主题 Schema §七） */
+export function treeToJson(nodes: AtbNode[], themeId?: string): string {
+  const props: Record<string, unknown> = { width: 750 }
+  if (themeId) props.themeId = themeId
+  return JSON.stringify({ type: 'page', props, children: nodes })
 }
 
 /** nanoid12（画布新节点 id） */
@@ -140,15 +142,15 @@ export function gjsNodeToTree(el: Element): AtbNode {
 }
 
 /** 从 GrapesJS editor 提取树 JSON */
-export function gjsToTree(editor: any): string {
+export function gjsToTree(editor: any, themeId?: string): string {
   // 用 wrapper 的 DOM 元素（editor.getWrapper().getEl()）——它位于画布 iframe 内且含全部顶层组件；
   // 不要用 getCanvas().getBody()（多 iframe 场景可能取到无组件的 frame，导致保存空树）
   const wrapperEl: Element | null = editor?.getWrapper?.().getEl?.() || null
-  if (!wrapperEl) return treeToJson([])
+  if (!wrapperEl) return treeToJson([], themeId)
   const rootEls = Array.from(wrapperEl.children)
     .filter((el) => el.getAttribute('data-atb-code'))
     .map((el) => gjsNodeToTree(el))
-  return treeToJson(rootEls)
+  return treeToJson(rootEls, themeId)
 }
 
 // ========== 组件栏 block 缩略图（纯视觉提示，非契约数据；未命中 componentCode 时回退分类通用图） ==========

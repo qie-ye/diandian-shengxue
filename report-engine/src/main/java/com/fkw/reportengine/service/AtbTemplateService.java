@@ -69,6 +69,7 @@ public class AtbTemplateService {
     private final ComponentTreeValidator treeValidator;
     private final AgentConfigDeriver agentConfigDeriver = new AgentConfigDeriver();
     private final ComponentRefDeriver componentRefDeriver = new ComponentRefDeriver();
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     /** 冒烟工厂（preview/门禁 mock 注入；字段注入避免构造器签名破坏） */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -184,6 +185,12 @@ public class AtbTemplateService {
             throw new ApiException(ErrorCode.BUILDER_TEMPLATE_NOT_FOUND, "模板不存在: " + templateCode);
         }
         return treeValidator.validate(content);
+    }
+
+    /** 页面级主题列表（t_report_theme 启用主题；编辑器主题下拉数据源，Schema §七） */
+    public List<Map<String, Object>> listThemes() {
+        return jdbcTemplate.queryForList(
+                "SELECT id, theme_code AS code, theme_name AS name FROM t_report_theme WHERE is_active = 1 ORDER BY id");
     }
 
     // ============================================================

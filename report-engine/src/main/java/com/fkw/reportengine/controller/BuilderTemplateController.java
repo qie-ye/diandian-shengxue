@@ -106,6 +106,17 @@ public class BuilderTemplateController {
     }
 
     // ============================================================
+    //  页面级主题（Schema 规范 §七：树根 page.themeId 关联 t_report_theme）
+    // ============================================================
+
+    @Operation(summary = "页面主题列表", description = "t_report_theme 启用主题（id/code/name），编辑器主题下拉数据源")
+    @GetMapping("/themes")
+    public ApiResponse<List<Map<String, Object>>> themes() {
+        permissionService.require("builder.view");
+        return ApiResponse.success(templateService.listThemes());
+    }
+
+    // ============================================================
     //  #3 预览
     // ============================================================
 

@@ -5,6 +5,18 @@ import { apiFetch } from '@/api/http'
  * 组件栏/Agent 发现/模板生命周期全走 /api/admin/builder/**。
  */
 
+// ========== 页面级主题（Schema §七：树根 page.themeId 关联 t_report_theme） ==========
+
+export interface AtbTheme {
+  id: number
+  code: string
+  name: string
+}
+
+export async function fetchThemes(): Promise<AtbTheme[]> {
+  return apiFetch<AtbTheme[]>('/api/admin/builder/themes')
+}
+
 // ========== 组件栏契约（#1） ==========
 
 /** 组件栏分组 */

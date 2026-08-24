@@ -10,6 +10,7 @@ const props = defineProps<{
   open: boolean
   editor: any
   templateCode: string
+  themeId?: string
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -27,8 +28,8 @@ watch(
     errorMsg.value = ''
     result.value = null
     try {
-      // 无状态预览：当前画布树直传 content（无需先保存）
-      const tree = props.editor ? gjsToTree(props.editor) : undefined
+      // 无状态预览：当前画布树直传 content（无需先保存）；themeId 决定页面级主题
+      const tree = props.editor ? gjsToTree(props.editor, props.themeId || undefined) : undefined
       const r = await previewTemplate({
         content: tree,
         templateCode: tree ? undefined : props.templateCode,

@@ -12,8 +12,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import grapesCSS from '@/vendor/grapes.min.css?url'
 import grapesJS from '@/vendor/grapes.min.js?url'
 import {
-  fetchComponents, fetchAgents, getDraft, getTemplate, saveTemplate,
-  type ComponentGroup, type ComponentContract,
+  fetchComponents, fetchAgents, fetchThemes, getDraft, getTemplate, saveTemplate,
+  type ComponentGroup, type ComponentContract, type AtbTheme,
 } from '@/api/builder'
 import { contractToBlocks, treeToGjs, gjsToTree, parseTree, nanoid12 } from './lib/adapter'
 import RightPanel from './components/RightPanel.vue'
@@ -31,6 +31,8 @@ const templateName = ref(String(route.query.name || templateCode))
 
 const groups = ref<ComponentGroup[]>([])
 const agents = ref<any[]>([])
+const themes = ref<AtbTheme[]>([])
+const themeId = ref('')
 const loading = ref(true)
 const errorMsg = ref('')
 const saving = ref(false)
@@ -213,6 +215,7 @@ async function loadDraft() {
     currentRevision.value = draft.revision
     currentVersion.value = draft.baseVersion
     const root = parseTree(draft.content)
+    themeId.value = root?.props?.themeId ? String(root.props.themeId) : ''
     editor.setComponents(treeToGjs(root, nameIndex.value, containerCodes.value))
   } catch {
     // 模板不存在或未保存草稿：留空画布（新建场景）
@@ -231,7 +234,7 @@ async function save() {
   if (!templateCode || !editor) return
   saving.value = true
   try {
-    const tree = gjsToTree(editor)
+    const tree = gjsToTree(editor, themeId.value || undefined)
     const result = await saveTemplate({ templateCode, content: tree, revision: currentRevision.value })
     currentRevision.value = result.revision
     lastSave.value = `已保存 ${result.baseVersion} 草稿（rev ${result.revision}）`
@@ -272,9 +275,10 @@ async function save() {
 
 onMounted(async () => {
   try {
-    const [compRes, agentRes] = await Promise.all([fetchComponents(), fetchAgents()])
+    const [compRes, agentRes, themeRes] = await Promise.all([fetchComponents(), fetchAgents(), fetchThemes()])
     groups.value = compRes.groups
     agents.value = agentRes.agents
+    themes.value = themeRes
     await nextTick()
     await initEditor()
   } catch (e: any) {
@@ -304,6 +308,9 @@ onBeforeUnmount(() => {
       <div class="atb-toolbar__right">
         <span v-if="lastSave" class="atb-toolbar__status">{{ lastSave }}</span>
         <el-tag v-if="currentVersion" size="small" type="info">当前 {{ currentVersion }}</el-tag>
+        <el-select v-model="themeId" placeholder="页面主题" clearable size="small" style="width: 128px">
+          <el-option v-for="t in themes" :key="t.id" :label="t.name" :value="String(t.id)" />
+        </el-select>
         <el-button @click="versionOpen = true">版本</el-button>
         <el-button @click="previewOpen = true">预览</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
@@ -352,6 +359,7 @@ onBeforeUnmount(() => {
       :open="previewOpen"
       :editor="editor"
       :template-code="templateCode"
+      :theme-id="themeId"
       @close="previewOpen = false"
     />
     <PublishDialog
