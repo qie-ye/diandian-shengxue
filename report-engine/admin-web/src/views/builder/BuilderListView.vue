@@ -1,12 +1,12 @@
 <script setup lang="ts">
 /**
- * 模板编排列表页（P1A）— 列表 + 新建向导 + 打开编辑器。
- * 数据源：/api/admin/builder/templates/list（#7）；新建：#6。
+ * 模板编排列表页（P1A）— 列表 + 新建向导 + 打开编辑器 + 复制/删除入口。
+ * 数据源：/api/admin/builder/templates/list（#7）；新建：#6；复制：#copy；删除：DELETE #8。
  */
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { listTemplates, createTemplate, type AtbTemplate } from '@/api/builder'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { listTemplates, createTemplate, copyTemplate, deleteTemplate, type AtbTemplate } from '@/api/builder'
 
 const router = useRouter()
 const rows = ref<AtbTemplate[]>([])
@@ -20,6 +20,10 @@ const status = ref<number | undefined>()
 const showCreate = ref(false)
 const createForm = ref({ templateCode: '', templateName: '', category: 'EVALUATION' })
 const creating = ref(false)
+
+const showCopy = ref(false)
+const copyForm = ref({ sourceCode: '', newCode: '', newName: '' })
+const copying = ref(false)
 
 const CATEGORIES = [
   { value: 'VOLUNTEER', label: '志愿分析' },
@@ -65,6 +69,54 @@ function open(code: string, name: string) {
   router.push({ path: `/builder/${code}`, query: { name } })
 }
 
+function openCopy(row: AtbTemplate) {
+  copyForm.value = { sourceCode: row.templateCode, newCode: '', newName: `${row.templateName}-副本` }
+  showCopy.value = true
+}
+
+async function doCopy() {
+  if (!copyForm.value.newCode || !copyForm.value.newName) {
+    ElMessage.warning('请填写新模板编码与名称')
+    return
+  }
+  copying.value = true
+  try {
+    const res = await copyTemplate(copyForm.value.sourceCode, {
+      newCode: copyForm.value.newCode,
+      newName: copyForm.value.newName,
+    })
+    showCopy.value = false
+    ElMessage.success(`已复制为新模板：${res.templateCode}`)
+    // 复制即打开：直接进入新模板编辑器
+    router.push({ path: `/builder/${res.templateCode}`, query: { name: res.templateName } })
+  } catch (e: any) {
+    ElMessage.error(e?.message || '复制失败')
+  } finally {
+    copying.value = false
+  }
+}
+
+async function doDelete(row: AtbTemplate) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除模板「${row.templateName}」（${row.templateCode}）？\n将级联清理草稿/版本/引用/改动日志，删除后不可恢复。`,
+      '删除确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteTemplate(row.templateCode)
+    ElMessage.success('已删除')
+    // 删除后页码回退：若当前页只剩这一条且不在第一页，回退一页避免永久空页
+    if (rows.value.length === 1 && page.value > 0) page.value -= 1
+    await load()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '删除失败')
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -99,9 +151,11 @@ onMounted(load)
         </template>
       </el-table-column>
       <el-table-column prop="version" label="版本" width="90" />
-      <el-table-column label="操作" width="140" fixed="right">
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
           <el-button size="small" type="primary" link @click="open(row.templateCode, row.templateName)">打开编辑器</el-button>
+          <el-button size="small" type="primary" link @click="openCopy(row)">复制</el-button>
+          <el-button size="small" type="danger" link @click="doDelete(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -133,6 +187,24 @@ onMounted(load)
       <template #footer>
         <el-button @click="showCreate = false">取消</el-button>
         <el-button type="primary" :loading="creating" @click="doCreate">创建并打开</el-button>
+      </template>
+    </el-dialog>
+    <!-- 复制模板弹窗 -->
+    <el-dialog v-model="showCopy" title="复制模板" width="460px">
+      <el-form label-width="90px">
+        <el-form-item label="源模板">
+          <el-input :model-value="copyForm.sourceCode" disabled />
+        </el-form-item>
+        <el-form-item label="新编码" required>
+          <el-input v-model="copyForm.newCode" placeholder="小写字母数字下划线，如 atb_zy_demo_002" />
+        </el-form-item>
+        <el-form-item label="新名称" required>
+          <el-input v-model="copyForm.newName" placeholder="副本模板名称" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showCopy = false">取消</el-button>
+        <el-button type="primary" :loading="copying" @click="doCopy">复制并打开</el-button>
       </template>
     </el-dialog>
   </div>

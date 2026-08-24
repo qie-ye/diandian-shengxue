@@ -15,6 +15,8 @@ public interface AtbTemplateVersionRepository extends JpaRepository<AtbTemplateV
 
     Optional<AtbTemplateVersion> findByTemplateIdAndVersion(Long templateId, String version);
 
+    void deleteByTemplateId(Long templateId);
+
     /** 最近 smoke_status ∈ {PASS, WARN} 的版本（按自增 id 倒序，跳过 FAIL/NOT_RUN/RUNNING）——一键回滚目标 */
     default Optional<AtbTemplateVersion> findLatestVerified(Long templateId) {
         return findByTemplateIdOrderByIdDesc(templateId).stream()

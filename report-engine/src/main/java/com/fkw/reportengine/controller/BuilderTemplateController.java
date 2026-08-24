@@ -116,6 +116,21 @@ public class BuilderTemplateController {
         return ApiResponse.success(templateService.listThemes());
     }
 
+    @Operation(summary = "复制模板", description = "源模板内容（发布版+草稿）复制为新模板；新编码唯一")
+    @PostMapping("/templates/{code}/copy")
+    public ApiResponse<AtbTemplate> copy(@PathVariable String code, @RequestBody CopyTemplateRequest req) {
+        permissionService.require("builder.save");
+        return ApiResponse.success(templateService.copy(code, req.getNewCode(), req.getNewName()));
+    }
+
+    @Operation(summary = "删除模板", description = "级联清理主表/草稿/版本/引用/改动日志")
+    @DeleteMapping("/templates/{code}")
+    public ApiResponse<Void> delete(@PathVariable String code) {
+        permissionService.require("builder.save");
+        templateService.delete(code);
+        return ApiResponse.success(null);
+    }
+
     // ============================================================
     //  #3 预览
     // ============================================================
@@ -218,6 +233,15 @@ public class BuilderTemplateController {
         private String templateName;
         @NotBlank
         private String category;
+    }
+
+    @Data
+    public static class CopyTemplateRequest {
+        /** 新模板编码（必填，^[a-z][a-z0-9_]*$，全域唯一） */
+        @NotBlank
+        private String newCode;
+        /** 新模板名称（缺省用源名 + "-副本"） */
+        private String newName;
     }
 
     @Data

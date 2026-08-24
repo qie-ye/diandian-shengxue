@@ -11,4 +11,6 @@ import java.util.List;
 public interface AtbTemplateChangeLogRepository extends JpaRepository<AtbTemplateChangeLog, Long> {
 
     List<AtbTemplateChangeLog> findByTemplateIdOrderByChangedAtDesc(Long templateId);
+
+    void deleteByTemplateId(Long templateId);
 }

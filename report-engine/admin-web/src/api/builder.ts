@@ -94,6 +94,17 @@ export function createTemplate(payload: { templateCode: string; templateName: st
   return apiFetch<AtbTemplate>('/api/admin/builder/templates', { method: 'POST', body: payload })
 }
 
+export function copyTemplate(templateCode: string, payload: { newCode: string; newName?: string }) {
+  return apiFetch<AtbTemplate>(`/api/admin/builder/templates/${encodeURIComponent(templateCode)}/copy`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function deleteTemplate(templateCode: string) {
+  return apiFetch<void>(`/api/admin/builder/templates/${encodeURIComponent(templateCode)}`, { method: 'DELETE' })
+}
+
 export function listTemplates(params: { page?: number; size?: number; category?: string; status?: number }) {
   const q = new URLSearchParams()
   q.set('page', String(params.page ?? 0))

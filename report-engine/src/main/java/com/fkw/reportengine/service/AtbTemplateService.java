@@ -117,6 +117,61 @@ public class AtbTemplateService {
         return t;
     }
 
+    /**
+     * 复制模板为新模板 — 源模板（主表发布版 + 草稿）内容复制到新编码；状态未发布。
+     * @param sourceCode 源模板编码
+     * @param newCode 新模板编码
+     * @param newName 新模板名（缺省用源名 + 副本）
+     */
+    @Transactional
+    public AtbTemplate copy(String sourceCode, String newCode, String newName) {
+        AtbTemplate src = templateRepository.findByTemplateCode(sourceCode)
+                .orElseThrow(() -> new ApiException(ErrorCode.BUILDER_TEMPLATE_NOT_FOUND, "模板不存在: " + sourceCode));
+        if (newCode == null || !newCode.matches("^[a-z][a-z0-9_]*$")) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "templateCode 非法（^[a-z][a-z0-9_]*$）");
+        }
+        if (templateRepository.existsByTemplateCode(newCode)) {
+            throw new ApiException(ErrorCode.BUILDER_TEMPLATE_CODE_EXISTS, "模板编码已存在: " + newCode);
+        }
+        AtbTemplate t = new AtbTemplate();
+        t.setTemplateCode(newCode);
+        t.setTemplateName(newName != null && !newName.isBlank() ? newName : src.getTemplateName() + "-副本");
+        t.setCategory(src.getCategory());
+        t.setContent(src.getContent());
+        t.setStatus(0);
+        t.setVersion("v1.0");
+        t.setCreatedBy(operatorName());
+        t.setCreatedAt(LocalDateTime.now());
+        t.setUpdatedBy(operatorName());
+        t.setUpdatedAt(LocalDateTime.now());
+        templateRepository.save(t);
+        // 复制草稿（若有）
+        draftRepository.findByTemplateId(src.getId()).ifPresent(d -> {
+            AtbTemplateDraft nd = new AtbTemplateDraft();
+            nd.setTemplateId(t.getId());
+            nd.setContent(d.getContent());
+            nd.setBaseVersion("v1.0");
+            nd.setRevision(1);
+            nd.setUpdatedBy(operatorName());
+            nd.setUpdatedAt(LocalDateTime.now());
+            draftRepository.save(nd);
+        });
+        return t;
+    }
+
+    /** 删除模板 — 主表 + 草稿 + 版本快照 + 引用 + 改动日志（级联清理，已发布模板也允许删，运营自主决定） */
+    @Transactional
+    public void delete(String templateCode) {
+        AtbTemplate t = templateRepository.findByTemplateCode(templateCode)
+                .orElseThrow(() -> new ApiException(ErrorCode.BUILDER_TEMPLATE_NOT_FOUND, "模板不存在: " + templateCode));
+        Long tid = t.getId();
+        draftRepository.deleteByTemplateId(tid);
+        versionRepository.deleteByTemplateId(tid);
+        refRepository.deleteByTemplateId(tid);
+        changeLogRepository.deleteByTemplateId(tid);
+        templateRepository.delete(t);
+    }
+
     // ============================================================
     //  #2 保存模板（存状态，不过门禁）
     // ============================================================
