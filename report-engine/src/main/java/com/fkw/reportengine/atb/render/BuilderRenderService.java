@@ -48,6 +48,101 @@ public class BuilderRenderService {
             "<div class=\"atb-render-error\">组件渲染失败（%s）</div>";
 
     /**
+     * ATB 基础样式表 — 服务端单一真相（Schema 规范 §七：样式槽位渲染为 class，本表统一消费）。
+     * 覆盖：页面容器(750px 移动端口径) / 三槽位 tone·width / V47·V50·V55 全部组件 class / 降级占位。
+     * 页面级主题视觉后续经 page.themeId 关联 t_report_theme（P2），本表仅组件级基础样式。
+     */
+    private static final String ATB_BASE_CSS = """
+            .atb-page{max-width:750px;margin:0 auto;padding:16px;background:#fff;color:#1e293b;\\
+            font-family:'PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif;font-size:14px;line-height:1.6;}
+            .atb-page *{box-sizing:border-box;}
+            /* ---- 样式槽位（Schema §七，值→class） ---- */
+            .atb-width--normal{margin-left:0;margin-right:0;}
+            .atb-width--wide{margin-left:-8px;margin-right:-8px;}
+            .atb-width--full{margin-left:-16px;margin-right:-16px;}
+            .atb-tone--default{border-left-color:#94a3b8;}
+            .atb-tone--primary{border-left-color:#2563eb;}
+            .atb-tone--warn{border-left-color:#d97706;}
+            .atb-tone--success{border-left-color:#16a34a;}
+            .atb-tone-fill--default{background:#94a3b8;}
+            .atb-tone-fill--primary{background:#2563eb;}
+            .atb-tone-fill--warn{background:#d97706;}
+            .atb-tone-fill--success{background:#16a34a;}
+            /* ---- 布局 ---- */
+            .atb-section{border:1px solid #e5e9f0;border-left:4px solid #2563eb;border-radius:10px;\\
+            padding:12px 14px;margin:14px 0;background:#fff;}
+            .atb-section__title{margin:0 0 10px;font-size:16px;font-weight:600;color:#1f3d7a;}
+            .atb-section__body{display:block;}
+            .atb-grid-2col{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+            /* ---- 基础 ---- */
+            .atb-text{margin:8px 0;color:#334155;text-align:justify;}
+            .atb-heading{margin:14px 0 8px;color:#1a1a2e;font-weight:600;}
+            .atb-image{max-width:100%;height:auto;border-radius:8px;display:block;margin:8px 0;}
+            .atb-divider{border:none;border-top:1px solid #e2e8f0;margin:14px 0;}
+            .atb-spacer--sm{height:8px;}.atb-spacer--md{height:20px;}.atb-spacer--lg{height:40px;}
+            /* ---- 卡片与数据 ---- */
+            .atb-card{border:1px solid #e5e9f0;border-left:4px solid #94a3b8;border-radius:10px;\\
+            padding:12px 14px;margin:12px 0;background:#fff;}
+            .atb-card--agent{background:#f8fafc;}
+            .atb-card__title{margin:0 0 8px;font-size:15px;font-weight:600;color:#1f3d7a;}
+            .atb-card__body{color:#334155;}
+            .atb-kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;}
+            .atb-kv dt,.atb-kv__key{color:#64748b;font-weight:500;}
+            .atb-kv dd,.atb-kv__val{margin:0;color:#1e293b;}
+            .atb-table{width:100%;border-collapse:collapse;margin:8px 0;}
+            .atb-table th{background:#f1f5f9;font-weight:600;text-align:left;}
+            .atb-table th,.atb-table td{padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:13px;}
+            .atb-list{margin:4px 0;padding-left:20px;color:#334155;}
+            .atb-list li{margin:3px 0;}
+            .atb-check-row{display:flex;gap:10px;padding:6px 0;border-bottom:1px dashed #eef1f6;}
+            .atb-check-key{color:#64748b;min-width:5.5em;}
+            .atb-check-val{color:#1e293b;flex:1;}
+            .atb-grade{font-size:20px;font-weight:700;color:#b45309;margin:6px 0;}
+            .atb-conclusion{margin:8px 0;}
+            .atb-conclusion b{color:#1f3d7a;margin-right:6px;}
+            .atb-tip{background:#eff6ff;border-radius:6px;padding:6px 10px;margin:6px 0;color:#3b6fd4;}
+            .atb-rec{border:1px solid #e5e9f0;border-radius:8px;padding:10px 12px;margin:8px 0;background:#fff;}
+            .atb-rec b{display:inline-block;color:#fff;border-radius:5px;padding:1px 8px;font-size:12px;margin-right:8px;}
+            .atb-rec--rush b{background:#ef4444;}
+            .atb-rec--steady b{background:#2563eb;}
+            .atb-rec--safety b{background:#22c55e;}
+            .atb-rec__school{font-weight:600;}
+            .atb-rec__rate{float:right;color:#64748b;font-size:13px;}
+            .atb-rec__comment{clear:both;color:#64748b;font-size:13px;margin-top:4px;}
+            /* ---- V55 结构族/业务族 ---- */
+            .atb-header{background:linear-gradient(135deg,#1f3d7a,#2a4d92);color:#fff;\\
+            border-radius:12px;padding:18px 20px;margin-bottom:14px;}
+            .atb-header__title{font-size:20px;font-weight:700;letter-spacing:2px;margin:0;}
+            .atb-header__sub{font-size:12px;color:#b9c8e8;margin-top:6px;letter-spacing:1px;}
+            .atb-footer{text-align:center;color:#9ca3af;font-size:11px;\\
+            border-top:1px solid #eef1f6;padding-top:12px;margin-top:26px;}
+            .atb-insight{border:1px solid #e5e9f0;border-radius:8px;padding:10px 12px;margin:8px 0;}
+            .atb-insight__head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;}
+            .atb-insight__head b{color:#2563eb;font-size:12px;}
+            .atb-insight__name{font-weight:600;color:#1f3d7a;}
+            .atb-insight__reason{color:#64748b;font-size:12px;}
+            .atb-insight__line{margin:5px 0 0 0;padding:5px 10px;background:#f8fafc;\\
+            border-left:3px solid #2563eb;border-radius:0 6px 6px 0;color:#475569;font-size:13px;}
+            .atb-bar-row{margin:10px 0;}
+            .atb-bar-row__head{display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px;}
+            .atb-bar-row__name{color:#334155;}
+            .atb-bar-row__pct{color:#2563eb;font-weight:600;}
+            .atb-bar-row__track{background:#f1f3f7;border-radius:6px;height:12px;overflow:hidden;}
+            .atb-bar-row__fill{height:100%;border-radius:6px;}
+            .atb-job-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+            .atb-job-card{border:1px solid #e5e9f0;border-radius:10px;padding:10px 12px;background:#fff;}
+            .atb-job-card__name{font-weight:600;color:#1f3d7a;}
+            .atb-job-card__salary{color:#16a34a;font-size:13px;margin:3px 0;}
+            .atb-job-card__tags .atb-tag{display:inline-block;background:#eef2ff;color:#4a6fd4;\\
+            border-radius:4px;padding:1px 7px;font-size:11px;margin:2px 4px 2px 0;}
+            /* ---- 降级/错误占位（§9.3） ---- */
+            .atb-degraded{border:1px dashed #cbd5e1;border-radius:8px;padding:18px;\\
+            text-align:center;color:#94a3b8;background:#f8fafc;margin:10px 0;}
+            .atb-render-error{border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;\\
+            border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px;}
+            """;
+
+    /**
      * 渲染整页。
      *
      * @param contentTree Component Tree JSON（page 根）
@@ -66,7 +161,11 @@ public class BuilderRenderService {
             // 整页树非法：装配失败但不出 500（调用方按 11201 语义处理，components 携带错误）
             details.add(new ComponentDetail(null, null, "FAIL", "模板树 JSON 解析失败: " + e.getMessage()));
         }
-        String html = "<div class=\"atb-page\">" + body + "</div>";
+        // 完整文档 + 内联基础样式（服务端单一真相：预览 iframe srcdoc / 后续用户端渲染 / PDF 同源）
+        String html = "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"/>"
+                + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>"
+                + "<style>" + ATB_BASE_CSS + "</style></head>"
+                + "<body><div class=\"atb-page\">" + body + "</div></body></html>";
         return new RenderResult(html, details, System.currentTimeMillis() - start);
     }
 

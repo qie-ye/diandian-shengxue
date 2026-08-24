@@ -2,6 +2,7 @@ package com.fkw.reportengine.appscope.orchestrator;
 
 import com.fkw.common.ApiException;
 import com.fkw.common.ErrorCode;
+import com.fkw.reportengine.client.DataAssetClient;
 import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
 import com.fkw.reportengine.appscope.output.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,7 +39,7 @@ class ZyDiagnosisOrchestratorTest {
     void setUp() {
         agentBuilder = mock(ReportAgentBuilder.class);
         objectMapper = new ObjectMapper();
-        orchestrator = new ZyDiagnosisOrchestrator(agentBuilder);
+        orchestrator = new ZyDiagnosisOrchestrator(agentBuilder, mock(DataAssetClient.class));
 
         mockStudent = new LinkedHashMap<>();
         mockStudent.put("name", "李华");
@@ -86,7 +87,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ctx = buildDataContext();
         ctx.put("aspirations", Collections.emptyList());
 
-        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批");
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, ctx, "广东", "本科批");
 
         assertThrows(ApiException.class, () -> result.block());
         try {
@@ -103,7 +104,7 @@ class ZyDiagnosisOrchestratorTest {
         ZyRationalityOutput rc = buildRationalityOutput();
         doReturn(mockAgentWithOutput(rc)).when(agentBuilder).buildZyRationality(any(), any());
 
-        var result = orchestrator.analyze(1L, 100L, 1, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,1, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
@@ -118,7 +119,7 @@ class ZyDiagnosisOrchestratorTest {
     void l1_agent1Fails() {
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
 
-        var result = orchestrator.analyze(1L, 100L, 1, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,1, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "rationality"));
@@ -136,7 +137,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
@@ -151,7 +152,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "rationality"));
@@ -165,7 +166,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
@@ -179,7 +180,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("ALL_FAILED", getMeta(ai, "overall"));
@@ -193,7 +194,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildEmploymentOutput())).when(agentBuilder).buildZyEmployment();
         doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
@@ -208,7 +209,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildEmploymentOutput())).when(agentBuilder).buildZyEmployment();
         doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "rationality"));
@@ -223,7 +224,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyEmployment();
         doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
@@ -238,7 +239,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildEmploymentOutput())).when(agentBuilder).buildZyEmployment();
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
@@ -253,7 +254,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyEmployment();
         doReturn(mockAgentWithFailure()).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 3, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("ALL_FAILED", getMeta(ai, "overall"));
@@ -274,7 +275,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithOutput(badRec)).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
@@ -301,7 +302,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithOutput(rec)).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "recommend"));
@@ -324,7 +325,7 @@ class ZyDiagnosisOrchestratorTest {
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
         doReturn(mockAgentWithOutput(empty)).when(agentBuilder).buildZyRecommend(any());
 
-        var result = orchestrator.analyze(1L, 100L, 2, buildDataContext(), "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "recommend"));
@@ -346,7 +347,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ctx = buildDataContext();
         ctx.put("recommendMajors", Map.of("majors", List.of(Map.of("majorName", "软件工程"))));
 
-        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, ctx, "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "majorInsight"));
@@ -382,7 +383,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ctx = buildDataContext();
         ctx.put("recommendMajors", Map.of("majors", List.of(Map.of("majorName", "软件工程"))));
 
-        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, ctx, "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("FALLBACK", getMeta(ai, "majorInsight"));
@@ -409,7 +410,7 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ctx = buildDataContext();
         ctx.put("recommendMajors", Map.of("majors", List.of(Map.of("majorName", "软件工程"))));
 
-        var result = orchestrator.analyze(1L, 100L, 3, ctx, "广东", "本科批").block();
+        var result = orchestrator.analyze("task-test-1", 1L, 100L,3, ctx, "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "majorInsight"));

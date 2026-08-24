@@ -148,6 +148,44 @@ export function gjsToTree(editor: any): string {
   return treeToJson(rootEls)
 }
 
+// ========== 组件栏 block 缩略图（纯视觉提示，非契约数据；未命中 componentCode 时回退分类通用图） ==========
+
+/** 按组件形状的缩略 SVG 内容（viewBox 0 0 48 30，stroke=currentColor） */
+const BLOCK_ICON_SHAPES: Record<string, string> = {
+  // 布局
+  section: '<rect x="2" y="3" width="44" height="24" rx="2"/><line x1="7" y1="9" x2="24" y2="9"/><line x1="7" y1="15" x2="41" y2="15"/><line x1="7" y1="21" x2="32" y2="21"/>',
+  grid_2col: '<rect x="2" y="4" width="20" height="22" rx="2"/><rect x="26" y="4" width="20" height="22" rx="2"/>',
+  report_page_header: '<rect x="2" y="4" width="44" height="10" rx="2"/><line x1="7" y1="8" x2="22" y2="8"/><line x1="36" y1="8" x2="41" y2="8"/><line x1="7" y1="19" x2="30" y2="19"/><line x1="7" y1="24" x2="20" y2="24"/>',
+  report_page_footer: '<line x1="6" y1="22" x2="42" y2="22"/><line x1="14" y1="26" x2="34" y2="26"/>',
+  // 基础
+  text: '<line x1="4" y1="8" x2="44" y2="8"/><line x1="4" y1="15" x2="44" y2="15"/><line x1="4" y1="22" x2="30" y2="22"/>',
+  heading: '<line x1="4" y1="10" x2="44" y2="10" stroke-width="3"/><line x1="4" y1="20" x2="26" y2="20"/>',
+  image: '<rect x="2" y="3" width="44" height="24" rx="2"/><circle cx="14" cy="11" r="2.5"/><path d="M8 25 L18 15 L24 21 L30 13 L40 25"/>',
+  divider: '<line x1="4" y1="15" x2="44" y2="15"/>',
+  spacer: '<rect x="2" y="6" width="44" height="18" rx="2" stroke-dasharray="4 3"/>',
+  // 业务
+  score_table: '<rect x="2" y="4" width="44" height="22" rx="2"/><line x1="2" y1="11" x2="46" y2="11"/><line x1="2" y1="18" x2="46" y2="18"/><line x1="16" y1="4" x2="16" y2="26"/><line x1="32" y1="4" x2="32" y2="26"/>',
+  student_info_card: '<rect x="2" y="3" width="44" height="24" rx="2"/><circle cx="13" cy="12" r="4"/><path d="M7 24 c1.5 -5 10 -5 11.5 0"/><line x1="24" y1="10" x2="42" y2="10"/><line x1="24" y1="16" x2="38" y2="16"/><line x1="24" y1="22" x2="33" y2="22"/>',
+  bar_chart: '<line x1="6" y1="26" x2="46" y2="26"/><rect x="9" y="14" width="6" height="12"/><rect x="21" y="8" width="6" height="18"/><rect x="33" y="18" width="6" height="8"/>',
+  line_chart: '<polyline points="6,22 16,12 24,18 34,7 44,14"/>',
+  industry_bar_list: '<rect x="2" y="3" width="44" height="24" rx="2"/><line x1="7" y1="9" x2="26" y2="9"/><rect x="7" y="11" width="26" height="4" rx="1"/><line x1="7" y1="18" x2="20" y2="18"/><rect x="7" y="20" width="14" height="4" rx="1"/>',
+  job_grid: '<rect x="2" y="4" width="20" height="10" rx="2"/><rect x="26" y="4" width="20" height="10" rx="2"/><rect x="2" y="17" width="20" height="10" rx="2"/><rect x="26" y="17" width="20" height="10" rx="2"/>',
+}
+
+/** 分类通用缩略（componentCode 未命中时回退） */
+const CATEGORY_ICON_SHAPES: Record<string, string> = {
+  layout: '<rect x="2" y="4" width="44" height="22" rx="2"/><line x1="17" y1="6" x2="17" y2="24"/>',
+  basic: '<line x1="4" y1="8" x2="44" y2="8"/><line x1="4" y1="15" x2="44" y2="15"/><line x1="4" y1="22" x2="30" y2="22"/>',
+  business: '<rect x="2" y="3" width="44" height="24" rx="2"/><line x1="8" y1="10" x2="40" y2="10"/><line x1="8" y1="16" x2="34" y2="16"/><line x1="8" y1="22" x2="26" y2="22"/>',
+  agent: '<rect x="2" y="3" width="44" height="24" rx="2"/><path d="M24 7.5 l2.3 4.7 5.2 .8 -3.8 3.6 .9 5.1 -4.6 -2.4 -4.6 2.4 .9 -5.1 -3.8 -3.6 5.2 -.8 z"/>',
+}
+
+/** 生成 block 缩略图 HTML（SVG 线条图，颜色随 currentColor 由面板 CSS 控制） */
+function blockMedia(componentCode: string, category: string): string {
+  const shape = BLOCK_ICON_SHAPES[componentCode] || CATEGORY_ICON_SHAPES[category] || CATEGORY_ICON_SHAPES.basic
+  return `<svg viewBox="0 0 48 30" width="44" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`
+}
+
 /**
  * 组件栏契约 → GrapesJS block（默认 props 生成初始节点；sampleData 用于缩略预览，服务端最终效果）
  * @returns GrapesJS blocks 定义数组
@@ -165,6 +203,7 @@ export function contractToBlocks(groups: { category: string; name: string; compo
         id: `atb-${c.componentCode}`,
         label: c.name,
         category: g.name,
+        media: blockMedia(c.componentCode, g.category),
         content: treeToGjsNode(node, { [c.componentCode]: c.name }),
         select: true,
         activate: true,

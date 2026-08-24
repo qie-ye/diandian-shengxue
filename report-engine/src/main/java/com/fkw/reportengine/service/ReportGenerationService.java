@@ -153,7 +153,7 @@ public class ReportGenerationService {
 
         String existingTaskId = checkIdempotency(idempotencyKey);
         if (existingTaskId != null) {
-            log.info("[ReportGenerationService] 幂等命中, 返回已有taskId={}", existingTaskId);
+            log.info("[ReportGenerationService] 幂等命中, 返回已有taskId={}, key={}", existingTaskId, idempotencyKey);
             return existingTaskId;
         }
 
@@ -268,33 +268,77 @@ public class ReportGenerationService {
     /**
      * 构建幂等Key: templateCode:studentId:level[:snapshotHash]
      * <p>
-     * v1.3.1 核心链路改动：追加快照摘要（student/scores/xkpt/interest 稳定 JSON 的 SHA-256 前 12 位）。
-     * 用户修改成绩/测评后重提 → 快照 hash 变化 → 命中不同幂等 key → 生成新报告；
+     * v1.3.1 核心链路改动：追加快照摘要（student/sxpg/scores/xkpt/interest/dysx/profile/xqzd
+     * + subjectType/subjectCombination/batch/province/schoolName/gkInfoId 稳定 JSON 的 SHA-256 前 12 位）。
+     * 用户修改成绩/测评/选科/定位/批次等任何影响报告数据的维度后重提 → hash 变化 → 命中不同幂等 key → 生成新报告；
      * 相同数据重提 → hash 相同 → 命中同一 key → 返回同一 taskId（不重复扣能量豆）。
-     * 不传快照的 dataView 旧模板（zhiyuan_*）hash 为空串，key 与原格式一致，幂等行为不变。
+     * <p>
+     * v1.3.2 修复：原 hash 遗漏 sxpg（升学评估定位快照）与选科等基础参数——用户改定位/选科后
+     * hash 不变 → 幂等命中旧 taskId → 新请求被吞（表现为列表遗漏 + 返回旧报告内容）。
      */
     private String buildIdempotencyKey(ReportUserController.GenerateRequest request) {
         String base = String.format("generate:%s:%d:%d",
                 request.getTemplateCode(), request.getStudentId(), request.getLevel());
-        String hash = snapshotHash(request);
-        return hash.isEmpty() ? base : base + ":" + hash;
+        String discriminator = idempotencyDiscriminator(request);
+        return discriminator.isEmpty() ? base : base + ":" + discriminator;
     }
 
-    /** 快照数据稳定摘要：仅序列化快照键，排除可变字段（reportTitle 等非数据源），SHA-256 前 12 位十六进制。 */
+    /**
+     * 幂等/锁的区分维度：用于把“同一学生连续生成的多份不同报告”区分开，避免被旧模板
+     * 退化为 templateCode:studentId:level 的幂等键合并（表现为列表遗漏 + 内容错乱）。
+     * <p>
+     * 维度 = 快照摘要（含 sxpg 定位快照 + 选科/批次/省份/gkInfoId 等全部数据维度） + reportTitle。
+     * 任一变化（改数据 / 改选科 / 改定位 / 换报告名再生成一份）→ 不同 key → 生成新报告；
+     * 真正重复的提交（同数据 + 同 reportTitle）才命中同一键 → TTL 内去重防重复扣豆。
+     * <p>
+     * 快照与标题皆空（极简提交）时退化为 gkInfoId 兜底，再空则返回空串保持原语义。
+     * 注意：v1.3.2 前的"hash 优先级短路 reportTitle"缺陷——同数据换标题再生成会被旧
+     * taskId 吞掉（TTL 顺延后窗口达分钟级），本次已并入维度修复。
+     */
+    private String idempotencyDiscriminator(ReportUserController.GenerateRequest request) {
+        String hash = snapshotHash(request);
+        String title = request.getReportTitle() != null ? request.getReportTitle().trim() : "";
+        if (hash.isEmpty() && title.isEmpty()) {
+            return request.getGkInfoId() != null ? "gk" + request.getGkInfoId() : "";
+        }
+        return hash + ":t:" + title;
+    }
+
+    /**
+     * 快照数据稳定摘要：序列化全部影响报告数据的请求维度，排除可变字段（reportTitle 等非数据源），
+     * SHA-256 前 12 位十六进制。
+     * <p>
+     * 维度集合（v1.3.2 对齐 validateSnapshotRequest 并补齐基础参数）：
+     * <ul>
+     *   <li>快照字段：student / sxpg（升学评估定位，原遗漏项）/ scores / xkpt / interest / dysx / profile / xqzd；</li>
+     *   <li>基础参数：subjectType / subjectCombination（选科）/ batch / province / schoolName / gkInfoId。</li>
+     * </ul>
+     * 任一维度变化 → hash 变化 → 新幂等 key → 生成新报告（防"改选科/定位后仍返回旧报告"）。
+     */
     private String snapshotHash(ReportUserController.GenerateRequest request) {
         try {
             Map<String, Object> payload = new java.util.LinkedHashMap<>();
             payload.put("student", request.getStudent());
+            payload.put("sxpg", request.getSxpg());
             payload.put("scores", request.getScores());
             payload.put("xkpt", request.getXkpt());
             payload.put("interest", request.getInterest());
             payload.put("dysx", request.getDysx());
             payload.put("profile", request.getProfile());
             payload.put("xqzd", request.getXqzd());
-            boolean any = request.getStudent() != null || request.getScores() != null
-                    || request.getXkpt() != null || request.getInterest() != null
-                    || request.getDysx() != null || request.getProfile() != null
-                    || request.getXqzd() != null;
+            payload.put("subjectType", request.getSubjectType());
+            payload.put("subjectCombination", request.getSubjectCombination());
+            payload.put("batch", request.getBatch());
+            payload.put("province", request.getProvince());
+            payload.put("schoolName", request.getSchoolName());
+            payload.put("gkInfoId", request.getGkInfoId());
+            boolean any = request.getStudent() != null || request.getSxpg() != null
+                    || request.getScores() != null || request.getXkpt() != null
+                    || request.getInterest() != null || request.getDysx() != null
+                    || request.getProfile() != null || request.getXqzd() != null
+                    || request.getSubjectType() != null || request.getSubjectCombination() != null
+                    || request.getBatch() != null || request.getProvince() != null
+                    || request.getSchoolName() != null || request.getGkInfoId() != null;
             if (!any) {
                 return "";
             }
@@ -316,8 +360,7 @@ public class ReportGenerationService {
      * 锁仅保护这里的竞态窗口，不涵盖能量豆扣费和异步派发。
      */
     private String createTaskWithLock(ReportUserController.GenerateRequest request, String idempotencyKey) {
-        String lockKey = String.format("report:lock:%s:%d:%d",
-                request.getTemplateCode(), request.getStudentId(), request.getLevel());
+        String lockKey = "report:lock:" + idempotencyKey;
         RLock lock = redissonClient != null ? redissonClient.getLock(lockKey) : null;
 
         try {

@@ -70,25 +70,50 @@ public class ProvinceRuleService {
         Object admissionMode = rule.get("admissionMode");
         Object majorNum = rule.get("majorNum");
         Object isAdjust = rule.get("isAdjust");
+        // 数据服务 strategy_guide.provincialNote 原文（含省份志愿数/专业数规则的官方说明）
+        Object note = rule.get("note");
 
         if (batch == null && gkMode == null && aspirationNum == null
-                && admissionMode == null && majorNum == null) return "";
+                && admissionMode == null && majorNum == null
+                && (note == null || note.toString().isBlank())) return "";
 
         StringBuilder sb = new StringBuilder();
-        sb.append("\n## ").append(province).append("省招生规则\n");
+        sb.append("\n## ").append(province).append("省高考招生规则（填报配额硬约束，必须严格遵守）\n");
         if (gkMode != null) {
             sb.append("- 高考模式: ").append(gkMode).append("\n");
         }
         if (aspirationType != null) {
             sb.append("- 招生类型: ").append(aspirationType).append("\n");
         }
-        sb.append("- 填报方式: ");
-        if (batch != null) sb.append(batch).append(", ");
-        if (aspirationNum != null) sb.append(aspirationNum).append("个志愿");
-        if (admissionMode != null) sb.append(", ").append(admissionMode);
-        if (majorNum != null) sb.append(", 每志愿").append(majorNum).append("专业");
-        if (isTrue(isAdjust)) sb.append(", 可调剂");
-        sb.append("\n");
+        if (batch != null) {
+            sb.append("- 本批次: ").append(batch).append("\n");
+        }
+        if (admissionMode != null) {
+            sb.append("- 投档方式: ").append(admissionMode).append("\n");
+        }
+        // 志愿填报配额：这是该省规定的"志愿数"和"每志愿专业数"上限，是分辨二者关系的唯一依据
+        sb.append("- ⚠️ 志愿填报配额（本批次规则，必须按此分辨志愿与专业）:\n");
+        if (aspirationNum != null) {
+            sb.append("  · 该省本批次共允许填报 ").append(aspirationNum).append(" 个志愿（一个志愿=一个院校专业组/一所院校，不是专业）\n");
+        }
+        if (majorNum != null) {
+            sb.append("  · 每个志愿最多可填报 ").append(majorNum).append(" 个专业（专业是志愿内部的子项，不能等同志愿）\n");
+        }
+        if (aspirationNum == null && majorNum == null) {
+            if (note != null && !note.toString().isBlank()) {
+                sb.append("  · 官方省份规则原文（数据服务 strategy_guide）：").append(note).append("\n");
+                sb.append("  · 请依据上述原文判定该省志愿总数与每志愿可报专业数；原文未明示数量时按通用常识并以考生实际志愿表为准\n");
+            } else {
+                sb.append("  · 具体志愿/专业配额数据暂未收录，请按通用填报常识并以考生实际志愿表为准分析\n");
+            }
+        } else if (note != null && !note.toString().isBlank()) {
+            sb.append("  · 官方省份规则原文（数据服务 strategy_guide）：").append(note).append("\n");
+        }
+        if (isTrue(isAdjust)) sb.append("- 是否可调剂: 是（考生可勾选服从专业调剂）\n");
+        else if (isAdjust != null) sb.append("- 是否可调剂: 否/未规定\n");
+        sb.append("\n【关键定义】在该省规则下：\"志愿\"指院校专业组或院校（数量上限见上），\"专业\"是志愿内选择的具体学科。");
+        sb.append("统计志愿数量时一律按志愿（院校/院校专业组）计数，绝对禁止把专业数量当作志愿数量。");
+        sb.append("分析志愿表是否合理、是否填满、梯度是否科学，均以本批次允许的志愿总数与每志愿专业数为基准。\n");
         return sb.toString();
     }
 

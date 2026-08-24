@@ -195,6 +195,84 @@ class ReportGenerationServiceTest {
         verify(generationTimeConfigService, never()).resolve(any(), any());
     }
 
+    @Test
+    @DisplayName("改选科/改定位后重提：幂等key必须变化（生成新报告，不被旧taskId吞掉）")
+    void submit_ChangedSubjectOrSxpg_DifferentIdempotencyKey() {
+        doNothing().when(valueOperations).set(anyString(), anyString(), any(Duration.class));
+
+        // 第一次提交：选科=物理+化学+生物，定位快照 position=冲
+        ReportUserController.GenerateRequest first = createRequest();
+        first.setSubjectCombination("物理+化学+生物");
+        first.setStudent(java.util.Map.of("totalScore", 580));
+        first.setSxpg(java.util.Map.of("position", "冲"));
+        reportGenerationService.submitGenerate(first);
+
+        // 第二次提交：同学生同模板同level，仅改选科+定位 → 幂等 key 必须不同
+        ReportUserController.GenerateRequest second = createRequest();
+        second.setSubjectCombination("物理+化学+地理");
+        second.setStudent(java.util.Map.of("totalScore", 580));
+        second.setSxpg(java.util.Map.of("position", "稳"));
+        reportGenerationService.submitGenerate(second);
+
+        org.mockito.ArgumentCaptor<String> keyCaptor =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(valueOperations, atLeast(2)).set(keyCaptor.capture(), anyString(), any(Duration.class));
+        java.util.List<String> genKeys = keyCaptor.getAllValues().stream()
+                .filter(k -> k.startsWith("generate:"))
+                .toList();
+        assertEquals(2, genKeys.size(), "应有两次幂等key写入（saveTaskStatus 的 TASK_KEY_PREFIX 键不计入）");
+        assertNotEquals(genKeys.get(0), genKeys.get(1),
+                "改选科/定位后幂等key必须变化，否则新请求会被旧taskId吞掉（列表遗漏+旧内容）");
+    }
+
+    @Test
+    @DisplayName("同数据重提：幂等key不变（保留防重复扣豆语义）")
+    void submit_SameData_SameIdempotencyKey() {
+        doNothing().when(valueOperations).set(anyString(), anyString(), any(Duration.class));
+
+        ReportUserController.GenerateRequest first = createRequest();
+        first.setSubjectCombination("物理+化学+生物");
+        first.setStudent(java.util.Map.of("totalScore", 580));
+        first.setSxpg(java.util.Map.of("position", "冲"));
+        reportGenerationService.submitGenerate(first);
+        reportGenerationService.submitGenerate(first);
+
+        org.mockito.ArgumentCaptor<String> keyCaptor =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(valueOperations, atLeast(2)).set(keyCaptor.capture(), anyString(), any(Duration.class));
+        java.util.List<String> genKeys = keyCaptor.getAllValues().stream()
+                .filter(k -> k.startsWith("generate:"))
+                .toList();
+        assertEquals(2, genKeys.size());
+        assertEquals(genKeys.get(0), genKeys.get(1), "相同数据重提应命中同一幂等key");
+    }
+
+    @Test
+    @DisplayName("同数据换报告名再生成：幂等key必须变化（换名生成新报告不被吞）")
+    void submit_SameData_DifferentTitle_DifferentIdempotencyKey() {
+        doNothing().when(valueOperations).set(anyString(), anyString(), any(Duration.class));
+
+        ReportUserController.GenerateRequest first = createRequest();
+        first.setSubjectCombination("物理+化学+生物");
+        first.setReportTitle("A计划");
+        reportGenerationService.submitGenerate(first);
+
+        // 同数据（同选科/同快照），仅换报告名 → 应生成新报告而非被旧 taskId 吞掉
+        ReportUserController.GenerateRequest second = createRequest();
+        second.setSubjectCombination("物理+化学+生物");
+        second.setReportTitle("B计划");
+        reportGenerationService.submitGenerate(second);
+
+        org.mockito.ArgumentCaptor<String> keyCaptor =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(valueOperations, atLeast(2)).set(keyCaptor.capture(), anyString(), any(Duration.class));
+        java.util.List<String> genKeys = keyCaptor.getAllValues().stream()
+                .filter(k -> k.startsWith("generate:"))
+                .toList();
+        assertEquals(2, genKeys.size());
+        assertNotEquals(genKeys.get(0), genKeys.get(1), "换报告名再生成应命中不同幂等key");
+    }
+
     // ========== Helpers ==========
 
     private ReportUserController.GenerateRequest createRequest() {

@@ -44,9 +44,12 @@ public class AgentScopeModelGateway implements ModelGateway {
                 .maxRetries(1)
                 .build();
 
-        String sessionId = "sxpg_" + ctx.getStudentId() + "_" + System.currentTimeMillis();
+        // 会话隔离：每次调用使用唯一 sessionId，并以唯一 sessionUser 作为 AgentScope 记忆维度，
+        // 避免同一 userId 连续生成多份报告时会话记忆被复用/串数据（表现为报告内容错乱）。
+        String sessionId = "sxpg_" + ctx.getStudentId() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        String sessionUser = "sxpg_" + ctx.getStudentId() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8);
         Msg result = agent.call(List.of(new UserMessage(userContent)),
-                        RuntimeContextFactory.create(String.valueOf(ctx.getUserId()), sessionId))
+                        RuntimeContextFactory.create(sessionUser, sessionId))
                 .timeout(TIMEOUT)
                 .onErrorResume(e -> {
                     log.warn("[AgentScopeModelGateway] Agent 调用超时/失败: {}, error={}",

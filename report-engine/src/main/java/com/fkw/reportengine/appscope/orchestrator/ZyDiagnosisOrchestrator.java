@@ -3,6 +3,7 @@ package com.fkw.reportengine.appscope.orchestrator;
 import com.fkw.common.ErrorCode;
 import com.fkw.common.ApiException;
 import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
+import com.fkw.reportengine.client.DataAssetClient;
 import com.fkw.reportengine.appscope.core.RuntimeContextFactory;
 import com.fkw.reportengine.appscope.output.ZyRationalityOutput;
 import com.fkw.reportengine.appscope.output.ZyEmploymentOutput;
@@ -44,16 +45,19 @@ public class ZyDiagnosisOrchestrator {
     private static final String FALLBACK_EMPLOYMENT  = "就业市场分析暂不可用。";
     private static final String FALLBACK_RECOMMEND   = "录取趋势与总结暂不可用。";
 
-    public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder) {
+    private final DataAssetClient dataAssetClient;
+
+    public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder, DataAssetClient dataAssetClient) {
         this.agentBuilder = agentBuilder;
+        this.dataAssetClient = dataAssetClient;
     }
 
     /**
      * @return 序列化后的完整 ai map JSON 字符串 (含 meta + fallback + 12字段)
      */
-    public Mono<String> analyze(Long userId, Long studentId, int level,
+    public Mono<String> analyze(String taskId, Long userId, Long studentId, int level,
                                  Map<String, Object> dataContext, String province, String batch) {
-        log.info("[ZyDiagnosis] 开始分析: userId={}, studentId={}, level={}", userId, studentId, level);
+        log.info("[ZyDiagnosis] 开始分析: taskId={}, userId={}, studentId={}, level={}", taskId, userId, studentId, level);
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> aspList;
@@ -84,7 +88,10 @@ public class ZyDiagnosisOrchestrator {
             ai.put("recommendMajorsRaw", dsRecommend);
         }
 
-        String sessionPrefix = "zy_" + studentId + "_" + System.currentTimeMillis() + "_";
+        // 会话隔离：以每次生成唯一的 taskId 作为 AgentScope 记忆命名空间，避免同一 userId 连续生成多份报告时
+        // 会话记忆被复用/串数据（表现为报告内容错乱）。taskId 缺失时回退 studentId+毫秒，保持兼容。
+        String sessionPrefix = "zy_" + (taskId != null ? taskId : (studentId + "_" + System.currentTimeMillis())) + "_";
+        final String sessionUser = taskId != null ? taskId : String.valueOf(userId);
 
         boolean needRationality = true;   // Agent 1: 始终执行
         boolean needRecommend   = true;   // Agent 3: 始终执行
@@ -96,7 +103,7 @@ public class ZyDiagnosisOrchestrator {
             try {
                 ReActAgent agent = agentBuilder.buildZyRationality(dataContext, batch);
                 String prompt = buildRationalityPrompt(dataContext, aspList);
-                Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r1");
+                Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "r1");
                 ZyRationalityOutput out = parseOutput(result, ZyRationalityOutput.class);
                 ai.put("overallEvaluation", escapeXml(out.overallEvaluation()));
                 Object rawRc = out.rationalityCheck();
@@ -121,7 +128,7 @@ public class ZyDiagnosisOrchestrator {
             try {
                 ReActAgent agent = agentBuilder.buildZyEmployment();
                 String prompt = buildEmploymentPrompt(dataContext);
-                Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "e2");
+                Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "e2");
                 ZyEmploymentOutput out = parseOutput(result, ZyEmploymentOutput.class);
                 log.info("[ZyDiagnosis] employmentFallback aiOutput: {}",
                     out.employmentFallback() != null ? out.employmentFallback() : "null");
@@ -151,7 +158,7 @@ public class ZyDiagnosisOrchestrator {
             try {
                 ReActAgent agent = agentBuilder.buildZyMajorInsight();
                 String prompt = buildMajorInsightPrompt(dataContext);
-                Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "m2");
+                Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "m2");
                 ZyMajorInsightOutput out = parseMajorInsight(result);
                 List<Map<String, Object>> aiInsights = new ArrayList<>();
                 if (out.majorInsights() != null) {
@@ -189,7 +196,7 @@ public class ZyDiagnosisOrchestrator {
             try {
                 ReActAgent agent = agentBuilder.buildZyRecommend(dataContext);
                 String prompt = buildRecommendPrompt(dataContext, aspList, ai, meta);
-                Msg result = invokeAgent(agent, prompt, userId, sessionPrefix + "r3");
+                Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "r3");
                 ZyRecommendOutput out = parseOutput(result, ZyRecommendOutput.class);
 
                 // admissionTrendList: 独立产出，无校验依赖
@@ -249,17 +256,147 @@ public class ZyDiagnosisOrchestrator {
             }
         }).subscribeOn(Schedulers.boundedElastic());
 
-        return Mono.when(a1, a2, a2b).then(a3)
-            .then(Mono.fromCallable(() -> buildFinalAiMap(dataContext, ai, meta, fallback)));
+        // 预先从数据服务补齐省份高考规则（志愿总数/每志愿专业数配额），落实"先查考生所在地区规则，再据此分辨志愿数与专业数"
+        Mono<Void> ensureRule = Mono.<Void>fromRunnable(() -> ensureProvinceRule(dataContext, province, batch))
+                .subscribeOn(Schedulers.boundedElastic())
+                .onErrorResume(e -> {
+                    log.warn("[ZyDiagnosis] 预查省份规则失败，降级为空(走通用常识): {}", e.getMessage());
+                    return Mono.<Void>empty();
+                });
+
+        return ensureRule
+                .then(Mono.when(a1, a2, a2b).then(a3))
+                .then(Mono.fromCallable(() -> buildFinalAiMap(dataContext, ai, meta, fallback)));
     }
 
-    private Msg invokeAgent(ReActAgent agent, String prompt, Long userId, String sessionId) {
+    /**
+     * 预先补齐考生所在省份的高考招生规则（志愿总数/每志愿专业数配额）。
+     *
+     * <p>根因：志愿分析报告把"志愿"和"专业"弄混，是因为 AI 拿不到该省"可填报志愿数/每志愿专业数"——
+     * student.provinceRule 从未被填充（OrchestratorRegistry/GaokaoOrchestrator 是未接线代码，
+     * /api/da/province-rules 专用接口在数据服务上不存在）。
+     *
+     * <p>省份规则的权威来源（数据服务接口文档 api-doc-数据服务接口(execute-query).md）：
+     * {@code POST /api/da/execute-query} + {@code dataView=strategy_guide, params={gkInfoId}}，
+     * 返回 {@code provincialNote}（如"广东实行院校专业组填报模式，最多可填报45个志愿，每个志愿最多可选6个专业"）。
+     *
+     * <p>本方法：
+     * <ol>
+     *   <li>幂等：student.provinceRule 已存在则直接返回；</li>
+     *   <li>优先从 dataContext.strategyGuide.provincialNote 提取（模板数据源已配 REMOTE strategy_guide 时复用）；</li>
+     *   <li>否则用 dataContext.gkInfoId 调数据服务 strategy_guide 数据视图获取 provincialNote；</li>
+     *   <li>从 provincialNote 解析志愿数/专业数，连同原文写入 student.provinceRule，
+     *       使 ProvinceRuleService 的配额硬约束与 AI prompt 真正生效：先查地区规则，再据此分辨志愿数与专业数。</li>
+     * </ol>
+     * 全程降级不阻断：任何失败仅记 warn，报告继续按通用常识生成。
+     */
+    @SuppressWarnings("unchecked")
+    private void ensureProvinceRule(Map<String, Object> dataContext, String province, String batch) {
+        if (dataContext == null) return;
+        Object studentObj = dataContext.get("student");
+        Map<String, Object> student = (studentObj instanceof Map)
+                ? (Map<String, Object>) studentObj : new LinkedHashMap<>();
+        if (!((Map<?, ?>) student).isEmpty()) {
+            Object existing = student.get("provinceRule");
+            if (existing instanceof Map && !((Map<?, ?>) existing).isEmpty()) {
+                return; // 已有规则，无需重复处理（幂等）
+            }
+        }
+
+        // 1) 优先复用 dataContext 中已有的 strategyGuide.provincialNote（模板数据源已配 REMOTE strategy_guide 时）
+        String note = extractStrategyNote(dataContext.get("strategyGuide"));
+
+        // 2) 没有则调数据服务 strategy_guide 数据视图（需要 gkInfoId，baseContext 已放入 dataContext）
+        if (note == null || note.isBlank() || note.contains("暂无")) {
+            Object gkInfoId = dataContext.get("gkInfoId");
+            if (gkInfoId != null) {
+                try {
+                    Map<String, Object> guide = dataAssetClient
+                            .executeRemoteQuery("strategy_guide", Map.of("gkInfoId", gkInfoId))
+                            .block(java.time.Duration.ofSeconds(10));
+                    String remote = extractStrategyNote(guide);
+                    if (remote != null && !remote.isBlank() && !remote.contains("暂无")) {
+                        note = remote;
+                    }
+                } catch (Exception e) {
+                    log.warn("[ZyDiagnosis] 查询省份规则(strategy_guide)失败(降级为空): gkInfoId={}, error={}",
+                            gkInfoId, e.getMessage());
+                }
+            } else {
+                log.warn("[ZyDiagnosis] dataContext 缺少 gkInfoId，无法查询省份规则");
+            }
+        }
+
+        if (note == null || note.isBlank()) {
+            log.warn("[ZyDiagnosis] 未获取到省份规则文案: province={}", province);
+            return;
+        }
+
+        // 3) 从 provincialNote 解析志愿数/专业数配额，连同原文写入 student.provinceRule
+        Map<String, Object> rule = new LinkedHashMap<>();
+        rule.put("note", note);
+        if (batch != null && !batch.isBlank()) {
+            rule.put("batch", batch);
+        }
+        java.util.regex.Matcher mv = VOLUNTEER_PATTERN.matcher(note);
+        if (mv.find()) {
+            rule.put("aspirationNum", Integer.valueOf(mv.group(1)));
+        }
+        java.util.regex.Matcher mm = MAJOR_PATTERN.matcher(note);
+        if (!mm.find()) {
+            mm = MAJOR_FALLBACK_PATTERN.matcher(note); // 兜底：仅"X个专业"（不会与"X个志愿"冲突）
+        }
+        if (mm.find()) {
+            rule.put("majorNum", Integer.valueOf(mm.group(1)));
+        }
+        java.util.regex.Matcher gk = MODE_PATTERN.matcher(note);
+        if (gk.find()) {
+            rule.put("admissionMode", gk.group(1));
+        }
+        student.put("provinceRule", rule);
+        dataContext.put("student", student);
+        log.info("[ZyDiagnosis] 已补齐省份规则: province={}, aspirationNum={}, majorNum={}, note={}",
+                province, rule.get("aspirationNum"), rule.get("majorNum"), note);
+    }
+
+    /** provincialNote 中的"X个志愿" */
+    private static final java.util.regex.Pattern VOLUNTEER_PATTERN =
+            java.util.regex.Pattern.compile("(\\d+)\\s*个志愿");
+    /** provincialNote 中的"每志愿最多X个专业" */
+    private static final java.util.regex.Pattern MAJOR_PATTERN =
+            java.util.regex.Pattern.compile("每个?志愿[^\\d]{0,8}(\\d+)\\s*个专业");
+    /** 兜底：provincialNote 中的"X个专业" */
+    private static final java.util.regex.Pattern MAJOR_FALLBACK_PATTERN =
+            java.util.regex.Pattern.compile("(\\d+)\\s*个专业");
+    /** provincialNote 中的填报模式（院校专业组/专业平行等） */
+    private static final java.util.regex.Pattern MODE_PATTERN =
+            java.util.regex.Pattern.compile("实行[\"“]?([^\"”，。]{2,12})[\"”]?填报模式");
+
+    /**
+     * 从 strategy_guide 数据视图的返回结构中提取 provincialNote。
+     * dataContext.strategyGuide 或 executeRemoteQuery 返回的 Map 均为 {principles, commonErrors, provincialNote}。
+     */
+    private String extractStrategyNote(Object strategyGuideObj) {
+        if (!(strategyGuideObj instanceof Map<?, ?> guide)) return null;
+        Object note = guide.get("provincialNote");
+        return note != null ? note.toString() : null;
+    }
+
+    /**
+     * 调用 Agent 并自动重试。
+     *
+     * @param sessionUser AgentScope 会话记忆维度（userId 位）：调用方传入的是按 taskId 隔离后的
+     *                    sessionUser（见 analyze 内定义），而非系统 userId —— 保证同一用户连续生成
+     *                    多份报告时会话记忆互不串用，避免报告内容错乱。
+     * @param sessionId   会话 ID（已含 taskId 前缀，每次生成唯一）
+     */
+    private Msg invokeAgent(ReActAgent agent, String prompt, String sessionUser, String sessionId) {
         // LLM 偶发失败（超时/网络抖动/限流）自动重试 1 次，降低单点故障导致的降级概率
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
                 final int curAttempt = attempt;
                 Msg result = agent.call(List.of(new UserMessage(prompt)),
-                        RuntimeContextFactory.create(String.valueOf(userId), sessionId + "_a" + attempt))
+                        RuntimeContextFactory.create(sessionUser, sessionId + "_a" + attempt))
                     .timeout(AGENT_TIMEOUT)
                     .onErrorResume(e -> {
                         log.warn("[ZyDiagnosis] Agent调用超时/失败: sessionId={}, attempt={}, error={}",
@@ -608,6 +745,52 @@ public class ZyDiagnosisOrchestrator {
         sb.append("1. 只输出诊断JSON，禁止输出任何内部字段名、枚举值或拼音（如 cwbType、CHONG/WEN/BAO/NAN/YI 等），冲稳保一律用中文\"冲/稳/保/难/易/新\"表述。\n");
         sb.append("2. 禁止输出 markdown 残留（**、#、```、| 表格等）、JSON 之外的说明或调试信息。\n");
         sb.append("3. 用词规范无错别字（注意\"易\"不要写成\"医\"），中文标点统一全角。\n");
+        // 省份配额约束：先查考生所在地区高考规则，再据此分辨志愿数与专业数
+        String quota = buildProvinceQuotaHint(ctx);
+        if (!quota.isEmpty()) {
+            sb.append("\n").append(quota);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 从 student.provinceRule 提取该考生所在省份本批次的志愿/专业配额，作为硬约束注入 prompt。
+     * 解决志愿与专业被混淆的问题：必须"先查地区规则，再按规则分辨"。
+     */
+    @SuppressWarnings("unchecked")
+    private String buildProvinceQuotaHint(Map<String, Object> ctx) {
+        Object studentObj = ctx.get("student");
+        if (!(studentObj instanceof Map<?, ?> student)) return "";
+        Object ruleObj = student.get("provinceRule");
+        if (!(ruleObj instanceof Map<?, ?> rule)) return "";
+        Object province = ctx.getOrDefault("province", "");
+        Object batch = rule.get("batch");
+        Object aspirationNum = rule.get("aspirationNum");
+        Object majorNum = rule.get("majorNum");
+        Object note = rule.get("note");
+        boolean hasNote = note != null && !note.toString().isBlank();
+        if (aspirationNum == null && majorNum == null && !hasNote) return "";
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("## ⚠️ 该考生所在省份志愿填报配额（必须先据此分析，禁止凭空设定）\n");
+        if (province != null && !province.toString().isBlank()) {
+            sb.append("- 省份: ").append(province).append("\n");
+        }
+        if (batch != null) sb.append("- 批次: ").append(batch).append("\n");
+        if (aspirationNum != null) {
+            sb.append("- 本批次允许填报 ").append(aspirationNum).append(" 个【志愿】（一个志愿=一个院校/院校专业组）\n");
+        }
+        if (majorNum != null) {
+            sb.append("- 每个志愿最多可填报 ").append(majorNum).append(" 个【专业】（专业是志愿内部子项）\n");
+        }
+        if (hasNote) {
+            sb.append("- 官方省份规则原文（数据服务 strategy_guide）：").append(note).append("\n");
+        }
+        if (aspirationNum == null && majorNum == null) {
+            sb.append("- 请依据上述官方原文判定该省志愿总数与每志愿可报专业数，再据此分析\n");
+        }
+        sb.append("- 硬规则：统计志愿数量务必按志愿(院校/院校专业组)计数；专业数量不得计入志愿数量。");
+        sb.append("分析\"志愿是否填满/梯度/滑档风险\"均以本批次允许的志愿总数为基准。\n");
         return sb.toString();
     }
 
@@ -746,6 +929,11 @@ public class ZyDiagnosisOrchestrator {
         sb.append("1. 只输出推荐与总结JSON，禁止输出任何内部字段名、枚举值或拼音（如 cwbType、CHONG/WEN/BAO/NAN/YI 等），冲稳保一律用中文\"冲/稳/保/难/易/新\"表述。\n");
         sb.append("2. 禁止输出 markdown 残留（**、#、```、| 表格等）、JSON 之外的说明或调试信息。\n");
         sb.append("3. 用词规范无错别字（注意\"易\"不要写成\"医\"），中文标点统一全角。\n");
+        // 省份配额约束：先查考生所在地区高考规则，再据此分辨志愿数与专业数
+        String quota2 = buildProvinceQuotaHint(ctx);
+        if (!quota2.isEmpty()) {
+            sb.append("\n").append(quota2);
+        }
         return sb.toString();
     }
 
@@ -806,7 +994,8 @@ public class ZyDiagnosisOrchestrator {
 
         StringBuilder sb = new StringBuilder();
         sb.append("（考生志愿表共 ").append(groups.size()).append(" 个志愿，内含 ").append(majorCount)
-          .append(" 个专业；1 个志愿 = 1 个志愿组，组内可含多个专业。统计志愿数量时一律按志愿组计数，禁止把专业数当作志愿数）\n");
+          .append(" 个专业；1 个志愿 = 1 个志愿组，组内可含多个专业。统计志愿数量时一律按志愿组计数，禁止把专业数当作志愿数。")
+          .append("该考生所在省份本批次允许填报的志愿总数与每志愿专业数上限，见下方【志愿填报配额】，请据此判断志愿是否填满、梯度是否合理）\n");
         for (int i = 0; i < groups.size(); i++) {
             Group g = groups.get(i);
             sb.append("志愿").append(i + 1).append("|")

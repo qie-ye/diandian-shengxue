@@ -65,23 +65,27 @@ public class AgentScopeBridge {
     public Mono<String> generateSectionContent(
             String sectionType, Long userId, Long studentId,
             Map<String, Object> dataContext, String province) {
-        return generateSectionContent(sectionType, userId, studentId, dataContext, province, null);
+        return generateSectionContent(null, sectionType, userId, studentId, dataContext, province, null);
     }
 
     public Mono<String> generateSectionContent(
-            String sectionType, Long userId, Long studentId,
+            String taskId, String sectionType, Long userId, Long studentId,
             Map<String, Object> dataContext, String province, String batch) {
 
         ReActAgent agent = resolveAgent(sectionType, dataContext, batch);
         if (agent == null) return Mono.empty();
 
-        String sessionId = "rpt_" + sectionType + "_" + studentId + "_" + System.currentTimeMillis();
+        // 会话隔离：以每次生成唯一的 taskId 作为 AgentScope 记忆命名空间，避免同一 userId 连续生成多份报告时
+        // 会话记忆被复用/串数据（表现为报告内容错乱）。taskId 缺失时回退 sectionType+studentId，保持兼容。
+        String sessionId = "rpt_" + (taskId != null ? taskId
+                : (sectionType + "_" + studentId + "_" + System.currentTimeMillis())) + "_" + sectionType;
+        String sessionUser = taskId != null ? taskId : String.valueOf(userId);
         String prompt = buildDataFirstPrompt(dataContext);
 
         return Mono.fromCallable(() -> {
             Msg result = agent.call(
                     List.of(new UserMessage(prompt)),
-                    RuntimeContextFactory.create(String.valueOf(userId), sessionId)
+                    RuntimeContextFactory.create(sessionUser, sessionId)
             ).timeout(Duration.ofSeconds(25))
              .onErrorResume(e -> {
                  log.warn("[AgentScopeBridge] agent call timeout/degraded: {}", e.getMessage());
@@ -128,8 +132,9 @@ public class AgentScopeBridge {
             if (!"generic_parallel".equalsIgnoreCase(orch)) {
                 log.warn("[AgentScopeBridge] 未知编排器 orchestrator={}（模板 {}），当前仅支持 generic_parallel，回退旧链路",
                         orch, templateCode);
-                return generateSectionContent("ai_analysis", userId, studentId, dataContext,
-                        (String) dataContext.getOrDefault("province", null));
+                return generateSectionContent(taskId, "ai_analysis", userId, studentId, dataContext,
+                        (String) dataContext.getOrDefault("province", null),
+                        (String) dataContext.getOrDefault("batch", null));
             }
             ReportContext ctx = new ReportContext(userId, studentId, level, templateCode, dataContext);
             return genericOrchestrator.analyze(taskId, ctx, agentCfg)
@@ -144,12 +149,13 @@ public class AgentScopeBridge {
         // D24: 志愿分析模板走 zhiyuan 编排器（无 agent_config 的旧模板兼容）
         if (templateCode != null && templateCode.startsWith("zhiyuan_")) {
             String province = (String) dataContext.getOrDefault("province", null);
-            return zyOrchestrator.analyze(userId, studentId, level != null ? level : 1,
+            return zyOrchestrator.analyze(taskId, userId, studentId, level != null ? level : 1,
                     dataContext, province, (String) dataContext.getOrDefault("batch", null));
         }
 
         String province = (String) dataContext.getOrDefault("province", null);
-        return generateSectionContent("ai_analysis", userId, studentId, dataContext, province);
+        return generateSectionContent(taskId, "ai_analysis", userId, studentId, dataContext, province,
+                (String) dataContext.getOrDefault("batch", null));
     }
 
     /** 将 AiResult 序列化为 JSON 字符串（ai map，含 meta），注入 dataContext["ai"] */

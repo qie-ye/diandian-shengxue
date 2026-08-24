@@ -162,6 +162,8 @@ async function initEditor() {
     avoidInlineStyle: false,
     // 组件栏：GrapesJS 原生 block 面板挂到左侧 #atb-blocks-host（拖拽源；blocks 在 init 后注册）
     blockManager: { appendTo: '#atb-blocks-host', blocks: [] },
+    // 图层管理器：树结构视图 + 拖拽调层级（挂到左栏"图层"tab）
+    layerManager: { appendTo: '#atb-layers-host' },
     styleManager: false,
     panels: { defaults: [] },
     // 画布宽度对齐移动端报告产物宽度（树根 page.props.width=750），编辑即所见移动端比例
@@ -178,7 +180,7 @@ async function initEditor() {
   // 注册组件 blocks：init 后 BlockManager.add（与旧编辑器同款已验证模式；分组顺序=契约返回顺序 layout→basic→business→agent）
   const bm = editor.BlockManager
   for (const b of contractToBlocks(groups.value) as any[]) {
-    bm.add(b.id, { label: b.label, category: b.category, content: b.content, select: true, activate: true })
+    bm.add(b.id, { label: b.label, category: b.category, media: b.media, content: b.content, select: true, activate: true })
   }
 
   // 加载已保存草稿：必须等 GrapesJS 画布 iframe 就绪（load 事件）——过早 setComponents 会被画布重建静默丢弃
@@ -303,9 +305,16 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="atb-editor__body">
-      <!-- 左侧组件栏：GrapesJS 原生 block 面板挂载点（拖拽源，blocks 由契约接口动态注册） -->
+      <!-- 左侧栏：组件（GrapesJS 原生 block 拖拽源）+ 图层（树结构/层级拖拽） -->
       <aside class="atb-sidebar">
-        <div id="atb-blocks-host" />
+        <el-tabs class="atb-sidebar__tabs">
+          <el-tab-pane label="组件">
+            <div id="atb-blocks-host" />
+          </el-tab-pane>
+          <el-tab-pane label="图层">
+            <div id="atb-layers-host" />
+          </el-tab-pane>
+        </el-tabs>
       </aside>
 
       <!-- 中间画布 -->
@@ -388,6 +397,72 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   border-right: 1px solid var(--el-border-color-light);
   flex-shrink: 0;
+}
+.atb-sidebar__tabs :deep(.el-tabs__header) {
+  margin-bottom: 0;
+}
+.atb-sidebar__tabs :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+}
+.atb-sidebar__tabs :deep(.el-tab-pane) {
+  padding: 0;
+}
+/* 图层管理器：行高/字号适配 + 层级缩进（GrapesJS 自带缩进，这里只调密度） */
+.atb-sidebar :deep(.gjs-layer-title) {
+  padding: 4px 6px;
+  font-size: 13px;
+}
+.atb-sidebar :deep(.gjs-layer-count) {
+  display: none;
+}
+/* 组件栏（GrapesJS 动态插入，需 :deep 覆盖）：分类标题 + block 卡片化（缩略图 + 名称横排） */
+.atb-sidebar :deep(.gjs-blocks-cs) {
+  padding: 8px;
+}
+.atb-sidebar :deep(.gjs-block-category-title) {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  letter-spacing: 0.5px;
+  padding: 10px 4px 6px;
+  background: transparent;
+  border: none;
+}
+.atb-sidebar :deep(.gjs-block) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+  box-shadow: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.atb-sidebar :deep(.gjs-block:hover) {
+  border-color: var(--el-color-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.atb-sidebar :deep(.gjs-block__media) {
+  color: var(--el-text-color-secondary);
+  flex-shrink: 0;
+  min-width: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+}
+.atb-sidebar :deep(.gjs-block:hover .gjs-block__media) {
+  color: var(--el-color-primary);
+}
+.atb-sidebar :deep(.gjs-block-label) {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--el-text-color-regular);
+  padding: 0;
 }
 .atb-canvas {
   flex: 1;
