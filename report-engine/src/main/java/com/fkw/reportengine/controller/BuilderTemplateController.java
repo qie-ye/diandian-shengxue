@@ -1,6 +1,8 @@
 package com.fkw.reportengine.controller;
 
+import com.fkw.common.ApiException;
 import com.fkw.common.ApiResponse;
+import com.fkw.common.ErrorCode;
 import com.fkw.reportengine.atb.AtbValidation;
 import com.fkw.reportengine.atb.render.BuilderRenderService;
 import com.fkw.reportengine.entity.AtbTemplate;
@@ -93,14 +95,14 @@ public class BuilderTemplateController {
     public ApiResponse<AtbTemplateService.SaveResult> save(@RequestBody SaveTemplateRequest req) {
         permissionService.require("builder.save");
         return ApiResponse.success(templateService.save(
-                req.getTemplateCode(), req.getName(), req.getContent(), req.getRevision()));
+                req.getTemplateCode(), req.getName(), contentAsString(req.getContent()), req.getRevision()));
     }
 
     @Operation(summary = "模板校验(dry-run)", description = "不落库；AI 生成物沙盒同入口")
     @PostMapping("/templates/validate")
     public ApiResponse<AtbValidation> validate(@RequestBody SaveTemplateRequest req) {
         permissionService.require("builder.view");
-        return ApiResponse.success(templateService.validate(req.getTemplateCode(), req.getContent()));
+        return ApiResponse.success(templateService.validate(req.getTemplateCode(), contentAsString(req.getContent())));
     }
 
     // ============================================================
@@ -113,7 +115,7 @@ public class BuilderTemplateController {
         permissionService.require("builder.view");
         boolean mockAgent = req.getMockAgent() == null || req.getMockAgent();
         return ApiResponse.success(templateService.preview(
-                req.getContent(), req.getTemplateCode(), req.getSource(), req.getPreviewData(), mockAgent));
+                contentAsString(req.getContent()), req.getTemplateCode(), req.getSource(), req.getPreviewData(), mockAgent));
     }
 
     // ============================================================
@@ -212,19 +214,34 @@ public class BuilderTemplateController {
         @NotBlank
         private String templateCode;
         private String name;
-        @NotBlank
-        private String content;
+        /** Component Tree：兼容 JSON 对象（API 设计示例形态）与字符串（前端 gjsToTree 形态） */
+        private Object content;
         private Integer revision;
     }
 
     @Data
     public static class PreviewRequest {
-        private String content;
+        /** Component Tree：兼容 JSON 对象与字符串（同 SaveTemplateRequest.content） */
+        private Object content;
         private String templateCode;
         private String source;
         private Map<String, Object> previewData;
         private Boolean mockAgent;
     }
+
+    /** content 规范化：字符串原样；Map/List（JSON 对象形态）序列化为字符串 */
+    private static String contentAsString(Object content) {
+        if (content == null) return null;
+        if (content instanceof String s) return s;
+        try {
+            return CONTENT_MAPPER.writeValueAsString(content);
+        } catch (Exception e) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "content 不是合法的模板树 JSON");
+        }
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper CONTENT_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     @Data
     public static class PublishTemplateRequest {

@@ -137,7 +137,12 @@ public class AtbTemplateService {
         // 树校验：硬错误拒绝保存；软错误标红可存
         AtbValidation validation = treeValidator.validate(content);
         if (validation.hasHard()) {
-            throw new ApiException(ErrorCode.BUILDER_TREE_INVALID, "模板树硬校验失败（拒绝保存）");
+            // 11007 明细透出（API 设计 §3.2：拒绝保存时携带错误明细，前端 toast 直接定位节点）
+            List<AtbValidation.Issue> hard = validation.hard();
+            String detail = hard.stream().limit(3).map(AtbValidation.Issue::toString)
+                    .collect(java.util.stream.Collectors.joining("；"));
+            if (hard.size() > 3) detail += "；等 " + hard.size() + " 处硬错误";
+            throw new ApiException(ErrorCode.BUILDER_TREE_INVALID, "拒绝保存 — " + detail);
         }
 
         AtbTemplateDraft draft = draftRepository.findByTemplateId(main.getId()).orElse(null);
