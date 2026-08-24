@@ -72,6 +72,13 @@ const nameIndex = computed<Record<string, string>>(() => {
   return idx
 })
 
+/** 容器组件 code 集合（非容器 droppable=false，画布源头禁止非法嵌套） */
+const containerCodes = computed<Set<string>>(() => {
+  const s = new Set<string>()
+  for (const g of groups.value) for (const c of g.components) if (c.container) s.add(c.componentCode)
+  return s
+})
+
 function findContract(code: string): ComponentContract | null {
   return contractIndex.value[code] || null
 }
@@ -206,7 +213,7 @@ async function loadDraft() {
     currentRevision.value = draft.revision
     currentVersion.value = draft.baseVersion
     const root = parseTree(draft.content)
-    editor.setComponents(treeToGjs(root, nameIndex.value))
+    editor.setComponents(treeToGjs(root, nameIndex.value, containerCodes.value))
   } catch {
     // 模板不存在或未保存草稿：留空画布（新建场景）
   }

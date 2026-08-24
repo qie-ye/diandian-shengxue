@@ -74,8 +74,9 @@ function placeholderNode(label: string): Record<string, unknown> {
  * 树节点 → GrapesJS component 定义。
  * @param node ATB 节点（page 根时取其 children）
  * @param names componentCode → 中文名映射（占位标签用；缺省回退 componentCode）
+ * @param containers 容器组件 code 集合——非容器 droppable=false，画布源头禁止非法嵌套（Schema §8.2 硬规则的前端防线）
  */
-export function treeToGjsNode(node: AtbNode, names?: Record<string, string>): Record<string, unknown> {
+export function treeToGjsNode(node: AtbNode, names?: Record<string, string>, containers?: Set<string>): Record<string, unknown> {
   const attrs: Record<string, string> = {
     'data-atb-id': node.id || nanoid12(),
     'data-atb-code': node.componentCode,
@@ -84,8 +85,10 @@ export function treeToGjsNode(node: AtbNode, names?: Record<string, string>): Re
   if (node.dataSource) attrs['data-atb-ds'] = JSON.stringify(node.dataSource)
   if (node.style && Object.keys(node.style).length > 0) attrs['data-atb-style'] = JSON.stringify(node.style)
   const gjs: Record<string, unknown> = { tagName: 'div', attributes: attrs }
+  // 非容器组件禁止拖入子组件（24 组件仅 section/grid_2col 是容器），否则保存时触发服务端 11007 硬校验
+  if (containers && !containers.has(node.componentCode)) gjs.droppable = false
   if (node.children && node.children.length > 0) {
-    gjs.components = node.children.map((c) => treeToGjsNode(c, names))
+    gjs.components = node.children.map((c) => treeToGjsNode(c, names, containers))
   } else {
     // 无子节点时挂占位子节点，保证拖入/载入的组件在画布上可见可点（拖入与载入同一路径，行为一致）
     gjs.components = [placeholderNode(names?.[node.componentCode] || node.componentCode)]
@@ -94,8 +97,8 @@ export function treeToGjsNode(node: AtbNode, names?: Record<string, string>): Re
 }
 
 /** 顶层 ATB 节点数组 → GrapesJS components */
-export function treeToGjs(root: AtbNode, names?: Record<string, string>): Record<string, unknown>[] {
-  return (root.children || []).map((c) => treeToGjsNode(c, names))
+export function treeToGjs(root: AtbNode, names?: Record<string, string>, containers?: Set<string>): Record<string, unknown>[] {
+  return (root.children || []).map((c) => treeToGjsNode(c, names, containers))
 }
 
 /** 从 GrapesJS 顶层 DOM 元素还原 ATB 节点 */
@@ -204,7 +207,8 @@ export function contractToBlocks(groups: { category: string; name: string; compo
         label: c.name,
         category: g.name,
         media: blockMedia(c.componentCode, g.category),
-        content: treeToGjsNode(node, { [c.componentCode]: c.name }),
+        content: treeToGjsNode(node, { [c.componentCode]: c.name },
+          c.container ? new Set([c.componentCode]) : new Set()),
         select: true,
         activate: true,
       })
