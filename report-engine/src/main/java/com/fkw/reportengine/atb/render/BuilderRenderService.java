@@ -142,6 +142,22 @@ public class BuilderRenderService {
             .atb-chart__legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:6px 0 2px;font-size:12px;color:var(--t-textPrimary,#475569);}
             .atb-chart__legend-item{display:inline-flex;align-items:center;gap:5px;}
             .atb-chart__legend-dot{width:10px;height:10px;border-radius:50%;display:inline-block;}
+            /* ---- 院校金字塔（pyramid_chart） ---- */
+            .atb-pyramid{display:flex;flex-direction:column;align-items:center;gap:2px;margin:8px 0;}
+            .atb-pyramid__level{display:flex;align-items:center;gap:8px;border:1px solid var(--t-border,#e5e9f0);border-radius:6px;\\
+            padding:7px 10px;background:var(--t-surface,#fff);box-sizing:border-box;}
+            .atb-pyramid__level.target{border-left:4px solid #2563eb;background:#eff6ff;}
+            .atb-pyramid__level.current{border-left:4px solid #d97706;background:#fffbeb;}
+            .atb-pyramid__level.safe{border-left:4px solid #16a34a;background:#f0fdf4;}
+            .atb-pyramid__badge{flex:0 0 auto;min-width:28px;text-align:center;font-size:11px;font-weight:700;\\
+            color:var(--t-primary,#1f3d7a);background:var(--t-background,#f1f5f9);border-radius:4px;padding:2px 5px;}
+            .atb-pyramid__body{flex:1;}
+            .atb-pyramid__name{font-weight:600;font-size:13px;color:var(--t-textPrimary,#1e293b);}
+            .atb-pyramid__mark{display:inline-block;font-size:10px;font-weight:600;border-radius:3px;padding:0 5px;margin-left:6px;vertical-align:1px;}
+            .atb-pyramid__mark.target{color:#2563eb;background:#dbeafe;}
+            .atb-pyramid__mark.current{color:#d97706;background:#fef3c7;}
+            .atb-pyramid__mark.safe{color:#16a34a;background:#dcfce7;}
+            .atb-pyramid__schools,.atb-pyramid__job{font-size:11px;color:var(--t-textSecondary,#64748b);}
             /* ---- 降级/错误占位（§9.3） ---- */
             .atb-degraded{border:1px dashed var(--t-border,#cbd5e1);border-radius:8px;padding:18px;\\
             text-align:center;color:var(--t-border,#94a3b8);background:var(--t-background,#f8fafc);margin:10px 0;}
