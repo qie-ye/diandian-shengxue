@@ -1,7 +1,6 @@
 package com.fkw.reportengine.controller;
 
 import com.fkw.common.ApiResponse;
-import com.fkw.reportengine.entity.ReportIntervention;
 import com.fkw.reportengine.service.AdminPermissionService;
 import com.fkw.reportengine.service.ReportAdminService;
 import com.fkw.reportengine.service.ReportGenerationService;
@@ -16,7 +15,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -38,7 +36,7 @@ public class ReportAdminController {
 
     // ============ 报告记录 ============
 
-    @Operation(summary = "报告记录列表", description = "投影查询，不含 html_content 大字段；服务端分页 + 真实 total")
+    @Operation(summary = "报告记录列表", description = "投影查询，不含 html_content 大字段；服务端分页 + 真实 total；templateKeyword 支持模板编码/中文名模糊搜索")
     @GetMapping("/records")
     public ApiResponse<Map<String, Object>> records(
             @RequestParam(required = false) String status,
@@ -48,10 +46,11 @@ public class ReportAdminController {
             @RequestParam(defaultValue = "50") int size,
             @RequestParam(required = false) String taskId,
             @RequestParam(required = false) String startDate,
-            @RequestParam(required = false) String endDate) {
+            @RequestParam(required = false) String endDate,
+            @RequestParam(required = false) String templateKeyword) {
         permissionService.require("report.view");
         ReportAdminService.PageResult<Map<String, Object>> pr =
-                reportAdminService.listReports(status, templateCode, reviewStatus, page, size, taskId, startDate, endDate);
+                reportAdminService.listReports(status, templateCode, reviewStatus, page, size, taskId, startDate, endDate, templateKeyword);
         return ApiResponse.success(Map.of("content", pr.content(), "total", pr.total()));
     }
 
@@ -115,14 +114,15 @@ public class ReportAdminController {
 
     // ============ 人工干预站内信 ============
 
-    @Operation(summary = "干预站内信列表", description = "按状态过滤（null=全部），数据库分页 + 真实 total")
+    @Operation(summary = "干预站内信列表", description = "按状态过滤（null=全部）+ 关键字模糊搜索（taskId/模板编码/模板中文名），数据库分页 + 真实 total")
     @GetMapping("/interventions")
     public ApiResponse<Map<String, Object>> interventions(
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size) {
+            @RequestParam(defaultValue = "50") int size,
+            @RequestParam(required = false) String keyword) {
         permissionService.require("report.view");
-        org.springframework.data.domain.Page<ReportIntervention> p = interventionService.list(status, page, size);
+        org.springframework.data.domain.Page<Map<String, Object>> p = interventionService.list(status, page, size, keyword);
         return ApiResponse.success(Map.of("content", p.getContent(), "total", p.getTotalElements()));
     }
 

@@ -3,14 +3,19 @@ package com.fkw.reportengine.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 管理端报告记录服务 — 供运营查看用户生成的报告内容与质量（投影查询，避免 LONGTEXT 大字段全量传输）。
@@ -25,18 +30,19 @@ public class ReportAdminService {
     /**
      * 报告记录列表（投影，不含 html_content / data_context_snapshot 大字段）。
      *
-     * @param status         SUCCESS/FAILED/PENDING/GENERATING，空=全部
-     * @param templateCode   模板编码过滤，空=全部
-     * @param reviewStatus   PENDING/APPROVED/AUTO_RELEASED，空=全部
-     * @param page           页码（0 基）
-     * @param size           每页条数（默认 50）
-     * @param taskId         taskId 精确匹配，空=全部
-     * @param startDate      起始日期（含当天 00:00:00），空=全部
-     * @param endDate        结束日期（含当天 23:59:59），空=全部
+     * @param status            SUCCESS/FAILED/PENDING/GENERATING，空=全部
+     * @param templateCode      模板编码精确过滤，空=全部
+     * @param reviewStatus      PENDING/APPROVED/AUTO_RELEASED，空=全部
+     * @param page              页码（0 基）
+     * @param size              每页条数（默认 50）
+     * @param taskId            taskId 精确匹配，空=全部
+     * @param startDate         起始日期（含当天 00:00:00），空=全部
+     * @param endDate           结束日期（含当天 23:59:59），空=全部
+     * @param templateKeyword   模板编码或模板中文名模糊搜索（LIKE），空=全部
      */
     public PageResult<Map<String, Object>> listReports(String status, String templateCode, String reviewStatus,
                                                        int page, int size, String taskId,
-                                                       String startDate, String endDate) {
+                                                       String startDate, String endDate, String templateKeyword) {
         StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
         if (status != null && !status.isBlank()) {
@@ -46,6 +52,14 @@ public class ReportAdminService {
         if (templateCode != null && !templateCode.isBlank()) {
             where.append("AND template_code = ? ");
             args.add(templateCode);
+        }
+        if (templateKeyword != null && !templateKeyword.isBlank()) {
+            // 模板编码 or 模板中文名称 模糊匹配（t_report_template 同库 EXISTS 关联）
+            String kw = "%" + templateKeyword.trim() + "%";
+            where.append("AND (template_code LIKE ? OR EXISTS (SELECT 1 FROM t_report_template t ")
+                 .append("WHERE t.template_code = t_report_generation_log.template_code AND t.template_name LIKE ?)) ");
+            args.add(kw);
+            args.add(kw);
         }
         if (reviewStatus != null && !reviewStatus.isBlank()) {
             where.append("AND review_status = ? ");
@@ -95,7 +109,65 @@ public class ReportAdminService {
             log.warn("[ReportAdmin] 报告记录查询失败: error={}", e.getMessage());
             content = List.of();
         }
+        enrichWithNames(content);
         return new PageResult<>(content, total);
+    }
+
+    /**
+     * 批量补充展示字段：模板中文名（t_report_template）+ 小程序用户昵称（member_user）。
+     *
+     * <p>member_user 为小程序端账号表（Yudao 软删），与报告引擎同库共享；
+     * 缺失/异常时降级为空，不阻断主列表加载（模板名映射失败仅记录 warn）。
+     */
+    public void enrichWithNames(List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) return;
+
+        // 1) 模板中文名映射（t_report_template 必在同库）
+        Set<String> codes = new LinkedHashSet<>();
+        for (Map<String, Object> r : rows) {
+            Object code = r.get("templateCode");
+            if (code != null) codes.add(String.valueOf(code));
+        }
+        if (!codes.isEmpty()) {
+            try {
+                Map<String, String> nameByCode = new HashMap<>();
+                String in = String.join(",", Collections.nCopies(codes.size(), "?"));
+                jdbcTemplate.query(
+                        "SELECT template_code, template_name FROM t_report_template WHERE template_code IN (" + in + ")",
+                        (RowCallbackHandler) rs -> nameByCode.put(rs.getString(1), rs.getString(2)),
+                        codes.toArray());
+                for (Map<String, Object> r : rows) {
+                    r.put("templateName", nameByCode.get(String.valueOf(r.get("templateCode"))));
+                }
+            } catch (Exception e) {
+                log.warn("[ReportAdmin] 模板中文名映射失败(降级显示编码): error={}", e.getMessage());
+            }
+        }
+
+        // 2) 小程序用户昵称映射（member_user 缺失表/字段变更时降级为空，不阻断）
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (Map<String, Object> r : rows) {
+            Object uid = r.get("userId");
+            if (uid instanceof Number n) userIds.add(n.longValue());
+        }
+        if (!userIds.isEmpty()) {
+            try {
+                Map<Long, String> nickByUserId = new HashMap<>();
+                String in = String.join(",", Collections.nCopies(userIds.size(), "?"));
+                jdbcTemplate.query(
+                        "SELECT id, nickname FROM member_user WHERE deleted = 0 AND id IN (" + in + ")",
+                        (RowCallbackHandler) rs -> nickByUserId.put(rs.getLong(1), rs.getString(2)),
+                        userIds.toArray());
+                for (Map<String, Object> r : rows) {
+                    Object uid = r.get("userId");
+                    if (uid instanceof Number n) {
+                        r.put("userName", nickByUserId.get(n.longValue()));
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("[ReportAdmin] 用户昵称映射失败(降级显示userId): error={}", e.getMessage());
+            }
+        }
     }
 
     /** 分页响应载体：当前页数据 + 真实总数 */

@@ -5,14 +5,20 @@ import com.fkw.reportengine.repository.ReportInterventionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 报告内容兜底失败人工干预站内信服务。
@@ -29,6 +35,8 @@ public class ReportInterventionService {
     public static final String STATUS_RESOLVED = "RESOLVED";
 
     private final ReportInterventionRepository repository;
+    private final JdbcTemplate jdbcTemplate;
+    private final ReportAdminService reportAdminService;
 
     /**
      * 内容兜底失败 → 落站内信（异步，非致命）。
@@ -60,16 +68,73 @@ public class ReportInterventionService {
         }
     }
 
-    /** 管理端列表：按状态过滤（null=全部），PENDING 优先、时间倒序，数据库分页 */
+    /** 管理端列表：状态过滤 + 关键字模糊搜索（taskId/模板编码/模板中文名），时间倒序，数据库分页 */
     @Transactional(readOnly = true)
-    public Page<ReportIntervention> list(String status, int page, int size) {
+    public Page<Map<String, Object>> list(String status, int page, int size, String keyword) {
         int pageNo = Math.max(0, page);
         int pageSize = Math.max(1, Math.min(100, size));
-        PageRequest pageable = PageRequest.of(pageNo, pageSize, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
-        if (status == null || status.isBlank()) {
-            return repository.findAll(pageable);
+
+        StringBuilder where = new StringBuilder(" WHERE 1=1 ");
+        List<Object> args = new ArrayList<>();
+        if (status != null && !status.isBlank()) {
+            where.append("AND status = ? ");
+            args.add(status);
         }
-        return repository.findByStatus(status, pageable);
+        if (keyword != null && !keyword.isBlank()) {
+            // taskId / 模板编码 / 模板中文名 模糊匹配（t_report_template 同库 EXISTS 关联）
+            String kw = "%" + keyword.trim() + "%";
+            where.append("AND (task_id LIKE ? OR template_code LIKE ? OR EXISTS (SELECT 1 FROM t_report_template t ")
+                 .append("WHERE t.template_code = t_report_intervention.template_code AND t.template_name LIKE ?)) ");
+            args.add(kw);
+            args.add(kw);
+            args.add(kw);
+        }
+
+        long total = 0;
+        try {
+            Long n = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_report_intervention" + where,
+                    Long.class, args.toArray());
+            total = n != null ? n : 0L;
+        } catch (Exception e) {
+            log.warn("[ReportIntervention] 站内信 COUNT 查询失败: error={}", e.getMessage());
+        }
+
+        List<Map<String, Object>> content;
+        try {
+            StringBuilder sql = new StringBuilder();
+            sql.append("SELECT id, task_id, template_code, student_id, user_id, degraded_sections, reason, status, message, ")
+               .append("handled_by, handled_at, created_at, updated_at ")
+               .append("FROM t_report_intervention").append(where)
+               // 与旧 JPA 排序一致：时间倒序 + id 倒序保证稳定
+               .append(" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?");
+            List<Object> pageArgs = new ArrayList<>(args);
+            pageArgs.add(pageSize);
+            pageArgs.add(pageNo * pageSize);
+            content = jdbcTemplate.query(sql.toString(), this::rowToMap, pageArgs.toArray());
+        } catch (Exception e) {
+            log.warn("[ReportIntervention] 站内信列表查询失败: error={}", e.getMessage());
+            content = List.of();
+        }
+        reportAdminService.enrichWithNames(content);
+        return new PageImpl<>(content, PageRequest.of(pageNo, pageSize), total);
+    }
+
+    private Map<String, Object> rowToMap(ResultSet rs, int rowNum) throws SQLException {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", rs.getLong("id"));
+        m.put("taskId", rs.getString("task_id"));
+        m.put("templateCode", rs.getString("template_code"));
+        m.put("studentId", rs.getLong("student_id"));
+        m.put("userId", rs.getLong("user_id"));
+        m.put("degradedSections", rs.getString("degraded_sections"));
+        m.put("reason", rs.getString("reason"));
+        m.put("status", rs.getString("status"));
+        m.put("message", rs.getString("message"));
+        m.put("handledBy", rs.getString("handled_by"));
+        m.put("handledAt", rs.getTimestamp("handled_at") != null ? String.valueOf(rs.getTimestamp("handled_at")) : null);
+        m.put("createdAt", String.valueOf(rs.getTimestamp("created_at")));
+        m.put("updatedAt", String.valueOf(rs.getTimestamp("updated_at")));
+        return m;
     }
 
     /** 待处理数量（管理端角标） */

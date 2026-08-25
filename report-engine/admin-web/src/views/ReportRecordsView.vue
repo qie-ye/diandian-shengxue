@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listReportRecords,
@@ -23,10 +23,13 @@ const reportPending = useReportPendingStore()
 const records = ref<ReportRecord[]>([])
 const loadingRecords = ref(false)
 const statusFilter = ref('')
-const templateFilter = ref('')
+const templateKeyword = ref('')
 const reviewFilter = ref('')
 const taskIdFilter = ref('')
 const dateRange = ref<[string, string] | null>(null)
+/** taskId 列显隐（可勾选开关，默认显示；选择持久化到本地） */
+const showTaskIdCol = ref(localStorage.getItem('reportRecords.showTaskId') !== '0')
+watch(showTaskIdCol, (v) => localStorage.setItem('reportRecords.showTaskId', v ? '1' : '0'))
 // 报告记录分页状态（独立）
 const recordsPage = ref(1)
 const recordsSize = ref(50)
@@ -40,13 +43,14 @@ async function loadRecords() {
     // API page 0 基：UI currentPage - 1
     const res = await listReportRecords(
       statusFilter.value || undefined,
-      templateFilter.value || undefined,
+      undefined,
       reviewFilter.value || undefined,
       recordsPage.value - 1,
       recordsSize.value,
       taskIdFilter.value || undefined,
       dateRange.value?.[0],
       dateRange.value?.[1],
+      templateKeyword.value || undefined,
     )
     if (seq !== recordsReqSeq) return // 请求乱序：旧请求不覆盖新结果
     records.value = res.content
@@ -65,7 +69,7 @@ function searchRecords() {
 }
 function resetRecords() {
   statusFilter.value = ''
-  templateFilter.value = ''
+  templateKeyword.value = ''
   reviewFilter.value = ''
   taskIdFilter.value = ''
   dateRange.value = null
@@ -128,6 +132,7 @@ const interventions = ref<Intervention[]>([])
 const loadingInterventions = ref(false)
 const pendingCount = ref(0)
 const interventionFilter = ref('')
+const interventionKeyword = ref('')
 // 人工干预分页状态（独立）
 const interventionsPage = ref(1)
 const interventionsSize = ref(50)
@@ -138,7 +143,12 @@ async function loadInterventions() {
   const seq = ++interventionsReqSeq
   loadingInterventions.value = true
   try {
-    const res = await listInterventions(interventionFilter.value || undefined, interventionsPage.value - 1, interventionsSize.value)
+    const res = await listInterventions(
+      interventionFilter.value || undefined,
+      interventionsPage.value - 1,
+      interventionsSize.value,
+      interventionKeyword.value || undefined,
+    )
     if (seq !== interventionsReqSeq) return
     interventions.value = res.content
     interventionsTotal.value = res.total
@@ -325,6 +335,16 @@ function reviewUntilText(row: ReportRecord): string {
   if (!row.reviewUntil) return '-'
   return new Date(row.reviewUntil).toLocaleString('zh-CN', { hour12: false })
 }
+
+/** 模板列显示：优先中文名，缺省回退编码（悬停可看编码） */
+function templateLabel(row: { templateCode: string; templateName?: string | null }): string {
+  return row.templateName || row.templateCode
+}
+
+/** 归属用户列显示：直接映射小程序用户昵称，缺省回退 userId */
+function userLabel(row: { userId: number; userName?: string | null }): string {
+  return row.userName || String(row.userId) || '-'
+}
 </script>
 
 <template>
@@ -342,7 +362,20 @@ function reviewUntilText(row: ReportRecord): string {
         </div>
         <el-table :data="pendingReviews" v-loading="loadingPending" size="small" max-height="560">
           <el-table-column prop="taskId" label="taskId" min-width="200" />
-          <el-table-column prop="templateCode" label="模板" width="150" />
+          <el-table-column label="模板" width="180" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tooltip :content="row.templateCode" placement="top" :disabled="!row.templateName">
+                <span>{{ templateLabel(row) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column label="归属用户" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tooltip :content="`userId: ${row.userId}`" placement="top" :disabled="!row.userName">
+                <span>{{ userLabel(row) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
           <el-table-column prop="reportTitle" label="报告名" min-width="180" show-overflow-tooltip />
           <el-table-column prop="level" label="等级" width="70" />
           <el-table-column label="审核截止" width="170">
@@ -384,7 +417,7 @@ function reviewUntilText(row: ReportRecord): string {
             <el-option label="已放行" value="APPROVED" />
             <el-option label="自动放行" value="AUTO_RELEASED" />
           </el-select>
-          <el-input v-model="templateFilter" placeholder="模板编码（模糊）" clearable style="width: 170px" @keyup.enter="searchRecords" />
+          <el-input v-model="templateKeyword" placeholder="模板编码/名称（模糊）" clearable style="width: 190px" @keyup.enter="searchRecords" @clear="searchRecords" />
           <el-input v-model="taskIdFilter" placeholder="taskId（精确）" clearable style="width: 240px" @keyup.enter="searchRecords" />
           <el-date-picker
             v-model="dateRange"
@@ -398,14 +431,28 @@ function reviewUntilText(row: ReportRecord): string {
           />
           <el-button type="primary" @click="searchRecords">查询</el-button>
           <el-button @click="resetRecords">重置</el-button>
+          <el-checkbox v-model="showTaskIdCol" style="margin-left: 8px;">显示 taskId</el-checkbox>
         </div>
         <el-table :data="records" v-loading="loadingRecords" size="small" max-height="560">
-          <el-table-column prop="taskId" label="taskId" min-width="200">
+          <el-table-column v-if="showTaskIdCol" prop="taskId" label="taskId" min-width="200">
             <template #default="{ row }">
               <el-link type="primary" @click="openPreview(row)">{{ row.taskId }}</el-link>
             </template>
           </el-table-column>
-          <el-table-column prop="templateCode" label="模板" width="150" />
+          <el-table-column label="模板" width="180" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tooltip :content="row.templateCode" placement="top" :disabled="!row.templateName">
+                <span>{{ templateLabel(row) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column label="归属用户" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tooltip :content="`userId: ${row.userId}`" placement="top" :disabled="!row.userName">
+                <span>{{ userLabel(row) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
           <el-table-column prop="reportTitle" label="报告名" min-width="180" show-overflow-tooltip />
           <el-table-column label="状态" width="110">
             <template #default="{ row }">
@@ -437,7 +484,7 @@ function reviewUntilText(row: ReportRecord): string {
           </el-table-column>
         </el-table>
         <el-empty v-if="!records.length && !loadingRecords" description="暂无报告记录">
-          <el-button v-if="statusFilter || templateFilter || reviewFilter || taskIdFilter || dateRange" size="small" type="primary" @click="resetRecords">
+          <el-button v-if="statusFilter || templateKeyword || reviewFilter || taskIdFilter || dateRange" size="small" type="primary" @click="resetRecords">
             重置筛选
           </el-button>
         </el-empty>
@@ -463,12 +510,26 @@ function reviewUntilText(row: ReportRecord): string {
             <el-option label="待处理" value="PENDING" />
             <el-option label="已处理" value="RESOLVED" />
           </el-select>
+          <el-input v-model="interventionKeyword" placeholder="taskId/模板编码/模板名称（模糊）" clearable style="width: 260px" @keyup.enter="searchInterventions" @clear="searchInterventions" />
           <el-button @click="loadInterventions">刷新</el-button>
         </div>
         <el-table :data="interventions" v-loading="loadingInterventions" size="small" max-height="560">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="taskId" label="taskId" min-width="200" />
-          <el-table-column prop="templateCode" label="模板" width="150" />
+          <el-table-column label="模板" width="180" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tooltip :content="row.templateCode" placement="top" :disabled="!row.templateName">
+                <span>{{ templateLabel(row) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column label="归属用户" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tooltip :content="`userId: ${row.userId}`" placement="top" :disabled="!row.userName">
+                <span>{{ userLabel(row) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
           <el-table-column label="缺失/降级板块" min-width="240">
             <template #default="{ row }">
               <template v-if="row.degradedSections">
@@ -576,6 +637,8 @@ function reviewUntilText(row: ReportRecord): string {
 }
 .filter-bar {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-bottom: 12px;
 }

@@ -5,6 +5,10 @@ import type { PageResult } from '@/api/http'
 export interface ReportRecord {
   taskId: string
   templateCode: string
+  /** 模板中文名（后端按 templateCode 关联 t_report_template 补充） */
+  templateName?: string | null
+  /** 小程序用户昵称（后端按 userId 关联 member_user 补充；未打通时为空） */
+  userName?: string | null
   studentId: number
   userId: number
   level: number
@@ -28,6 +32,10 @@ export interface Intervention {
   id: number
   taskId: string
   templateCode: string
+  /** 模板中文名（后端补充） */
+  templateName?: string | null
+  /** 小程序用户昵称（后端补充） */
+  userName?: string | null
   studentId: number
   userId: number
   degradedSections: string | null
@@ -49,6 +57,7 @@ export function listReportRecords(
   taskId?: string,
   startDate?: string,
   endDate?: string,
+  templateKeyword?: string,
 ): Promise<PageResult<ReportRecord>> {
   const q = new URLSearchParams()
   if (status) q.set('status', status)
@@ -59,6 +68,7 @@ export function listReportRecords(
   if (taskId) q.set('taskId', taskId)
   if (startDate) q.set('startDate', startDate)
   if (endDate) q.set('endDate', endDate)
+  if (templateKeyword) q.set('templateKeyword', templateKeyword)
   return apiFetch<PageResult<ReportRecord>>(`/api/admin/report/records?${q.toString()}`)
 }
 
@@ -82,11 +92,12 @@ export async function getReportHtml(taskId: string): Promise<string> {
   return await resp.text()
 }
 
-export function listInterventions(status?: string, page = 0, size = 50): Promise<PageResult<Intervention>> {
+export function listInterventions(status?: string, page = 0, size = 50, keyword?: string): Promise<PageResult<Intervention>> {
   const q = new URLSearchParams()
   if (status) q.set('status', status)
   q.set('page', String(page))
   q.set('size', String(size))
+  if (keyword) q.set('keyword', keyword)
   return apiFetch<PageResult<Intervention>>(`/api/admin/report/interventions?${q.toString()}`)
 }
 
