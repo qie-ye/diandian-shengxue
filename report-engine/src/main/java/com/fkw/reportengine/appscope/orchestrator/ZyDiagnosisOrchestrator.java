@@ -3,6 +3,7 @@ package com.fkw.reportengine.appscope.orchestrator;
 import com.fkw.common.ErrorCode;
 import com.fkw.common.ApiException;
 import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
+import com.fkw.reportengine.appscope.core.AgentScopeConfig;
 import com.fkw.reportengine.client.DataAssetClient;
 import com.fkw.reportengine.appscope.core.RuntimeContextFactory;
 import com.fkw.reportengine.appscope.output.ZyRationalityOutput;
@@ -17,6 +18,7 @@ import io.agentscope.core.message.UserMessage;
 import io.github.haibiiin.json.repair.JSONRepair;
 import io.github.haibiiin.json.repair.JSONRepairConfig;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -24,6 +26,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.Semaphore;
 
 /**
  * 志愿分析报告三Agent编排器
@@ -47,9 +50,34 @@ public class ZyDiagnosisOrchestrator {
 
     private final DataAssetClient dataAssetClient;
 
+    /**
+     * 志愿分析 AI 阶段的并发护栏：限制同一时刻进入 DeepSeek 的模型调用数。
+     *
+     * <p>背景：短时间连续（改省份/改选科后多次点击）并发生成多份报告时，每份报告会并行跑
+     * a1/a2/a2b 三个 Agent、随后串行 a3，共 4 次独立 Agent 调用；两份报告并发即最多约 8 次
+     * 同时打向同一个 DeepSeek 端点，端点被打满后单次调用延迟暴涨、超过 45s AGENT_TIMEOUT 又被重试，
+     * 形成正反馈，整段 AI 阶段被拖向/超过外层 180s 预算，前端进度停在"生成中(60%)"不动 → 表现为
+     * "卡住生成"。
+     *
+     * <p>用公平信号量把并发模型调用限制在 {@code agentscope.max-concurrency}（默认 6），
+     * 让并发的多份报告排队、错峰调用而不是集体打爆端点；每个调用都接近其理想延迟（快），
+     * AI 阶段整体反而更快收敛在预算内。轻载单份报告无竞争，行为与改动前完全一致。
+     */
+    private final Semaphore aiConcurrency;
+
     public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder, DataAssetClient dataAssetClient) {
+        this(agentBuilder, dataAssetClient, null);
+    }
+
+    @Autowired
+    public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder, DataAssetClient dataAssetClient,
+                                   AgentScopeConfig config) {
         this.agentBuilder = agentBuilder;
         this.dataAssetClient = dataAssetClient;
+        int permits = (config != null && config.getMaxConcurrency() > 0)
+                ? config.getMaxConcurrency() : 6;
+        this.aiConcurrency = new Semaphore(permits, true);
+        log.info("[ZyDiagnosis] AI 并发护栏: maxConcurrency={}", permits);
     }
 
     /**
@@ -57,6 +85,19 @@ public class ZyDiagnosisOrchestrator {
      */
     public Mono<String> analyze(String taskId, Long userId, Long studentId, int level,
                                  Map<String, Object> dataContext, String province, String batch) {
+        return analyze(taskId, userId, studentId, level, dataContext, province, batch, null);
+    }
+
+    /**
+     * 志愿分析报告编排入口（可携带 AI 阶段进度回调）。
+     *
+     * <p>{@code progress} 非空时，在 a1/a2/a2b/a3 各 Agent 完成时回调目标百分比，
+     * 供上层细分 AI 阶段进度——避免并行 AI 期间前端长时间停在"生成中(60%)"不动（"卡住生成"体感）。
+     * 百分比区间约定与本编排器外层阶段一致：60=AI 开始，65/72/78/80 = a1/a2/a2b/a3 完成，结束回到外层 80。
+     */
+    public Mono<String> analyze(String taskId, Long userId, Long studentId, int level,
+                                 Map<String, Object> dataContext, String province, String batch,
+                                 java.util.function.Consumer<Integer> progress) {
         log.info("[ZyDiagnosis] 开始分析: taskId={}, userId={}, studentId={}, level={}", taskId, userId, studentId, level);
 
         @SuppressWarnings("unchecked")
@@ -97,6 +138,12 @@ public class ZyDiagnosisOrchestrator {
         boolean needRecommend   = true;   // Agent 3: 始终执行
         boolean needEmployment  = true;   // Agent 2: 始终执行
 
+        // 数据竞争修复：并行阶段(a1/a2/a2b)对共享 dataContext 只读。a2(就业)原本在并行线程里直接
+        // mutate dataContext.recommendMajors.majors，而 a2b(专业解读)同时读取同一批 major(非线程安全
+        // HashMap/LinkedHashMap)，短时间并发多份报告时读写相撞 → 报告内容错乱。改为把 AI 就业结果暂存到
+        // per-invocation holder，并行结束后单线程合并写入(见下方 applyEmploymentEnrichment)。
+        final EmploymentEnrichment employmentEnrichment = new EmploymentEnrichment();
+
         @SuppressWarnings({"rawtypes","unchecked"})
         Mono a1 = Mono.fromRunnable(() -> {
             if (!needRationality) { meta.put("rationality", "SKIPPED"); return; }
@@ -120,7 +167,8 @@ public class ZyDiagnosisOrchestrator {
                 meta.put("rationality", "FALLBACK");
                 fallback.put("rationality", FALLBACK_RATIONALITY);
             }
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).doOnSuccess(v -> reportProgress(progress, 65))
+          .subscribeOn(Schedulers.boundedElastic());
 
         @SuppressWarnings({"rawtypes","unchecked"})
         Mono a2 = Mono.fromRunnable(() -> {
@@ -134,12 +182,14 @@ public class ZyDiagnosisOrchestrator {
                     out.employmentFallback() != null ? out.employmentFallback() : "null");
                 ai.put("majorEmploymentAnalysis", escapeXml(out.majorEmploymentAnalysis()));
                 ai.put("employmentTrend", out.employmentTrend());
+                // 并行阶段只读 dataContext：AI 就业结果暂存 holder，待 a1/a2/a2b 全部完成后单线程合并
                 if (out.majorJobs() != null || out.majorIndustries() != null) {
-                    injectMajorEnrichment(dataContext, out.majorJobs(), out.majorIndustries());
+                    employmentEnrichment.majorJobs = out.majorJobs();
+                    employmentEnrichment.majorIndustries = out.majorIndustries();
                 }
-                // 兜底：数据服务未提供就业率时，用 AI 估算值填充
+                // 兜底：数据服务未提供就业率时，用 AI 估算值填充（同样延后到并行结束再写）
                 if (out.employmentFallback() != null && !out.employmentFallback().isEmpty()) {
-                    injectEmploymentFallback(dataContext, out.employmentFallback());
+                    employmentEnrichment.employmentFallback = out.employmentFallback();
                 }
                 meta.put("employment", "OK");
                 log.info("[ZyDiagnosis] 2就业市场完成");
@@ -148,7 +198,8 @@ public class ZyDiagnosisOrchestrator {
                 meta.put("employment", "FALLBACK");
                 fallback.put("employment", FALLBACK_EMPLOYMENT);
             }
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).doOnSuccess(v -> reportProgress(progress, 72))
+          .subscribeOn(Schedulers.boundedElastic());
 
         // ---- Agent 2b: 专业深度解读（独立并行，失败不影响其他组） ----
         // 以数据服务 recommendMajors.majors 为渲染基准，逐专业产出 insight：
@@ -188,7 +239,8 @@ public class ZyDiagnosisOrchestrator {
                 }
                 meta.put("majorInsight", "FALLBACK");
             }
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).doOnSuccess(v -> reportProgress(progress, 78))
+          .subscribeOn(Schedulers.boundedElastic());
 
         @SuppressWarnings({"rawtypes","unchecked"})
         Mono a3 = Mono.fromRunnable(() -> {
@@ -254,7 +306,8 @@ public class ZyDiagnosisOrchestrator {
                 ai.remove("recommendationSet");
                 ai.remove("conclusionAdvice");
             }
-        }).subscribeOn(Schedulers.boundedElastic());
+        }).doOnSuccess(v -> reportProgress(progress, 80))
+          .subscribeOn(Schedulers.boundedElastic());
 
         // 预先从数据服务补齐省份高考规则（志愿总数/每志愿专业数配额），落实"先查考生所在地区规则，再据此分辨志愿数与专业数"
         Mono<Void> ensureRule = Mono.<Void>fromRunnable(() -> ensureProvinceRule(dataContext, province, batch))
@@ -265,7 +318,11 @@ public class ZyDiagnosisOrchestrator {
                 });
 
         return ensureRule
-                .then(Mono.when(a1, a2, a2b).then(a3))
+                .then(Mono.when(a1, a2, a2b))
+                // 并行段全部结束后，单线程把 a2 暂存的 AI 就业结果合并进 dataContext，再跑 a3/收尾。
+                // 此时无并发读者，injectMajorEnrichment/injectEmploymentFallback 的写入是线程安全的。
+                .then(Mono.<Void>fromRunnable(() -> applyEmploymentEnrichment(dataContext, employmentEnrichment)))
+                .then(a3)
                 .then(Mono.fromCallable(() -> buildFinalAiMap(dataContext, ai, meta, fallback)));
     }
 
@@ -393,6 +450,19 @@ public class ZyDiagnosisOrchestrator {
     private Msg invokeAgent(ReActAgent agent, String prompt, String sessionUser, String sessionId) {
         // LLM 偶发失败（超时/网络抖动/限流）自动重试 1 次，降低单点故障导致的降级概率
         for (int attempt = 1; attempt <= 2; attempt++) {
+            // 并发护栏：公平地获取一个 DeepSeek 调用许可，防止并发的多份报告把端点打满后
+            // 相互拖慢（→ AI 阶段超时"卡住生成"）。等待超过 AGENT_TIMEOUT 还未轮到时，
+            // 放弃本次尝试走重试/降级，避免排队把外层 AI 阶段 180s 预算拖爆。
+            try {
+                if (!aiConcurrency.tryAcquire(AGENT_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    log.warn("[ZyDiagnosis] AI 并发许可等待超时，放弃本次尝试: sessionId={}, attempt={}", sessionId, attempt);
+                    continue;
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                log.warn("[ZyDiagnosis] AI 并发许可获取被中断: sessionId={}, attempt={}", sessionId, attempt);
+                return null;
+            }
             try {
                 final int curAttempt = attempt;
                 Msg result = agent.call(List.of(new UserMessage(prompt)),
@@ -412,9 +482,21 @@ public class ZyDiagnosisOrchestrator {
             } catch (Exception e) {
                 log.warn("[ZyDiagnosis] Agent调用异常: sessionId={}, attempt={}, error={}",
                     sessionId, attempt, e.getMessage(), e);
+            } finally {
+                aiConcurrency.release();
             }
         }
         return null;
+    }
+
+    /**
+     * AI 阶段进度回调（空回调为空操作）。由各 Agent 完成时触发，供外层细分"生成中"进度，
+     * 避免 AI 并行期间前端长期停在固定百分比不动（"卡住生成"体感）。
+     */
+    private static void reportProgress(java.util.function.Consumer<Integer> progress, int pct) {
+        if (progress != null) {
+            progress.accept(pct);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -616,6 +698,31 @@ public class ZyDiagnosisOrchestrator {
         map.put("admissionRate", rv.admissionRate());
         map.put("comment", rv.comment() != null ? rv.comment() : "");
         return map;
+    }
+
+    /**
+     * a2(就业 Agent) 的 AI 产出暂存容器（per-invocation，仅由 a2 单线程写、并行结束后单线程读）。
+     * 存在意义：让并行段(a1/a2/a2b)对共享 dataContext 严格只读，消除对
+     * dataContext.recommendMajors.majors 的并发读写竞争。
+     */
+    private static final class EmploymentEnrichment {
+        List<ZyEmploymentOutput.MajorJobs> majorJobs;
+        List<ZyEmploymentOutput.MajorIndustries> majorIndustries;
+        List<ZyEmploymentOutput.EmploymentFallback> employmentFallback;
+    }
+
+    /**
+     * 并行段结束后，单线程把 a2 暂存的 AI 就业结果合并进 dataContext。
+     * 调用点在 {@code Mono.when(a1,a2,a2b)} 之后、a3 之前，此刻已无并发读者，写入线程安全。
+     */
+    private void applyEmploymentEnrichment(Map<String, Object> dataContext, EmploymentEnrichment e) {
+        if (e == null) return;
+        if (e.majorJobs != null || e.majorIndustries != null) {
+            injectMajorEnrichment(dataContext, e.majorJobs, e.majorIndustries);
+        }
+        if (e.employmentFallback != null && !e.employmentFallback.isEmpty()) {
+            injectEmploymentFallback(dataContext, e.employmentFallback);
+        }
     }
 
     @SuppressWarnings("unchecked")

@@ -82,6 +82,14 @@ public class RemoteHttpAdapter implements DataSourceAdapter {
                         }
                     }
                 }
+                // score_weight_result 成绩权重测评：items[{subject,score,fullScore,segment}]，
+                // 以 resultKey(scoreWeightResult) 原样保留；合并进前端 scores 的逻辑在
+                // ReportGenerationService（按 subjectName 匹配补 full/rate/tier/segment，保留前端排名）。
+                if ("score_weight_result".equals(dataView)) {
+                    log.info("[REMOTE] score_weight_result 返回 items={}", result.get("items") == null ? 0
+                        : (result.get("items") instanceof List<?> l ? l.size() : 0));
+                    return Collections.singletonMap(resultKey, (Object) result);
+                }
                 log.debug("[REMOTE] 查询成功: dataView={}", dataView);
                 return Collections.singletonMap(resultKey, (Object) result);
             })

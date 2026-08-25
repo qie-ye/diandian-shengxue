@@ -1,14 +1,17 @@
 package com.fkw.reportengine.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fkw.common.ApiException;
 import com.fkw.reportengine.config.GenerationTimeConfigService;
 import com.fkw.reportengine.config.ReportProperties;
 import com.fkw.reportengine.config.VisibleTimeExtender;
 import com.fkw.reportengine.controller.ReportUserController;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
+import com.fkw.reportengine.entity.ReportGenerationLog;
 import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.render.PdfGenerator;
 import com.fkw.reportengine.render.TemplateRenderer;
+import com.fkw.reportengine.repository.ReportGenerationLogRepository;
 import com.fkw.reportengine.storage.FileStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -19,8 +22,16 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -62,6 +73,9 @@ class ReportGenerationServiceTest {
     private ObjectMapper objectMapper;
 
     @Mock
+    private ReportGenerationLogRepository generationLogRepository;
+
+    @Mock
     private TemplateRenderer templateRenderer;
 
     @Mock(name = "generateExecutor")
@@ -81,6 +95,10 @@ class ReportGenerationServiceTest {
         disabled.setEnabled(false);
         disabled.setReferenceSeconds(0);
         lenient().when(generationTimeConfigService.resolve(any(), any())).thenReturn(disabled);
+        // generationLogRepository 是 @Autowired(required=false) 字段（非构造注入），
+        // @InjectMocks 走构造注入后不会自动注入该字段，需手动设置；
+        // objectMapper 保持真实实例（字段初始化 new ObjectMapper()），getAspirations 测试用真实 JSON 快照解析
+        ReflectionTestUtils.setField(reportGenerationService, "generationLogRepository", generationLogRepository);
     }
 
     // ========== Task Submission ==========
@@ -372,6 +390,141 @@ class ReportGenerationServiceTest {
                 ReportGenerationService.class.getDeclaredMethod("injectD1UiFix", String.class);
         m.setAccessible(true);
         return (String) m.invoke(reportGenerationService, html);
+    }
+
+    // ========== 历史报告「查看对应志愿表」：getAspirations ==========
+
+    @Test
+    @DisplayName("getAspirations: 从 aspirationList.aspirations 扁平化映射 + 冲稳保计数")
+    void getAspirations_ReadsAspirationList_FlattensAndCounts() throws Exception {
+        ReportGenerationLog log = new ReportGenerationLog();
+        // 真实快照 JSON：志愿表实际在 aspirationList.aspirations；顶层 aspirations 放占位数据验证不再读取；
+        // aspirationList 行携带 data-asset 补全后的完整字段（collegeLogo/majorGroupCode/province/tags/mgSort/isHandMove/admissionProbability）
+        log.setDataContextSnapshot("""
+            {
+              "aspirations": "should-be-ignored-top-level",
+              "aspirationList": {
+                "aspirations": [
+                  {
+                    "universityName": "清华大学",
+                    "universityCode": "10003",
+                    "collegeLogo": "https://logo.example.com/tsinghua.png",
+                    "majorGroupCode": "01",
+                    "province": "北京",
+                    "tags": "985/211/双一流",
+                    "cwbType": "CHONG",
+                    "cwbSort": 1,
+                    "isAdjust": true,
+                    "mgSort": 3,
+                    "isHandMove": true,
+                    "admissionProbability": 35.5,
+                    "majors": [
+                      {"majorName": "计算机类", "majorCode": "M001", "majorSort": 0, "history": [{"year": 2024, "planNum": 120, "maxRank": 3000}]}
+                    ]
+                  }
+                ]
+              },
+              "majorHistory": {
+                "majors": [
+                  {"majorCode": "M001", "history": [2024, 2023]}
+                ]
+              }
+            }
+            """);
+        when(generationLogRepository.findByTaskId("task-1")).thenReturn(Optional.of(log));
+
+        Map<String, Object> result = reportGenerationService.getAspirations("task-1");
+
+        // 扁平化后的志愿行
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> flat = (List<Map<String, Object>>) result.get("aspirations");
+        assertEquals(1, flat.size());
+        Map<String, Object> flatRow = flat.get(0);
+        assertEquals("清华大学", flatRow.get("collegeName"));
+        assertEquals("10003", flatRow.get("enrollmentCode"));
+        assertEquals("CHONG", flatRow.get("cwbType"));
+        assertEquals(true, flatRow.get("isAdjust"));
+        // 透传 data-asset 补全字段
+        assertEquals("https://logo.example.com/tsinghua.png", flatRow.get("collegeLogo"));
+        assertEquals("01", flatRow.get("majorGroupCode"));
+        assertEquals("北京", flatRow.get("province"));
+        assertEquals("985/211/双一流", flatRow.get("tags"));
+        assertEquals(3, flatRow.get("mgSort"));
+        assertEquals(true, flatRow.get("isHandMove"));
+        assertEquals(35.5, flatRow.get("admissionProbability"));
+        // majors 透传 majorSort + history（data-asset 已提供，不再用 majorHistory 兜底覆盖）
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> flatMajors = (List<Map<String, Object>>) flatRow.get("majors");
+        assertEquals(1, flatMajors.size());
+        assertEquals(0, flatMajors.get(0).get("majorSort"));
+        assertEquals(List.of(Map.of("year", 2024, "planNum", 120, "maxRank", 3000)), flatMajors.get(0).get("history"));
+        // 冲稳保计数
+        assertEquals(1, result.get("cwbTotal"));
+        assertEquals(1, result.get("chongNum"));
+        assertEquals(0, result.get("wenNum"));
+        assertEquals(0, result.get("baoNum"));
+    }
+
+    @Test
+    @DisplayName("getAspirations: aspirationList 缺失时返回空志愿列表而非顶层 aspirations")
+    void getAspirations_AspirationListAbsent_ReturnsEmpty() throws Exception {
+        ReportGenerationLog log = new ReportGenerationLog();
+        // 顶层有 aspirations 数据但不应被使用（志愿表应从 aspirationList 读取）
+        log.setDataContextSnapshot("""
+            {
+              "aspirations": [{"universityName": "不应读取"}]
+            }
+            """);
+        when(generationLogRepository.findByTaskId("task-2")).thenReturn(Optional.of(log));
+
+        Map<String, Object> result = reportGenerationService.getAspirations("task-2");
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> flat = (List<Map<String, Object>>) result.get("aspirations");
+        assertTrue(flat.isEmpty(), "志愿表应从 aspirationList 读取，顶层 aspirations 不应被使用");
+        assertEquals(0, result.get("cwbTotal"));
+        assertEquals(0, result.get("chongNum"));
+    }
+
+    // ========== 志愿为空拦截：validateAspirationsNotEmpty ==========
+
+    @Test
+    @DisplayName("validateAspirationsNotEmpty: aspirationList 为空 → 报 ASPIRATION_EMPTY 错误")
+    void validateAspirationsNotEmpty_Empty_Errors() throws Exception {
+        Map<String, Object> dc = new HashMap<>();
+        dc.put("aspirationList", Map.of("aspirations", List.of()));
+        Mono<Map<String, Object>> mono = invokeValidateAspirationsNotEmpty("task-empty", dc);
+        ApiException ex = assertThrows(ApiException.class, mono::block, "空志愿应触发 ASPIRATION_EMPTY 错误");
+        assertEquals(10906, ex.getCode());
+        assertTrue(ex.getMessage().contains("志愿表为空"));
+    }
+
+    @Test
+    @DisplayName("validateAspirationsNotEmpty: aspirationList 有数据 → 正常通过")
+    void validateAspirationsNotEmpty_NonEmpty_Passes() throws Exception {
+        Map<String, Object> dc = new HashMap<>();
+        dc.put("aspirationList", Map.of("aspirations", List.of(Map.of("universityName", "浙江大学"))));
+        Map<String, Object> result = invokeValidateAspirationsNotEmpty("task-ok", dc).block();
+        assertNotNull(result);
+        assertSame(dc, result);
+    }
+
+    @Test
+    @DisplayName("validateAspirationsNotEmpty: 无 aspirationList（非志愿模板）→ 不拦截")
+    void validateAspirationsNotEmpty_NoAspirationList_Passes() throws Exception {
+        Map<String, Object> dc = new HashMap<>();
+        dc.put("scores", List.of());
+        Map<String, Object> result = invokeValidateAspirationsNotEmpty("task-other", dc).block();
+        assertNotNull(result);
+        assertSame(dc, result);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Mono<Map<String, Object>> invokeValidateAspirationsNotEmpty(String taskId, Map<String, Object> dc) throws Exception {
+        java.lang.reflect.Method m = ReportGenerationService.class.getDeclaredMethod(
+                "validateAspirationsNotEmpty", String.class, Map.class);
+        m.setAccessible(true);
+        return (Mono<Map<String, Object>>) m.invoke(reportGenerationService, taskId, dc);
     }
 
     // ========== Helpers ==========

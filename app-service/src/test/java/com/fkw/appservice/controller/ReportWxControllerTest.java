@@ -126,6 +126,25 @@ class ReportWxControllerTest {
     }
 
     @Test
+    @DisplayName("GET /{taskId}/aspirations 返回该报告志愿表快照")
+    void shouldGetAspirations() {
+        Map<String, Object> snapshot = Map.of(
+            "aspirations", List.of(Map.of("school", "清华大学", "major", "计算机")),
+            "majorHistory", Map.of("majors", List.of()),
+            "recommendMajors", Map.of()
+        );
+        when(reportEngineClient.getAspirations("task-123"))
+            .thenReturn(Mono.just(ApiResponse.success(snapshot)));
+
+        var result = controller.getAspirations("task-123").block();
+
+        assertNotNull(result);
+        assertEquals(0, result.getCode());
+        assertNotNull(result.getData().get("aspirations"));
+        verify(reportEngineClient).getAspirations("task-123");
+    }
+
+    @Test
     @DisplayName("POST /submit-batch 返回批量结果")
     void shouldBatchSubmit() {
         List<Map<String, Object>> batchResult = new java.util.ArrayList<>();

@@ -422,6 +422,41 @@ class ZyDiagnosisOrchestratorTest {
         assertEquals("无色盲色弱门槛", m.get("thresholdText"));
     }
 
+    // ============ AI 阶段进度回调（"卡住生成"体感优化） ============
+
+    @Test
+    void aiPhaseProgressCallback_reportsAgentCompletionStages() {
+        // 全部 4 个 Agent 成功 → 进度回调按 a1/a2/a2b/a3 顺序触发 65/72/78/80
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(buildEmploymentOutput())).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(new ZyMajorInsightOutput(List.of(
+                new ZyMajorInsightOutput.MajorInsight("软件工程", "门槛", "衔接", "就业", "匹配")))))
+                .when(agentBuilder).buildZyMajorInsight();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        Map<String, Object> ctx = buildDataContext();
+        // 可变形 recommendMajors：a2 成功后 applyEmploymentEnrichment 会向 majors 注入 jobs/industries/aiGenerated
+        java.util.List<Map<String, Object>> majors = new ArrayList<>();
+        majors.add(new LinkedHashMap<>(Map.of("majorName", "软件工程")));
+        Map<String, Object> rm = new LinkedHashMap<>();
+        rm.put("majors", majors);
+        ctx.put("recommendMajors", rm);
+
+        java.util.List<Integer> reported = new java.util.ArrayList<>();
+        orchestrator.analyze("task-progress", 1L, 100L, 3, ctx, "广东", "本科批",
+                reported::add).block();
+
+        // a1/a2/a2b 并行，65/72/78 相互顺序不保证；80(a3) 必为最后一个
+        assertEquals(List.of(65, 72, 78, 80).stream().sorted().toList(),
+                new java.util.TreeSet<>(reported).stream().toList(),
+                "进度回调应覆盖 a1/a2/a2b/a3 四个阶段点");
+        assertEquals(Integer.valueOf(80), reported.get(reported.size() - 1), "a3 完成后应回调 80");
+
+        // 无进度回调（null）路径不抛异常（兼容旧调用）
+        String result = orchestrator.analyze("task-progress-null", 1L, 100L, 3, ctx, "广东", "本科批").block();
+        assertNotNull(result);
+    }
+
     // ============ 辅助方法 ============
 
     private ZyRationalityOutput buildRationalityOutput() {

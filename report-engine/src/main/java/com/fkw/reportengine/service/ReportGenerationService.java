@@ -1098,6 +1098,150 @@ public class ReportGenerationService {
         }
     }
 
+    /**
+     * 按报告(taskId)读取其生成时刻的志愿表快照。
+     *
+     * <p>用途：历史报告列表“查看对应志愿表”不再读实时志愿数据，而是从本次报告生成时落库的
+     * data_context_snapshot 中抽取志愿表相关字段（aspirations / majorHistory / recommendMajors）返回，
+     * 保证每份历史报告都能看到它生成当时的志愿表，且不受后续切换定位/重算影响。
+     *
+     * <p>快照结构说明：data-asset 的 {@code aspiration_list} 视图返回 {@code {"aspirations":[...]}}，
+     * report-engine 将其包裹在 {@code aspirationList} 键下（见 data_source_config resultKey=aspirationList）。
+     * 因此志愿表实际位于 {@code dataContext.aspirationList.aspirations}，而非顶层 {@code aspirations}。
+     * 此处读取该位置，并做扁平化映射，对齐前端志愿表模板所需字段（collegeName/enrollmentCode/cwbType/
+     * mgSort/majors[].majorSort/majors[].history 等），同时统计冲稳保数量供前端筛选栏展示。
+     *
+     * @param taskId 报告生成任务ID
+     * @return 志愿表相关字段（aspirations/majorHistory/recommendMajors + 冲稳保计数；为空表示该报告快照不含对应字段）
+     */
+    public Map<String, Object> getAspirations(String taskId) {
+        if (generationLogRepository == null) {
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(),
+                    "报告服务不可用，无法读取志愿表");
+        }
+        if (taskId == null || taskId.isBlank()) {
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "taskId 不能为空");
+        }
+        ReportGenerationLog report = generationLogRepository.findByTaskId(taskId)
+                .orElseThrow(() -> new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(),
+                        "报告不存在: " + taskId));
+        String snapshotJson = report.getDataContextSnapshot();
+        if (snapshotJson == null || snapshotJson.isBlank()) {
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(),
+                    "该报告无志愿表快照，无法读取");
+        }
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> dataContext = objectMapper.readValue(snapshotJson, Map.class);
+            Map<String, Object> result = new LinkedHashMap<>();
+
+            // 志愿表实际位置：aspirationList.aspirations（data-asset aspiration_list 视图返回 {"aspirations":[...]}）
+            Object aspirationListRaw = dataContext.get("aspirationList");
+            List<Map<String, Object>> rawAspirations = Collections.emptyList();
+            if (aspirationListRaw instanceof Map<?, ?> alMap) {
+                Object aspObj = alMap.get("aspirations");
+                if (aspObj instanceof List<?> aspList) {
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> casted = (List<Map<String, Object>>) aspList;
+                    rawAspirations = casted;
+                }
+            }
+
+            // 历年录取索引：majorHistory.majors[].majorCode → history[]
+            Map<String, Object> historyByMajorCode = indexMajorHistory(dataContext.get("majorHistory"));
+
+            List<Map<String, Object>> flat = new ArrayList<>();
+            for (Map<String, Object> raw : rawAspirations) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("collegeName", str(raw.get("universityName")));
+                row.put("collegeId", raw.get("universityCode"));
+                row.put("enrollmentCode", raw.get("universityCode"));
+                // 透传 data-asset aspiration_list 返回的完整字段；旧快照缺失时 fallback 为 null/false/默认
+                // （runningType/runningLevel 是旧表结构残留字段，新链路 data-asset 不返回，保持 null）
+                row.put("collegeLogo", raw.get("collegeLogo"));
+                row.put("majorGroupCode", raw.get("majorGroupCode"));
+                row.put("province", raw.get("province"));
+                row.put("runningType", raw.get("runningType"));
+                row.put("runningLevel", raw.get("runningLevel"));
+                row.put("tags", raw.get("tags"));
+                row.put("cwbType", raw.get("cwbType"));
+                row.put("cwbSort", raw.get("cwbSort"));
+                row.put("isAdjust", raw.get("isAdjust"));
+                row.put("admissionProbability", raw.get("admissionProbability"));
+                Object rawMgSort = raw.get("mgSort");
+                row.put("mgSort", rawMgSort instanceof Number mn ? mn.intValue()
+                        : (raw.get("cwbSort") instanceof Number n ? n.intValue() : 0));
+                row.put("isHandMove", raw.get("isHandMove") != null ? raw.get("isHandMove") : false);
+                // majors 扁平化：透传 data-asset 的 majorSort/history；旧快照缺失时用数组下标 + majorHistory 关联兜底
+                List<Map<String, Object>> majors = new ArrayList<>();
+                Object rawMajorsObj = raw.get("majors");
+                if (rawMajorsObj instanceof List<?> rawMajors) {
+                    int sort = 0;
+                    for (Object mObj : rawMajors) {
+                        if (!(mObj instanceof Map<?, ?> m)) continue;
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> major = new LinkedHashMap<>((Map<String, Object>) m);
+                        Object rawMajorSort = major.get("majorSort");
+                        if (!(rawMajorSort instanceof Number)) {
+                            major.put("majorSort", sort);
+                        }
+                        major.putIfAbsent("history", historyByMajorCode.get(String.valueOf(major.get("majorCode"))));
+                        majors.add(major);
+                        sort++;
+                    }
+                }
+                row.put("majors", majors);
+                flat.add(row);
+            }
+
+            result.put("aspirations", flat);
+            result.put("majorHistory", dataContext.get("majorHistory"));
+            result.put("recommendMajors", dataContext.get("recommendMajors"));
+            result.put("cwbTotal", flat.size());
+            result.put("chongNum", countByTier(flat, "CHONG"));
+            result.put("wenNum", countByTier(flat, "WEN"));
+            result.put("baoNum", countByTier(flat, "BAO"));
+            return result;
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] 读取志愿表快照反序列化失败 taskId={}", taskId, e);
+            throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "报告数据快照解析失败");
+        }
+    }
+
+    /** 提取 majorHistory 中每个专业的历年录取（按 majorCode 索引），供志愿表关联展示 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> indexMajorHistory(Object majorHistoryRaw) {
+        Map<String, Object> index = new HashMap<>();
+        if (majorHistoryRaw instanceof Map<?, ?> mhMap) {
+            Object majorsObj = mhMap.get("majors");
+            if (majorsObj instanceof List<?> majors) {
+                for (Object mObj : majors) {
+                    if (!(mObj instanceof Map<?, ?> m)) continue;
+                    Object code = m.get("majorCode");
+                    if (code != null) {
+                        index.put(String.valueOf(code), m.get("history"));
+                    }
+                }
+            }
+        }
+        return index;
+    }
+
+    /** 统计某冲稳保档位的志愿（按 cwbType） */
+    private int countByTier(List<Map<String, Object>> flat, String tier) {
+        int count = 0;
+        for (Map<String, Object> row : flat) {
+            if (tier.equals(String.valueOf(row.get("cwbType")))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
     private static long toEpochMs(java.time.LocalDateTime ldt) {
         return ldt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
@@ -1223,6 +1367,9 @@ public class ReportGenerationService {
                 ctx.dataContext = dc;
                 updateProgress(taskId, "GENERATING", 30);
             })
+            // 志愿为空拦截：模板配置了 aspiration_list 数据源（志愿分析类）时，若 data-asset 返回空志愿表，
+            // 直接明确报错（走 onGenerateFailed → FAILED + 通知），避免生成"无志愿"的空白报告却以 SUCCESS 落库。
+            .flatMap(dc -> validateAspirationsNotEmpty(taskId, dc))
             .flatMap(dc -> pace(ctx, 0.30, dc))
             .flatMap(dc -> Mono.fromCallable(() -> renderHtml(ctx.template, dc))
                 .subscribeOn(Schedulers.boundedElastic()))
@@ -1267,6 +1414,32 @@ public class ReportGenerationService {
      * 实际补齐的等待时长累加到 ctx.paddedMs，供统计真实计算耗时使用。
      * <p>delayMs 在此方法调用时（reactive 链惰性执行到该阶段）计算，确保计时点在正确的阶段。
      */
+    /**
+     * 志愿为空拦截：仅当 dataContext 含 {@code aspirationList} 键（即模板配置了 aspiration_list 数据源，
+     * 配置驱动，不针对具体 templateCode）时校验。data-asset 返回空志愿表（aspirations 为空/缺失）则抛错，
+     * 由 onGenerateFailed 置 FAILED + 通知用户，避免生成"无志愿"空白报告却以 SUCCESS 落库。
+     */
+    private Mono<Map<String, Object>> validateAspirationsNotEmpty(String taskId, Map<String, Object> dc) {
+        if (dc == null || !dc.containsKey("aspirationList")) {
+            // 非志愿分析类模板（无 aspiration_list 数据源）不校验
+            return Mono.just(dc);
+        }
+        Object aspirationListRaw = dc.get("aspirationList");
+        boolean empty = true;
+        if (aspirationListRaw instanceof Map<?, ?> alMap) {
+            Object aspObj = alMap.get("aspirations");
+            if (aspObj instanceof List<?> aspList) {
+                empty = aspList.isEmpty();
+            }
+        }
+        if (empty) {
+            log.warn("[ReportGenerationService] taskId={} 志愿表为空，拦截生成(ASPIRATION_EMPTY)", taskId);
+            return Mono.error(new ApiException(ErrorCode.ASPIRATION_EMPTY.getCode(),
+                    ErrorCode.ASPIRATION_EMPTY.getMessage()));
+        }
+        return Mono.just(dc);
+    }
+
     private <T> Mono<T> pace(GenContext ctx, double fraction, T value) {
         long delayMs = CeremonyPacer.computeDelayMs(ctx.computeStartMs, ctx.simulatedMs, fraction);
         if (delayMs > 0) {
@@ -1331,7 +1504,9 @@ public class ReportGenerationService {
 
         return agentScopeBridge.executeAiReasoning(
                 taskId, request.getUserId(), ctx.template.getId(), ctx.template.getTemplateCode(),
-                request.getLevel(), request.getStudentId(), ctx.dataContext)
+                request.getLevel(), request.getStudentId(), ctx.dataContext,
+                // AI 阶段进度细分（a1/a2/a2b/a3 各 Agent 完成时回调）——避免"生成中"长时间停在 60% 的"卡住"体感
+                pct -> updateProgress(taskId, "GENERATING", pct))
             .flatMap(aiContent -> {
                 if (aiContent == null || aiContent.isEmpty()) return Mono.just(false);
                 String validated = validateAiContent(ctx.dataContext, aiContent);
@@ -1638,7 +1813,102 @@ public class ReportGenerationService {
             log.error("[ReportGenerationService] 数据源执行异常: {}", e.getMessage());
         }
 
+        // score_weight_result(8084) 合并进 scores：按 subjectName 匹配，补 full/rate/tier/segment，
+        // 保留前端快照的 examName/classRank/schoolRank；前端无该科成绩时以 8084 items 兜底生成。
+        mergeScoreWeightResult(context);
+
         return context;
+    }
+
+    /**
+     * 将数据服务 score_weight_result（dataView=score_weight_result, params.bizId）返回的
+     * items[{subject,score,fullScore,segment}] 合并进 context.scores（引擎统一结构）。
+     *
+     * <p>匹配规则：按 subjectName 与前端 scores[].scores[] 匹配，补齐 full/rate/tier/segment，
+     * 不覆盖前端已有的 classRank/schoolRank；前端 scores 为空/未匹配到该科时，以 8084 数据生成兜底条目。
+     *
+     * <p>8084 权限：segment 为 T1-T7 分段评级（成绩权重测评算法已算），fullScore 为满分，
+     * rate 由 score/fullScore 计算。tier 以 8084 为准，智能体禁止改写（V60/V61 提示词硬约束）。
+     */
+    @SuppressWarnings("unchecked")
+    private void mergeScoreWeightResult(Map<String, Object> context) {
+        Object swr = context.get("scoreWeightResult");
+        if (!(swr instanceof Map<?, ?> swrMap)) {
+            return; // 未配置/未拉回 8084 数据
+        }
+        Object itemsObj = swrMap.get("items");
+        if (!(itemsObj instanceof List<?> items) || items.isEmpty()) {
+            log.info("[ReportGenerationService] scoreWeightResult 无 items，跳过合并");
+            return;
+        }
+        // 8084 科目 → 明细（subject, score, fullScore, segment）
+        java.util.Map<String, Map<String, Object>> bySubject = new java.util.LinkedHashMap<>();
+        for (Object o : items) {
+            if (!(o instanceof Map<?, ?> m)) continue;
+            String subject = m.get("subject") == null ? "" : String.valueOf(m.get("subject"));
+            if (subject.isEmpty()) continue;
+            bySubject.put(subject, new java.util.LinkedHashMap<>((Map<String, Object>) m));
+        }
+        if (bySubject.isEmpty()) return;
+
+        Object scoresObj = context.get("scores");
+        if (scoresObj instanceof List<?> exams && !exams.isEmpty()) {
+            // 前端 scores：嵌套 [{examName, scores:[{subjectName,score,classRank,schoolRank,...}]}]
+            // 只合并第一条考试（或所有考试），按 subjectName 匹配补 full/rate/tier
+            boolean anyMatched = false;
+            for (Object eo : exams) {
+                if (!(eo instanceof Map<?, ?> examMap)) continue;
+                Object subObj = examMap.get("scores");
+                if (!(subObj instanceof List<?> subs)) continue;
+                for (Object so : subs) {
+                    if (!(so instanceof Map<?, ?> subMap)) continue;
+                    String name = subMap.get("subjectName") == null ? "" : String.valueOf(subMap.get("subjectName"));
+                    Map<String, Object> sw = bySubject.get(name);
+                    if (sw == null) continue;
+                    Map<String, Object> row = (Map<String, Object>) subMap;
+                    Object full = sw.get("fullScore");
+                    Object score = row.containsKey("score") ? row.get("score") : sw.get("score");
+                    double s = score instanceof Number n ? n.doubleValue() : 0d;
+                    double f = full instanceof Number n2 ? n2.doubleValue() : 0d;
+                    row.put("full", f);
+                    row.put("rate", f > 0 ? Math.round(s * 1000d / f) / 10d : null);
+                    row.put("tier", sw.get("segment") != null ? String.valueOf(sw.get("segment")) : "");
+                    row.put("segment", sw.get("segment") != null ? String.valueOf(sw.get("segment")) : "");
+                    if (row.get("score") == null) row.put("score", sw.get("score"));
+                    anyMatched = true;
+                }
+            }
+            if (anyMatched) {
+                log.info("[ReportGenerationService] 8084 段位已合并进前端 scores");
+                return;
+            }
+            log.warn("[ReportGenerationService] 前端 scores 未匹配到 8084 科目，改用 8084 生成 scores");
+        }
+
+        // 兜底：前端无 scores / 未匹配 → 用 8084 items 生成单场"成绩权重测评" scores
+        List<Map<String, Object>> mapped = new java.util.ArrayList<>();
+        for (Map.Entry<String, Map<String, Object>> e : bySubject.entrySet()) {
+            Map<String, Object> sw = e.getValue();
+            Object score = sw.get("score");
+            Object full = sw.get("fullScore");
+            double s = score instanceof Number n ? n.doubleValue() : 0d;
+            double f = full instanceof Number n2 ? n2.doubleValue() : 0d;
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("subjectName", e.getKey());
+            row.put("score", s);
+            row.put("full", f);
+            row.put("rate", f > 0 ? Math.round(s * 1000d / f) / 10d : null);
+            row.put("tier", sw.get("segment") != null ? String.valueOf(sw.get("segment")) : "");
+            row.put("segment", sw.get("segment") != null ? String.valueOf(sw.get("segment")) : "");
+            mapped.add(row);
+        }
+        Map<String, Object> exam = new java.util.LinkedHashMap<>();
+        exam.put("examName", "成绩权重测评");
+        exam.put("scores", mapped);
+        List<Map<String, Object>> scores = new java.util.ArrayList<>();
+        scores.add(exam);
+        context.put("scores", scores);
+        log.info("[ReportGenerationService] 前端无成绩，8084 scores 兜底生成 {} 科", mapped.size());
     }
 
     /**
@@ -1660,6 +1930,10 @@ public class ReportGenerationService {
         } else {
             context.put("gkInfoId", request.getStudentId());
             log.warn("[ReportGenerationService] gkInfoId未提供, 降级使用studentId: {}", request.getStudentId());
+        }
+        if (request.getBizId() != null) {
+            context.put("bizId", request.getBizId());
+            log.info("[ReportGenerationService] bizId注入: {}", request.getBizId());
         }
         context.put("student", request.getStudent() != null ? request.getStudent() : java.util.Collections.emptyMap());
         context.put("scores", request.getScores() != null ? request.getScores() : java.util.Collections.emptyList());

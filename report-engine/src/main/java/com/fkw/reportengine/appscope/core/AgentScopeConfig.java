@@ -28,6 +28,9 @@ public class AgentScopeConfig {
     int maxContextTokens;
     @Value("${agentscope.deepseek.api-key:}")
     private String deepseekApiKey;
+    /** 志愿分析 AI 阶段的并发模型调用上限：防止短时间多份报告并发生成时把 DeepSeek 打满，导致 AI 卡顿/超时"卡住生成"。 */
+    @Value("${agentscope.max-concurrency:6}")
+    int maxConcurrency;
 
     @PostConstruct
     public void init() {
@@ -42,6 +45,7 @@ public class AgentScopeConfig {
     public int getMaxIters() { return maxIters; }
     public int getMaxContextTokens() { return maxContextTokens; }
     public String getDeepseekApiKey() { return deepseekApiKey; }
+    public int getMaxConcurrency() { return maxConcurrency; }
 
     @Bean
     public OpenAIChatModel deepseekModel() {

@@ -168,6 +168,19 @@ public class ReportUserController {
     }
 
     /**
+     * 按报告读取其生成时刻的志愿表快照
+     * GET /api/report/{taskId}/aspirations
+     *
+     * <p>历史报告列表“查看对应志愿表”走此接口：不再读实时志愿，而是从该 report 生成时落库的
+     * data_context_snapshot 中抽取 aspirations/majorHistory/recommendMajors 返回。
+     */
+    @Operation(summary = "报告对应志愿表快照", description = "读取指定报告生成时刻的志愿表（aspirations/majorHistory/recommendMajors）")
+    @GetMapping("/{taskId}/aspirations")
+    public ApiResponse<Map<String, Object>> getAspirations(@Parameter(description = "报告任务ID") @PathVariable String taskId) {
+        return ApiResponse.success(reportGenerationService.getAspirations(taskId));
+    }
+
+    /**
      * 生成分享海报
      * GET /api/report/share-poster/{reportId}
      */
@@ -224,6 +237,8 @@ public class ReportUserController {
         private String batch;
         /** 考生信息ID，与 studentId(userId) 不同，数据服务必需 */
         private Long gkInfoId;
+        /** 成绩权重测评结果主键（gk_score_weight_result.biz_id，如 609），供数据服务 score_weight_result 反查各科成绩/满分/段位 */
+        private Long bizId;
         /** 高中学校名称 */
         private String schoolName;
         /** 选科组合，如"物理+化学+生物" */

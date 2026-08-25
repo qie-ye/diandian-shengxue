@@ -259,10 +259,10 @@ class DataAssetClientIntegrationTest {
     @DisplayName("实际数据服务: gradient_assessment")
     void shouldCallRealDataAssetGradientAssessment() {
         WebClient realClient = WebClient.builder()
-            .baseUrl("http://8.130.162.12:8082")
+            .baseUrl("http://8.130.162.12:8084")
             .build();
         DataAssetClient realDataAssetClient = new DataAssetClient(
-            WebClient.builder(), "http://8.130.162.12:8082", 10000, "1.0", cbRegistry);
+            WebClient.builder(), "http://8.130.162.12:8084", 10000, "1.0", cbRegistry);
 
         Map<String, Object> result = realDataAssetClient.executeRemoteQuery(
             "gradient_assessment", Map.of("gkInfoId", 1L)).block();

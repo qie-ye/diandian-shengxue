@@ -102,6 +102,12 @@ public class ReportWxController {
         return reportEngineClient.listReports(studentId, moduleCode);
     }
 
+    /** 按报告读取其生成时刻的志愿表快照（历史报告"查看对应志愿表"） */
+    @GetMapping("/{taskId}/aspirations")
+    public Mono<ApiResponse<Map>> getAspirations(@PathVariable String taskId) {
+        return reportEngineClient.getAspirations(taskId);
+    }
+
     @PostMapping("/submit-batch")
     public Mono<ApiResponse<List>> generateBatch(@Valid @RequestBody BatchGenerateReq req) {
         log.info("[ReportWx] 批量生成: templateCode={}, count={}", req.getTemplateCode(), req.getStudentIds().size());

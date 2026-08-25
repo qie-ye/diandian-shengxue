@@ -14,6 +14,7 @@ import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
 import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -119,6 +120,19 @@ public class AgentScopeBridge {
     public Mono<String> executeAiReasoning(
             String taskId, Long userId, Long templateId, String templateCode,
             Integer level, Long studentId, Map<String, Object> dataContext) {
+        return executeAiReasoning(taskId, userId, templateId, templateCode, level, studentId,
+                dataContext, null);
+    }
+
+    /**
+     * 执行 AI 推理（taskId 用于质量埋点 agent_execution_log 落库归因，TASK-205）。
+     * <p>taskId 由 ReportGenerationService 传入；旧重载（无 taskId）兼容外部调用。
+     * <p>{@code progress} 非空时透传给 zhiyuan 编排器，用于细分 AI 阶段进度（"卡住生成"体感优化）。
+     */
+    public Mono<String> executeAiReasoning(
+            String taskId, Long userId, Long templateId, String templateCode,
+            Integer level, Long studentId, Map<String, Object> dataContext,
+            java.util.function.Consumer<Integer> progress) {
 
         // 配置驱动：模板配了 agent_config 则走通用编排器（升学评估等新模板）
         AgentConfig agentCfg = (templateService != null && templateCode != null)
@@ -150,7 +164,7 @@ public class AgentScopeBridge {
         if (templateCode != null && templateCode.startsWith("zhiyuan_")) {
             String province = (String) dataContext.getOrDefault("province", null);
             return zyOrchestrator.analyze(taskId, userId, studentId, level != null ? level : 1,
-                    dataContext, province, (String) dataContext.getOrDefault("batch", null));
+                    dataContext, province, (String) dataContext.getOrDefault("batch", null), progress);
         }
 
         String province = (String) dataContext.getOrDefault("province", null);

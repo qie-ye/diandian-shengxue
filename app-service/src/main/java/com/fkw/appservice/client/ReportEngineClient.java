@@ -169,6 +169,16 @@ public class ReportEngineClient {
                 .doOnError(e -> log.error("[ReportEngine] 报告列表查询失败: studentId={}", studentId, e.getMessage()));
     }
 
+    /** 读取指定报告生成时刻的志愿表快照 */
+    public Mono<ApiResponse<Map>> getAspirations(String taskId) {
+        return webClient.get()
+                .uri("/api/report/{taskId}/aspirations", taskId)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<ApiResponse<Map>>() {})
+                .timeout(READ_TIMEOUT)
+                .doOnError(e -> log.error("[ReportEngine] 志愿表快照查询失败: taskId={}", taskId, e.getMessage()));
+    }
+
     public Mono<ApiResponse<List>> generateBatch(BatchGenerateRequest req) {
         return webClient.post()
                 .uri("/api/report/generate-batch")
