@@ -1,0 +1,86 @@
+{
+  "type": "page",
+  "props": { "width": 750 },
+  "children": [
+    {
+      "id": "e1hdr0001",
+      "componentCode": "report_page_header",
+      "props": { "title": "高考志愿填报分析报告" },
+      "dataSource": { "type": "context", "path": "student" },
+      "style": { "tone": "primary" }
+    },
+    {
+      "id": "e1crd0101",
+      "componentCode": "agent_text_card",
+      "props": { "title": "综合评价" },
+      "dataSource": { "type": "agent", "agentCode": "zy_rationality", "path": "overallEvaluation" }
+    },
+    {
+      "id": "e1crd0201",
+      "componentCode": "agent_check_card",
+      "props": { "title": "填报合理性检查" },
+      "dataSource": { "type": "agent", "agentCode": "zy_rationality", "path": "rationalityCheck" }
+    },
+    {
+      "id": "e1crd0301",
+      "componentCode": "agent_kv_card",
+      "props": { "title": "成绩位次解读" },
+      "dataSource": { "type": "agent", "agentCode": "zy_rationality", "path": "scoreRankAnalysis" }
+    },
+    {
+      "id": "e1crd0401",
+      "componentCode": "agent_kv_card",
+      "props": { "title": "填报批次解读" },
+      "dataSource": { "type": "agent", "agentCode": "zy_rationality", "path": "batchInfo" }
+    },
+    {
+      "id": "e1crd0501",
+      "componentCode": "agent_table_card",
+      "props": { "title": "专业深度解读" },
+      "dataSource": { "type": "agent", "agentCode": "zy_major_insight", "path": "majorInsights" }
+    },
+    {
+      "id": "e1crd0601",
+      "componentCode": "salary_trend_chart",
+      "props": { "title": "薪酬趋势", "chartType": "salary", "showLegend": true },
+      "dataSource": { "type": "agent", "agentCode": "zy_employment", "path": "employmentFallback" }
+    },
+    {
+      "id": "e1crd0701",
+      "componentCode": "employment_trend_chart",
+      "props": { "title": "就业趋势", "chartType": "employment", "showLegend": true },
+      "dataSource": { "type": "agent", "agentCode": "zy_employment", "path": "employmentFallback" }
+    },
+    {
+      "id": "e1crd0801",
+      "componentCode": "industry_bar_list",
+      "props": { "title": "就业行业分布" },
+      "dataSource": { "type": "agent", "agentCode": "zy_employment", "path": "majorIndustries" }
+    },
+    {
+      "id": "e1crd0901",
+      "componentCode": "job_grid",
+      "props": { "title": "适合的职位" },
+      "dataSource": { "type": "agent", "agentCode": "zy_employment", "path": "majorJobs" }
+    },
+    {
+      "id": "e1crd1001",
+      "componentCode": "agent_recommend_card",
+      "props": { "title": "冲稳保推荐" },
+      "dataSource": { "type": "agent", "agentCode": "zy_recommend", "path": "recommendationSet" }
+    },
+    {
+      "id": "e1crd1101",
+      "componentCode": "agent_conclusion_card",
+      "props": { "title": "总结与核心建议" },
+      "dataSource": { "type": "agent", "agentCode": "zy_recommend" }
+    },
+    {
+      "id": "e1ftr0001",
+      "componentCode": "report_page_footer",
+      "props": { "text": "点点升学 · 志愿填报 · E1 | 本报告基于历史数据与公开信息生成，仅供参考" },
+      "dataSource": { "type": "static", "value": {} },
+      "style": { "tone": "default" }
+    }
+  ]
+}

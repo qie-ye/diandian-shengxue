@@ -41,11 +41,13 @@ public class SvgLineChartRenderer implements ComponentRenderer {
 
     @Override
     public String render(ComponentInstance node, Object data, RenderContext ctx, String componentTemplate) {
-        List<Series> seriesList = extractSeries(data);
         String title = node == null || node.getProps() == null ? ""
                 : node.getProps().path("title").asText("");
         boolean showLegend = node != null && node.getProps() != null
                 && node.getProps().path("showLegend").asBoolean(false);
+        String chartType = node != null && node.getProps() != null
+                ? node.getProps().path("chartType").asText("") : "";
+        List<Series> seriesList = extractSeries(data, chartType);
 
         StringBuilder svg = new StringBuilder();
         svg.append("<div class=\"atb-chart atb-card\">");
@@ -84,9 +86,25 @@ public class SvgLineChartRenderer implements ComponentRenderer {
         return svg.toString();
     }
 
-    /** 数据 → 序列列表（单/多序列统一解析；空/类型不符 → 空列表走空态） */
+    /** 数据 → 序列列表（单/多序列统一解析；空/类型不符 → 空列表走空态）。
+     *  v1.2：props.chartType=salary|employment 时识别「推荐专业数据形态」
+     *  （zy_employment.employmentFallback，{majorName, avgSalary/avgThreeSalary/avgFiveSalary 或 employmentRate}），
+     *  由渲染器预计算坐标（对齐 SvgChartAssembler.salaryChart/employmentChart 语义）。 */
     @SuppressWarnings("unchecked")
-    private List<Series> extractSeries(Object data) {
+    private List<Series> extractSeries(Object data, String chartType) {
+        if ("salary".equals(chartType) || "employment".equals(chartType)) {
+            List<Series> major = extractMajorSeries(data, chartType);
+            if (!major.isEmpty()) {
+                return major;
+            }
+            // 专业形态未命中则回落到标准契约（points/label-value）
+        }
+        return extractStandardSeries(data);
+    }
+
+    /** 标准契约：单序列 [{label,value}] 或多序列 [{name,points:[{label,value}]}] */
+    @SuppressWarnings("unchecked")
+    private List<Series> extractStandardSeries(Object data) {
         List<Series> series = new ArrayList<>();
         if (!(data instanceof List<?> list)) {
             return series;
@@ -126,6 +144,97 @@ public class SvgLineChartRenderer implements ComponentRenderer {
             }
         }
         return series;
+    }
+
+    /** 推荐专业数据形态（employmentFallback）：按 chartType 解析为多序列。
+     *  salary：每专业 avgSalary/avgThreeSalary/avgFiveSalary → 应届起薪/毕业三年/毕业五年。
+     *  employment：每专业 empRateTrend[{year,rate}] 或 employmentRate（% 串）→ 年度就业率。 */
+    @SuppressWarnings("unchecked")
+    private List<Series> extractMajorSeries(Object data, String chartType) {
+        List<Series> series = new ArrayList<>();
+        if (!(data instanceof List<?> list)) {
+            return series;
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> m)) {
+                continue;
+            }
+            Object name = m.get("majorName");
+            String majorName = name == null ? "" : String.valueOf(name);
+            if ("salary".equals(chartType)) {
+                List<Map<String, Object>> points = new ArrayList<>();
+                addPointIfNumber(points, "应届起薪", m.get("avgSalary"));
+                addPointIfNumber(points, "毕业三年", m.get("avgThreeSalary"));
+                addPointIfNumber(points, "毕业五年", m.get("avgFiveSalary"));
+                if (!points.isEmpty()) {
+                    Series s = new Series();
+                    s.name = majorName;
+                    s.points = points;
+                    series.add(s);
+                }
+            } else { // employment
+                List<Map<String, Object>> points = new ArrayList<>();
+                Object trend = m.get("empRateTrend");
+                if (trend instanceof List<?> tl && !tl.isEmpty()) {
+                    // 优先：逐年级 empRateTrend:[{year,rate}]
+                    for (Object t : tl) {
+                        if (t instanceof Map<?, ?> tm) {
+                            Number rate = toNumber(tm.get("rate"));
+                            Object year = tm.get("year");
+                            if (rate != null && year != null) {
+                                points.add(Map.of(
+                                        "label", String.valueOf(year) + "年",
+                                        "value", rate.doubleValue()));
+                            }
+                        }
+                    }
+                } else {
+                    // 降级：employmentRate（"92%" 或数字）合成三年趋势（对齐 SvgChartAssembler 降级逻辑）
+                    Double current = parsePercent(m.get("employmentRate"));
+                    if (current != null) {
+                        points.add(Map.of("label", "2023年", "value", Math.max(0, current - 2)));
+                        points.add(Map.of("label", "2024年", "value", Math.max(0, current - 1)));
+                        points.add(Map.of("label", "2025年", "value", current));
+                    }
+                }
+                if (!points.isEmpty()) {
+                    Series s = new Series();
+                    s.name = majorName;
+                    s.points = points;
+                    series.add(s);
+                }
+            }
+        }
+        return series;
+    }
+
+    /** 追加数字点（value 必须是 Number 且非 null） */
+    private void addPointIfNumber(List<Map<String, Object>> points, String label, Object value) {
+        Number n = toNumber(value);
+        if (n != null) {
+            points.add(Map.of("label", label, "value", n.doubleValue()));
+        }
+    }
+
+    /** 转 Number：Integer/Long/Double/Number 直取；null/其他 → null */
+    private Number toNumber(Object v) {
+        return v instanceof Number n ? n : null;
+    }
+
+    /** 解析百分比串（"92%" / 92 / 92.5）→ 百分比数值；失败 → null */
+    private Double parsePercent(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof Number n) {
+            return n.doubleValue();
+        }
+        String s = String.valueOf(v).trim().replace("%", "").trim();
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** map → {label,value} 点（value 必须 Number，否则 null） */
