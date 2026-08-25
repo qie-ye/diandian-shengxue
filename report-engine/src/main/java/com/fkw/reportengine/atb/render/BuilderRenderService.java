@@ -137,6 +137,11 @@ public class BuilderRenderService {
             .atb-job-card__salary{color:#16a34a;font-size:13px;margin:3px 0;}
             .atb-job-card__tags .atb-tag{display:inline-block;background:var(--t-background,#eef2ff);color:var(--t-primary,#4a6fd4);\\
             border-radius:4px;padding:1px 7px;font-size:11px;margin:2px 4px 2px 0;}
+            /* ---- 图表（svg_line_chart v1.1 多序列图例） ---- */
+            .atb-chart__svg{display:block;margin:8px 0;}
+            .atb-chart__legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:6px 0 2px;font-size:12px;color:var(--t-textPrimary,#475569);}
+            .atb-chart__legend-item{display:inline-flex;align-items:center;gap:5px;}
+            .atb-chart__legend-dot{width:10px;height:10px;border-radius:50%;display:inline-block;}
             /* ---- 降级/错误占位（§9.3） ---- */
             .atb-degraded{border:1px dashed var(--t-border,#cbd5e1);border-radius:8px;padding:18px;\\
             text-align:center;color:var(--t-border,#94a3b8);background:var(--t-background,#f8fafc);margin:10px 0;}

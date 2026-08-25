@@ -11,9 +11,14 @@ import java.util.Map;
 /**
  * 扩展轨渲染器 — SVG 折线图（Phase 2-A 志愿分析图表族，配额 2/5）。
  *
- * <p>消费 dataSchema：{@code [{"label":"应届起薪","value":96000},...]} 单序列折线，
- * 坐标 Java 端预计算（openhtmltopdf 不支持 JS/复杂 SVG，对齐 SvgChartAssembler 语义）。
- * <p>配色沿用 SvgChartAssembler PALETTE 首色。
+ * <p>v1.1 多序列升级（E1 卡6/7 需求）：支持两种 data 契约，坐标 Java 端预计算
+ * （openhtmltopdf 不支持 JS/复杂 SVG，对齐 SvgChartAssembler 语义）：
+ * <ul>
+ *   <li><b>单序列（v1.0 兼容）</b>：{@code [{"label":"应届起薪","value":96000},...]}</li>
+ *   <li><b>多序列（v1.1）</b>：{@code [{"name":"计算机","points":[{"label":"应届","value":96000},...]},...]}
+ *       —— 每序列一条折线，PALETTE 循环配色，可配图例（props.showLegend=true）。</li>
+ * </ul>
+ * <p>配色沿用 SvgChartAssembler PALETTE。
  */
 @Slf4j
 @Component("svg_line_chart")
@@ -36,53 +41,118 @@ public class SvgLineChartRenderer implements ComponentRenderer {
 
     @Override
     public String render(ComponentInstance node, Object data, RenderContext ctx, String componentTemplate) {
-        List<Map<String, Object>> points = extractPoints(data);
+        List<Series> seriesList = extractSeries(data);
         String title = node == null || node.getProps() == null ? ""
                 : node.getProps().path("title").asText("");
+        boolean showLegend = node != null && node.getProps() != null
+                && node.getProps().path("showLegend").asBoolean(false);
 
         StringBuilder svg = new StringBuilder();
         svg.append("<div class=\"atb-chart atb-card\">");
         if (!title.isBlank()) {
             svg.append("<h3 class=\"atb-chart__title\">").append(esc(title)).append("</h3>");
         }
+
+        // 图例（多序列且 showLegend，或任意多序列自动展示第一序列名）
+        if (showLegend && seriesList.size() > 1) {
+            svg.append("<div class=\"atb-chart__legend\">");
+            for (int i = 0; i < seriesList.size(); i++) {
+                svg.append("<span class=\"atb-chart__legend-item\">")
+                        .append("<span class=\"atb-chart__legend-dot\" style=\"background:")
+                        .append(PALETTE[i % PALETTE.length]).append("\"></span>")
+                        .append(esc(seriesList.get(i).name)).append("</span>");
+            }
+            svg.append("</div>");
+        }
+
         svg.append("<svg class=\"atb-chart__svg\" viewBox=\"0 0 ").append(W).append(" ").append(H)
                 .append("\" width=\"100%\" role=\"img\">");
 
-        if (points.size() < 2) {
+        // 提取所有点（单/多序列统一）→ 判空
+        List<Map<String, Object>> flatPoints = flattenPoints(seriesList);
+        if (flatPoints.size() < 2) {
             svg.append("<text x=\"").append(W / 2).append("\" y=\"").append(H / 2)
                     .append("\" text-anchor=\"middle\" fill=\"#94a3b8\" font-size=\"14\">暂无数据</text>");
+        } else if (seriesList.size() == 1 && seriesList.get(0).name == null) {
+            // 单序列旧契约 → 单线绘制
+            appendSingleLine(svg, seriesList.get(0));
         } else {
-            appendLine(svg, points);
+            // 多序列 → 共轴多线
+            appendMultiLines(svg, seriesList);
         }
         svg.append("</svg></div>");
         return svg.toString();
     }
 
-    /** data → [{label,value}] 列表（<2 点走空态） */
+    /** 数据 → 序列列表（单/多序列统一解析；空/类型不符 → 空列表走空态） */
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> extractPoints(Object data) {
-        List<Map<String, Object>> pts = new ArrayList<>();
+    private List<Series> extractSeries(Object data) {
+        List<Series> series = new ArrayList<>();
         if (!(data instanceof List<?> list)) {
-            return pts;
+            return series;
         }
         for (Object item : list) {
-            if (item instanceof Map<?, ?> m) {
-                Object label = m.get("label");
-                Object value = m.get("value");
-                Double v = value instanceof Number n ? n.doubleValue() : null;
-                if (label != null && v != null) {
-                    Map<String, Object> p = new LinkedHashMap<>();
-                    p.put("label", String.valueOf(label));
-                    p.put("value", v);
-                    pts.add(p);
+            if (!(item instanceof Map<?, ?> m)) {
+                continue;
+            }
+            Object pointsObj = m.get("points");
+            if (pointsObj instanceof List<?> pts) {
+                // 多序列契约：[{name, points:[{label,value}]}]
+                List<Map<String, Object>> points = new ArrayList<>();
+                for (Object p : pts) {
+                    if (p instanceof Map<?, ?> pm) {
+                        Map<String, Object> point = toPoint(pm);
+                        if (point != null) {
+                            points.add(point);
+                        }
+                    }
+                }
+                Series s = new Series();
+                s.name = m.get("name") == null ? null : String.valueOf(m.get("name"));
+                s.points = points;
+                series.add(s);
+            } else {
+                // 单序列契约：[{label,value}] → 收集为单个无名序列（全部点进一个 Series）
+                Map<String, Object> point = toPoint(m);
+                if (point != null) {
+                    if (series.isEmpty()) {
+                        Series s = new Series();
+                        s.name = null;
+                        s.points = new ArrayList<>();
+                        series.add(s);
+                    }
+                    series.get(0).points.add(point);
                 }
             }
         }
-        return pts;
+        return series;
     }
 
-    /** 折线主体：y 刻度 + 折线 + 数据点 + x 标签（坐标全 Java 预计算） */
-    private void appendLine(StringBuilder svg, List<Map<String, Object>> pts) {
+    /** map → {label,value} 点（value 必须 Number，否则 null） */
+    private Map<String, Object> toPoint(Map<?, ?> m) {
+        Object label = m.get("label");
+        Object value = m.get("value");
+        if (label == null || !(value instanceof Number n)) {
+            return null;
+        }
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("label", String.valueOf(label));
+        p.put("value", n.doubleValue());
+        return p;
+    }
+
+    /** 展平所有序列的点（判空用） */
+    private List<Map<String, Object>> flattenPoints(List<Series> series) {
+        List<Map<String, Object>> all = new ArrayList<>();
+        for (Series s : series) {
+            all.addAll(s.points);
+        }
+        return all;
+    }
+
+    /** 单序列：y 刻度 + 折线 + 数据点 + x 标签（v1.0 逻辑保留） */
+    private void appendSingleLine(StringBuilder svg, Series series) {
+        List<Map<String, Object>> pts = series.points;
         double max = pts.stream().mapToDouble(p -> (Double) p.get("value")).max().orElse(0);
         double min = pts.stream().mapToDouble(p -> (Double) p.get("value")).min().orElse(0);
         double lo = Math.min(0, min);
@@ -92,7 +162,87 @@ public class SvgLineChartRenderer implements ComponentRenderer {
         int plotH = H - PAD_T - PAD_B;
         int n = pts.size();
 
-        // y 轴刻度（4 档）
+        appendYTicks(svg, lo, hi, plotH);
+        StringBuilder path = new StringBuilder("M");
+        for (int i = 0; i < n; i++) {
+            double v = (Double) pts.get(i).get("value");
+            int x = PAD_L + (int) Math.round(plotW * i / (double) (n - 1));
+            int y = PAD_T + plotH - (int) Math.round((v - lo) / (hi - lo) * plotH);
+            if (i == 0) {
+                path.append(x).append(",").append(y);
+            } else {
+                path.append(" L").append(x).append(",").append(y);
+            }
+            appendPoint(svg, x, y, PALETTE[0], (Double) pts.get(i).get("value"));
+            appendXLabel(svg, x, esc((String) pts.get(i).get("label")));
+        }
+        svg.append("<path d=\"").append(path).append("\" fill=\"none\" stroke=\"").append(PALETTE[0])
+                .append("\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>");
+    }
+
+    /** 多序列：共轴多线（各序列独立折线 + 数据点，x 标签取最长序列） */
+    private void appendMultiLines(StringBuilder svg, List<Series> seriesList) {
+        // 全局 y 域（跨全部序列的点）
+        double max = Double.MIN_VALUE, min = Double.MAX_VALUE;
+        for (Series s : seriesList) {
+            for (Map<String, Object> p : s.points) {
+                double v = (Double) p.get("value");
+                max = Math.max(max, v);
+                min = Math.min(min, v);
+            }
+        }
+        if (max == Double.MIN_VALUE) { max = 1; }
+        if (min == Double.MAX_VALUE) { min = 0; }
+        double lo = Math.min(0, min);
+        double hi = max <= lo ? lo + 1 : max;
+
+        int plotW = W - PAD_L - PAD_R;
+        int plotH = H - PAD_T - PAD_B;
+
+        appendYTicks(svg, lo, hi, plotH);
+
+        // 每序列一条线 + 点 + 序列名下 x 标签（复用最长序列的 label）
+        for (int si = 0; si < seriesList.size(); si++) {
+            Series s = seriesList.get(si);
+            String color = PALETTE[si % PALETTE.length];
+            List<Map<String, Object>> pts = s.points;
+            if (pts.size() < 2) {
+                continue;
+            }
+            StringBuilder path = new StringBuilder("M");
+            for (int i = 0; i < pts.size(); i++) {
+                double v = (Double) pts.get(i).get("value");
+                int x = PAD_L + (int) Math.round(plotW * i / (double) (pts.size() - 1));
+                int y = PAD_T + plotH - (int) Math.round((v - lo) / (hi - lo) * plotH);
+                if (i == 0) {
+                    path.append(x).append(",").append(y);
+                } else {
+                    path.append(" L").append(x).append(",").append(y);
+                }
+                appendPoint(svg, x, y, color, v);
+            }
+            svg.append("<path d=\"").append(path).append("\" fill=\"none\" stroke=\"").append(color)
+                    .append("\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>");
+        }
+
+        // x 轴标签：取最长序列的 label 对齐
+        Series longest = null;
+        for (Series s : seriesList) {
+            if (longest == null || s.points.size() > longest.points.size()) {
+                longest = s;
+            }
+        }
+        if (longest != null && longest.points.size() > 1) {
+            List<Map<String, Object>> pts = longest.points;
+            for (int i = 0; i < pts.size(); i++) {
+                int x = PAD_L + (int) Math.round(plotW * i / (double) (pts.size() - 1));
+                appendXLabel(svg, x, esc((String) pts.get(i).get("label")));
+            }
+        }
+    }
+
+    /** y 轴刻度（4 档） */
+    private void appendYTicks(StringBuilder svg, double lo, double hi, int plotH) {
         for (int i = 0; i <= 3; i++) {
             double v = lo + (hi - lo) * i / 3.0;
             int y = PAD_T + plotH - (int) Math.round(plotH * i / 3.0);
@@ -103,34 +253,22 @@ public class SvgLineChartRenderer implements ComponentRenderer {
                     .append("\" text-anchor=\"end\" fill=\"#64748b\" font-size=\"12\">")
                     .append(fmt(v)).append("</text>");
         }
+    }
 
-        // 折线路径 + 点 + x 标签
-        StringBuilder path = new StringBuilder("M");
-        int prevX = 0, prevY = 0;
-        for (int i = 0; i < n; i++) {
-            double v = (Double) pts.get(i).get("value");
-            int x = PAD_L + (int) Math.round(plotW * i / (double) (n - 1));
-            int y = PAD_T + plotH - (int) Math.round((v - lo) / (hi - lo) * plotH);
-            if (i == 0) {
-                path.append(x).append(",").append(y);
-            } else {
-                path.append(" L").append(x).append(",").append(y);
-            }
-            prevX = x;
-            prevY = y;
-            // 数据点
-            svg.append("<circle cx=\"").append(x).append("\" cy=\"").append(y)
-                    .append("\" r=\"4\" fill=\"").append(PALETTE[0]).append("\"/>")
-                    .append("<text x=\"").append(x).append("\" y=\"").append(y - 8)
-                    .append("\" text-anchor=\"middle\" fill=\"#334155\" font-size=\"12\">")
-                    .append(fmt(v)).append("</text>")
-                    // x 轴标签
-                    .append("<text x=\"").append(x).append("\" y=\"").append(H - PAD_B + 20)
-                    .append("\" text-anchor=\"middle\" fill=\"#64748b\" font-size=\"12\">")
-                    .append(esc((String) pts.get(i).get("label"))).append("</text>");
-        }
-        svg.append("<path d=\"").append(path).append("\" fill=\"none\" stroke=\"").append(PALETTE[0])
-                .append("\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>");
+    /** 单点：数据点 + 点顶数值 */
+    private void appendPoint(StringBuilder svg, int x, int y, String color, double v) {
+        svg.append("<circle cx=\"").append(x).append("\" cy=\"").append(y)
+                .append("\" r=\"4\" fill=\"").append(color).append("\"/>")
+                .append("<text x=\"").append(x).append("\" y=\"").append(y - 8)
+                .append("\" text-anchor=\"middle\" fill=\"#334155\" font-size=\"12\">")
+                .append(fmt(v)).append("</text>");
+    }
+
+    /** x 轴标签 */
+    private void appendXLabel(StringBuilder svg, int x, String label) {
+        svg.append("<text x=\"").append(x).append("\" y=\"").append(H - PAD_B + 20)
+                .append("\" text-anchor=\"middle\" fill=\"#64748b\" font-size=\"12\">")
+                .append(label).append("</text>");
     }
 
     /** 数值展示：>=10000 转 k */
@@ -144,5 +282,11 @@ public class SvgLineChartRenderer implements ComponentRenderer {
 
     private String esc(String s) {
         return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /** 内部序列模型 */
+    private static final class Series {
+        String name;
+        List<Map<String, Object>> points = new ArrayList<>();
     }
 }
