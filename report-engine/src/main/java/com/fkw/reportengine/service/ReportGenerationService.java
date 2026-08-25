@@ -857,7 +857,7 @@ public class ReportGenerationService {
             String html = status.getHtmlPreview();
             if (html != null && !html.isEmpty()) {
                 // 幂等补注入页脚防遮挡样式：旧报告（修复前生成）也能保证免责声明不被底部操作栏遮挡
-                return injectFooterClearance(html);
+                return injectD1UiFix(injectFooterClearance(html));
             }
             // Redis 中有任务但 HTML 未生成：生成中明确提示，避免 web-view 加载裸 404
             String st = status.getStatus();
@@ -869,7 +869,7 @@ public class ReportGenerationService {
         // Redis 未命中/HTML 缺失 → 从数据库恢复已落库的 HTML（Redis 7天过期后兜底）
         String recovered = recoverHtmlFromDb(taskId);
         if (recovered != null) {
-            return injectFooterClearance(recovered);
+            return injectD1UiFix(injectFooterClearance(recovered));
         }
         throw new ApiException(ErrorCode.REPORT_EXPIRED.getCode(),
             "报告已过期或不存在: " + taskId);
@@ -1765,6 +1765,24 @@ public class ReportGenerationService {
     /** 注入标记（幂等判断用）：已注入过的 HTML 不再重复注入 */
     private static final String FOOTER_CLEARANCE_MARKER = "报告页脚防遮挡";
 
+    /** 注入标记（幂等判断用）：D1 界面优化样式已注入过则跳过 */
+    private static final String D1_UI_FIX_MARKER = "报告界面优化";
+
+    /**
+     * D1 报告界面优化样式（注入渲染后 HTML）：
+     * 1. 顶部导航（概览/结论/分析/解读/行动）等距分布，消除胶囊项与文字项间距不均；
+     * 2. 隐藏卡片右上角"免费/已解锁"蓝色状态标签，保持卡片右上角干净；
+     * 3. 底部免责声明字号略放大、颜色加深，解决文字偏小/偏淡的问题。
+     * 安全：选择器均为 D1 模板独有（.nav-inner/.tag-info/.footer-note），对其它报告无副作用。
+     */
+    private static final String D1_UI_FIX_CSS =
+        "<style>\n"
+        + "/* 报告界面优化：顶部导航等距分布；隐藏卡片右上角状态标签；免责声明字号便于阅读 */\n"
+        + ".nav-inner{justify-content:space-between;gap:10px;}\n"
+        + ".tag-info{display:none;}\n"
+        + ".footer-note{font-size:11px;color:#64748b;}\n"
+        + "</style>\n";
+
     /** 渲染后注入页脚防遮挡样式（无 </head> 时降级到 </body> 前 / 文档末尾）；幂等：已注入则跳过 */
     private String injectFooterClearance(String html) {
         if (html == null || html.isEmpty()) {
@@ -1784,6 +1802,25 @@ public class ReportGenerationService {
         return html + FOOTER_CLEARANCE_CSS;
     }
 
+    /** 注入 D1 界面优化样式（幂等）；无 </head> 时降级到 </body> 前 / 文档末尾 */
+    private String injectD1UiFix(String html) {
+        if (html == null || html.isEmpty()) {
+            return html;
+        }
+        if (html.contains(D1_UI_FIX_MARKER)) {
+            return html;
+        }
+        int headEnd = html.indexOf("</head>");
+        if (headEnd >= 0) {
+            return html.substring(0, headEnd) + D1_UI_FIX_CSS + html.substring(headEnd);
+        }
+        int bodyEnd = html.indexOf("</body>");
+        if (bodyEnd >= 0) {
+            return html.substring(0, bodyEnd) + D1_UI_FIX_CSS + html.substring(bodyEnd);
+        }
+        return html + D1_UI_FIX_CSS;
+    }
+
     /**
      * FreeMarker渲染HTML
      */
@@ -1794,7 +1831,7 @@ public class ReportGenerationService {
         try {
             String rendered = templateRenderer.render(
                 template.getTemplateCode(), template.getHtmlContent(), dataContext);
-            return injectFooterClearance(rendered);
+            return injectD1UiFix(injectFooterClearance(rendered));
         } catch (Exception e) {
             log.warn("[ReportGenerationService] FreeMarker渲染失败: {}", e.getMessage());
             if (e.getCause() != null) {

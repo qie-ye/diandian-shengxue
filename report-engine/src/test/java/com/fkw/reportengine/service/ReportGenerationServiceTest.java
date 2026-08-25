@@ -323,6 +323,57 @@ class ReportGenerationServiceTest {
         return (String) m.invoke(reportGenerationService, html);
     }
 
+    // ========== D1 界面优化（导航等距 + 隐藏状态标签 + 免责声明字号） ==========
+
+    @Test
+    @DisplayName("injectD1UiFix: 有 </head> 时注入导航/标签/免责声明样式")
+    void injectD1UiFix_HeadPresent_InsertsBeforeHead() throws Exception {
+        String html = "<html><head><style>.x{}</style></head><body>报告正文</body></html>";
+        String result = invokeInjectD1UiFix(html);
+        assertTrue(result.contains(".nav-inner{justify-content:space-between;gap:10px;}"),
+                "应注入顶部导航等距分布样式");
+        assertTrue(result.contains(".tag-info{display:none;}"), "应隐藏卡片右上角状态标签");
+        assertTrue(result.contains(".footer-note{font-size:11px;color:#64748b;}"), "应放大免责声明字号");
+        assertTrue(result.indexOf(".nav-inner{justify-content:space-between") < result.indexOf("</head>"),
+                "样式应注入到 </head> 之前");
+        assertTrue(result.endsWith("</html>"), "不应破坏文档结构");
+    }
+
+    @Test
+    @DisplayName("injectD1UiFix: 无 </head> 时降级到 </body> 前注入")
+    void injectD1UiFix_NoHead_InsertsBeforeBody() throws Exception {
+        String html = "<html><body>报告正文</body></html>";
+        String result = invokeInjectD1UiFix(html);
+        assertTrue(result.contains(".tag-info{display:none;}"));
+        assertTrue(result.indexOf(".tag-info{display:none;}") < result.indexOf("</body>"));
+    }
+
+    @Test
+    @DisplayName("injectD1UiFix: 无标记的纯文本追加在末尾")
+    void injectD1UiFix_PlainAppends() throws Exception {
+        String plain = "报告正文";
+        assertEquals(plain + "<style>\n"
+                + "/* 报告界面优化：顶部导航等距分布；隐藏卡片右上角状态标签；免责声明字号便于阅读 */\n"
+                + ".nav-inner{justify-content:space-between;gap:10px;}\n"
+                + ".tag-info{display:none;}\n"
+                + ".footer-note{font-size:11px;color:#64748b;}\n"
+                + "</style>\n", invokeInjectD1UiFix(plain));
+    }
+
+    @Test
+    @DisplayName("injectD1UiFix: 已注入过（幂等标记命中）时原样返回")
+    void injectD1UiFix_AlreadyInjected_ReturnsAsIs() throws Exception {
+        String html = "<html><head>/* 报告界面优化 */</head><body>报告正文</body></html>";
+        assertEquals(html, invokeInjectD1UiFix(html));
+    }
+
+    private String invokeInjectD1UiFix(String html) throws Exception {
+        java.lang.reflect.Method m =
+                ReportGenerationService.class.getDeclaredMethod("injectD1UiFix", String.class);
+        m.setAccessible(true);
+        return (String) m.invoke(reportGenerationService, html);
+    }
+
     // ========== Helpers ==========
 
     private ReportUserController.GenerateRequest createRequest() {
