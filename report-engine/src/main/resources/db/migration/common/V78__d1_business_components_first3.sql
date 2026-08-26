@@ -1,0 +1,40 @@
+-- V78: D1 板块级业务组件封装（首批 3 个差异化组件，由 GenV78.java 生成）
+-- 依据: tasks/组件化方案-两文档对齐核对表.md §五-A D1-2（用户拍板：先 3 个差异化验证模式）
+-- 回滚: V78_rollback.sql
+
+INSERT IGNORE INTO t_atb_component_definition
+  (component_code, name, category, container, renderer_key, status, version, payload, published_at, created_by, created_at, updated_by, updated_at)
+VALUES
+('con_01_redlight', '红绿灯总评', 'business', 0, 'freemarker', 1, 'v1.0',
+'{"componentCode":"con_01_redlight","name":"红绿灯总评","category":"business","description":"核心结论三态总评：适应指数灯态(level 或 label 判定) + 核心结论 + 最需关注；绑定 xqzd_d1_report 整包","container":false,"allowedChildren":[],"rendererKey":"freemarker","template":"<#assign tone=(style.tone!''default'')><#assign lightColor=''#94a3b8''><#if data?? && data.adaptability??><#if data.adaptability.level??><#if data.adaptability.level==''GREEN''><#assign tone=''success''><#assign lightColor=''#16a34a''><#elseif data.adaptability.level==''YELLOW''><#assign tone=''warn''><#assign lightColor=''#d97706''><#elseif data.adaptability.level==''RED''><#assign tone=''warn''><#assign lightColor=''#dc2626''></#if><#elseif data.adaptability.label?? && data.adaptability.label?contains(''良好'')><#assign tone=''success''><#assign lightColor=''#16a34a''><#elseif data.adaptability.label?? && (data.adaptability.label?contains(''困难'')||data.adaptability.label?contains(''需关注''))><#assign tone=''warn''><#assign lightColor=''#d97706''></#if></#if><div class=\\"atb-card atb-card--agent atb-tone--${tone} atb-width--${(style.width!''normal'')}\\"><h3 class=\\"atb-card__title\\">${props.title!''核心结论''}</h3><#if data??><#if data.adaptability??><div class=\\"atb-light-row\\"><span class=\\"atb-light\\" style=\\"background:${lightColor}\\"></span><span>适应指数：${(data.adaptability.label)!''待生成''}</span></div></#if><div class=\\"atb-card__body\\">${(data.summary)!''''}</div><#if data.warning?? && data.warning.subject??><div class=\\"atb-warning\\"><strong>最需关注：</strong>${data.warning.subject}</div></#if><#else><div class=\\"atb-degraded\\">该板块暂未生成。</div></#if></div>","propsSchema":{"type":"object","properties":{"title":{"type":"string","title":"卡片标题","maxLength":30,"default":"核心结论"}},"required":[]},"defaultProps":{"title":"核心结论"},"dataSchema":{"type":"object","properties":{"summary":{"type":"string"},"adaptability":{"type":"object","properties":{"label":{"type":"string"},"level":{"type":"enum","enum":["GREEN","YELLOW","RED"]}}},"warning":{"type":"object","properties":{"subject":{"type":"string"}}}}},"styleSchema":{"type":"object","properties":{"tone":{"type":"enum","title":"色调","enum":["default","primary","warn","success"],"default":"default"},"width":{"type":"enum","title":"宽度","enum":["normal","wide","full"],"default":"normal"}}},"sampleData":{"summary":"整体学习状态良好，核心是保持节奏。","adaptability":{"label":"适应良好","level":"GREEN"},"warning":{"subject":"数学"}},"meta":{"elementId":"CON-01","family":"CON","focusDomain":"B","slot":"L1","title":"红绿灯总评","contentDef":"三态判定（适应/预警）+ 核心结论摘要 + 最需关注","presentClass":"R-S","constraint":"灯态由数据驱动（level 或 label 判定）；缺数走降级；不编造","dataSource":{"db":"DB-02/03","contract":"summary/adaptability/warning"},"copyProducer":"AG-04"}}', NOW(), 'SYSTEM', NOW(), 'SYSTEM', NOW());
+
+INSERT IGNORE INTO t_atb_component_definition
+  (component_code, name, category, container, renderer_key, status, version, payload, published_at, created_by, created_at, updated_by, updated_at)
+VALUES
+('con_02_ratio_card', '占比定位卡', 'business', 0, 'freemarker', 1, 'v1.0',
+'{"componentCode":"con_02_ratio_card","name":"占比定位卡","category":"business","description":"全省预估占比区间大字 + 当前层次徽标；绑定 xqzd_d1_report 整包(province/target)","container":false,"allowedChildren":[],"rendererKey":"freemarker","template":"<div class=\\"atb-card atb-card--agent atb-tone--primary atb-width--${(style.width!''normal'')}\\"><h3 class=\\"atb-card__title\\">${props.title!''全省预估位置''}</h3><#if data??><div class=\\"atb-ratio\\"><#if data.province??><div class=\\"atb-ratio__value\\">${(data.province.range)!''''}</div><div class=\\"atb-ratio__label\\">全省预估占比区间</div></#if><#if data.target?? && data.target.current??><div class=\\"atb-ratio__target\\">当前层次：<span class=\\"atb-pill\\">${data.target.current}</span></div></#if></div><#else><div class=\\"atb-degraded\\">该板块暂未生成。</div></#if></div>","propsSchema":{"type":"object","properties":{"title":{"type":"string","title":"卡片标题","maxLength":30,"default":"全省预估位置"}},"required":[]},"defaultProps":{"title":"全省预估位置"},"dataSchema":{"type":"object","properties":{"province":{"type":"object","properties":{"range":{"type":"string"}}},"target":{"type":"object","properties":{"current":{"type":"string"}}}}},"styleSchema":{"type":"object","properties":{"width":{"type":"enum","title":"宽度","enum":["normal","wide","full"],"default":"normal"}}},"sampleData":{"province":{"range":"前 12%"},"target":{"current":"L3 双一流层"}},"meta":{"elementId":"CON-02","family":"CON","focusDomain":"B","slot":"L1","title":"占比定位卡","contentDef":"全省预估占比区间 + 当前层次徽标","presentClass":"R-S","constraint":"占比口径以 DB-03 占比引擎为准；学校历史数据不足→区间放宽+徽标降档","dataSource":{"db":"DB-03","contract":"province.range/target.current"},"copyProducer":"AG-04"}}', NOW(), 'SYSTEM', NOW(), 'SYSTEM', NOW());
+
+INSERT IGNORE INTO t_atb_component_definition
+  (component_code, name, category, container, renderer_key, status, version, payload, published_at, created_by, created_at, updated_by, updated_at)
+VALUES
+('evi_03_conversion', '占比换算卡', 'business', 0, 'freemarker', 1, 'v1.0',
+'{"componentCode":"evi_03_conversion","name":"占比换算卡","category":"business","description":"校排名→省排名占比换算结果展示；绑定 xqzd_d1_report 整包(conversion)或独立 output 字段","container":false,"allowedChildren":[],"rendererKey":"freemarker","template":"<div class=\\"atb-card atb-card--agent atb-tone--${(style.tone!''default'')} atb-width--${(style.width!''normal'')}\\"><h3 class=\\"atb-card__title\\">${props.title!''成绩换算''}</h3><#if data??><#if data.conversion??><div class=\\"atb-card__body\\">${(data.conversion.output)!''''}</div><#elseif data.output??><div class=\\"atb-card__body\\">${data.output}</div><#else><div class=\\"atb-degraded\\">换算结果暂不可用。</div></#if><#else><div class=\\"atb-degraded\\">该板块暂未生成。</div></#if></div>","propsSchema":{"type":"object","properties":{"title":{"type":"string","title":"卡片标题","maxLength":30,"default":"成绩换算"}},"required":[]},"defaultProps":{"title":"成绩换算"},"dataSchema":{"type":"object","properties":{"conversion":{"type":"object","properties":{"output":{"type":"string"}}},"output":{"type":"string"}}},"styleSchema":{"type":"object","properties":{"tone":{"type":"enum","title":"色调","enum":["default","primary","warn","success"],"default":"default"},"width":{"type":"enum","title":"宽度","enum":["normal","wide","full"],"default":"normal"}}},"sampleData":{"conversion":{"output":"校排名 25000 名 ≈ 全省前 12%（以学校历史去向模型估算）"}},"meta":{"elementId":"EVI-03","family":"EVI","focusDomain":"B","slot":"L2","title":"校排→省排占比换算","contentDef":"校排名换算为省排名占比区间","presentClass":"R-S","constraint":"换算只走 DB-03 占比引擎口径；估算必声明","dataSource":{"db":"DB-03","contract":"conversion.output"},"copyProducer":"AG-04"}}', NOW(), 'SYSTEM', NOW(), 'SYSTEM', NOW());
+
+-- 版本快照（当前发布版）
+INSERT IGNORE INTO t_atb_component_definition_version
+  (component_code, version, payload, smoke_status, published_at, created_by, created_at)
+SELECT component_code, version, payload, 'NOT_RUN', published_at, created_by, created_at
+FROM t_atb_component_definition
+WHERE component_code IN ('con_01_redlight','con_02_ratio_card','evi_03_conversion')
+  AND NOT EXISTS (
+    SELECT 1 FROM t_atb_component_definition_version v
+    WHERE v.component_code = t_atb_component_definition.component_code
+      AND v.version = t_atb_component_definition.version
+  );
+
+-- 改动日志（业务组件注册）
+INSERT INTO t_atb_component_change_log
+  (component_code, operation, from_version, to_version, created_version, reason, old_value, new_value, operator_id, operator_name, changed_at)
+SELECT component_code, 'PUBLISH', version, version, version, 'REGISTER_BUSINESS_COMPONENT', NULL, payload, NULL, 'SYSTEM', NOW()
+FROM t_atb_component_definition
+WHERE component_code IN ('con_01_redlight','con_02_ratio_card','evi_03_conversion');

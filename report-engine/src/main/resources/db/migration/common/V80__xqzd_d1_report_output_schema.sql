@@ -1,0 +1,18 @@
+-- V80: xqzd_d1_report output_schema 契约登记（D1 数据契约；根 type=object 使 mock 生成对象骨架）
+-- 依据: tasks/组件化方案-两文档对齐核对表.md §五-A D1-3；xqzd_d1_report prompt content 输出结构
+-- 回滚: V80_rollback.sql
+
+UPDATE t_agent_prompt
+SET output_schema='{"type":"object","properties":{"summary":{"type":"string"},"adaptability":{"type":"object","properties":{"score":{"type":"number"},"status":{"type":"string","enum":["success","warning","danger"]},"label":{"type":"string"},"trend":{"type":"string"},"note":{"type":"string"}}},"province":{"type":"object","properties":{"range":{"type":"string"},"confidence":{"type":"string"},"confidenceValue":{"type":"string"},"type":{"type":"string"}}},"target":{"type":"object","properties":{"current":{"type":"string"},"currentDesc":{"type":"string"},"next":{"type":"string"},"nextDesc":{"type":"string"},"gapPoints":{"type":"string"}}},"warning":{"type":"object","properties":{"subject":{"type":"string"},"text":{"type":"string"},"detail":{"type":"string"}}},"interest":{"type":"object","properties":{"main":{"type":"string"},"mainDesc":{"type":"string"},"sub":{"type":"string"},"subDesc":{"type":"string"}}},"conversion":{"type":"object","properties":{"rank":{"type":"string"},"schoolPct":{"type":"string"},"output":{"type":"string"},"note":{"type":"string"}}},"baseline":{"type":"array","items":{"type":"object","properties":{"year":{"type":"string"},"special":{"type":"number"},"undergraduate":{"type":"number"}}}},"pyramid":{"type":"array","items":{"type":"object","properties":{"level":{"type":"string"},"name":{"type":"string"},"schools":{"type":"string"},"job":{"type":"string"},"mark":{"type":"string"}}}},"diagnosis":{"type":"string"},"portraits":{"type":"array","items":{"type":"object","properties":{"subject":{"type":"string"},"tier":{"type":"string"},"title":{"type":"string"},"level":{"type":"string"},"quick":{"type":"string"},"shine":{"type":"string"},"parent":{"type":"string"}}}},"intervalNote":{"type":"string"},"priority":{"type":"array","items":{"type":"object","properties":{"rank":{"type":"string"},"subject":{"type":"string"},"from":{"type":"string"},"to":{"type":"string"},"points":{"type":"string"},"condition":{"type":"string"},"note":{"type":"string"}}}},"actions":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"who":{"type":"string"},"when":{"type":"string"},"items":{"type":"array","items":{"type":"string"}}}}},"habit":{"type":"object","properties":{"title":{"type":"string"},"who":{"type":"string"},"when":{"type":"string"},"item":{"type":"string"}}},"weekPlan":{"type":"array","items":{"type":"object","properties":{"time":{"type":"string"},"plan":{"type":"string"},"note":{"type":"string"}}}},"next":{"type":"array","items":{"type":"object","properties":{"product":{"type":"string"},"price":{"type":"string"},"relation":{"type":"string"},"desc":{"type":"string"}}}}}}', version='7', updated_by='SYSTEM', updated_at=NOW()
+WHERE agent_code='xqzd_d1_report';
+
+INSERT INTO t_agent_prompt_version
+  (agent_code, version, content, output_schema, smoke_status, published_at, created_by, created_at)
+SELECT agent_code, '7', content, output_schema, 'NOT_RUN', NOW(), 'SYSTEM', NOW()
+FROM t_agent_prompt WHERE agent_code='xqzd_d1_report'
+  AND NOT EXISTS (SELECT 1 FROM t_agent_prompt_version v WHERE v.agent_code='xqzd_d1_report' AND v.version='7');
+
+INSERT INTO t_agent_prompt_change_log
+  (agent_code, operation, from_version, to_version, created_version, reason, old_value, new_value, operator_id, operator_name, changed_at)
+SELECT agent_code, 'PUBLISH', '6', '7', '7', 'ADD_OUTPUT_SCHEMA', NULL, output_schema, NULL, 'SYSTEM', NOW()
+FROM t_agent_prompt WHERE agent_code='xqzd_d1_report';

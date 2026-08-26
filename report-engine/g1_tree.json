@@ -31,39 +31,18 @@
       "style": { "tone": "primary" },
       "children": [
         {
-          "id": "g1l1sum01",
-          "componentCode": "agent_text_card",
-          "props": { "title": "核心结论" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "summary" },
+          "id": "g1c01001",
+          "componentCode": "con_01_redlight",
+          "props": { "title": "核心结论总评" },
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
           "style": { "tone": "default" }
         },
         {
-          "id": "g1l1ada01",
-          "componentCode": "agent_text_card",
-          "props": { "title": "适应指数" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "adaptability.label" },
-          "style": { "tone": "warn" }
-        },
-        {
-          "id": "g1l1pro01",
-          "componentCode": "agent_text_card",
+          "id": "g1c02001",
+          "componentCode": "con_02_ratio_card",
           "props": { "title": "全省预估位置" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "province.range" },
-          "style": { "tone": "default" }
-        },
-        {
-          "id": "g1l1tgt01",
-          "componentCode": "agent_text_card",
-          "props": { "title": "当前层次" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "target.current" },
-          "style": { "tone": "default" }
-        },
-        {
-          "id": "g1l1wrn01",
-          "componentCode": "agent_text_card",
-          "props": { "title": "最需关注" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "warning.subject" },
-          "style": { "tone": "warn" }
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
+          "style": { "width": "normal" }
         }
       ]
     },
@@ -74,17 +53,17 @@
       "style": { "tone": "primary" },
       "children": [
         {
-          "id": "g1l2con01",
-          "componentCode": "agent_text_card",
+          "id": "g1e03001",
+          "componentCode": "evi_03_conversion",
           "props": { "title": "成绩换算" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "conversion.output" },
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
           "style": { "tone": "default" }
         },
         {
-          "id": "g1l2int01",
-          "componentCode": "agent_text_card",
+          "id": "g1e18001",
+          "componentCode": "evi_18_interest_card",
           "props": { "title": "兴趣类型" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "interest.main" },
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
           "style": { "tone": "default" }
         },
         {
@@ -103,10 +82,10 @@
       "style": { "tone": "primary" },
       "children": [
         {
-          "id": "g1l3dia01",
-          "componentCode": "agent_text_card",
-          "props": { "title": "六科结构诊断" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "diagnosis" },
+          "id": "g1i02001",
+          "componentCode": "int_02_subject_card",
+          "props": { "title": "逐科细看" },
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
           "style": { "tone": "default" }
         },
         {
@@ -117,18 +96,11 @@
           "style": { "tone": "default" }
         },
         {
-          "id": "g1l3pri01",
-          "componentCode": "agent_table_card",
+          "id": "g1i04001",
+          "componentCode": "int_04_gap_card",
           "props": { "title": "15-25 分从哪来" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "priority" },
-          "style": { "width": "full" }
-        },
-        {
-          "id": "g1l3por01",
-          "componentCode": "agent_table_card",
-          "props": { "title": "六科画像" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "portraits" },
-          "style": { "width": "full" }
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
+          "style": { "tone": "warn" }
         }
       ]
     },
@@ -139,32 +111,25 @@
       "style": { "tone": "primary" },
       "children": [
         {
-          "id": "g1l4act01",
-          "componentCode": "agent_table_card",
-          "props": { "title": "本周行动" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "actions" },
-          "style": { "width": "full" }
+          "id": "g1c04001",
+          "componentCode": "com_04_action_card",
+          "props": { "title": "本周行动清单" },
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
+          "style": { "tone": "default" }
         },
         {
-          "id": "g1l4hab01",
-          "componentCode": "agent_text_card",
-          "props": { "title": "要慢慢养成的一件事" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "habit.item" },
-          "style": { "tone": "success" }
-        },
-        {
-          "id": "g1l4wkp01",
-          "componentCode": "agent_table_card",
+          "id": "g1a01001",
+          "componentCode": "act_01_weekplan",
           "props": { "title": "一张能执行的周表" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "weekPlan" },
-          "style": { "width": "full" }
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
+          "style": { "tone": "default" }
         },
         {
-          "id": "g1l4nxt01",
-          "componentCode": "agent_table_card",
-          "props": { "title": "推荐配套报告" },
-          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "next" },
-          "style": { "width": "full" }
+          "id": "g1c05001",
+          "componentCode": "com_05_next_guide",
+          "props": { "title": "下一步" },
+          "dataSource": { "type": "agent", "agentCode": "xqzd_d1_report", "path": "" },
+          "style": { "tone": "primary" }
         }
       ]
     },
