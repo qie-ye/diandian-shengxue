@@ -5,6 +5,7 @@ import com.fkw.common.ApiException;
 import com.fkw.common.ErrorCode;
 import com.fkw.common.security.AdminContext;
 import com.fkw.reportengine.atb.AgentConfigDeriver;
+import com.fkw.reportengine.atb.AtbDataAssembler;
 import com.fkw.reportengine.atb.AtbValidation;
 import com.fkw.reportengine.atb.ComponentRefDeriver;
 import com.fkw.reportengine.atb.ComponentTreeValidator;
@@ -74,6 +75,10 @@ public class AtbTemplateService {
     /** 冒烟工厂（preview/门禁 mock 注入；字段注入避免构造器签名破坏） */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AgentMockFactory agentMockFactory;
+
+    /** 数据源装配器（T5-2：执行 data_source_config REMOTE → 硬数据进 data；字段注入避免构造器签名破坏） */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AtbDataAssembler atbDataAssembler;
 
     /** 发布后异步冒烟（B205；字段注入避免构造器签名破坏与循环依赖） */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -558,6 +563,10 @@ public class AtbTemplateService {
             throw new ApiException(ErrorCode.PARAM_INVALID, "模板内容为空");
         }
         Map<String, Object> data = previewData != null ? new LinkedHashMap<>(previewData) : new LinkedHashMap<>();
+        // T5-2 数据实例装配：执行 data_source_config 的 REMOTE（score_rank/score_weight_result）→ 硬数据进 data
+        if (atbDataAssembler != null) {
+            atbDataAssembler.assemble(templateCode, data);
+        }
         Map<String, Object> ai = mockAgent ? buildAgentMock(tree) : Map.of();
         return builderRenderService.render(tree, new RenderContext(data, ai));
     }

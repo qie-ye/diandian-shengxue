@@ -36,7 +36,7 @@ public class FreemarkerComponentRenderer implements ComponentRenderer {
         if (componentTemplate == null || componentTemplate.isBlank()) {
             throw new IllegalStateException("rendererKey=freemarker 但组件定义缺少 template 片段: " + node.getComponentCode());
         }
-        Map<String, Object> model = buildModel(node, data);
+        Map<String, Object> model = buildModel(node, data, ctx);
         String templateName = uniqueName(node);
         try {
             return templateRenderer.render(templateName, componentTemplate, model);
@@ -46,13 +46,18 @@ public class FreemarkerComponentRenderer implements ComponentRenderer {
         }
     }
 
-    /** 片段数据模型：props/data/node/style（node 含 id/componentCode/children[].rendered） */
-    private Map<String, Object> buildModel(ComponentInstance node, Object data) {
+    /**
+     * 片段数据模型：props/data/style/node/ctx（node 含 id/componentCode/children[].rendered）。
+     * <p>{@code ctx} = 渲染上下文 data（硬数据：scoreRank/scoreWeightResult 等，AtbDataAssembler 装配），
+     * 供组件模板"硬数据优先 → data(AI) 兜底 → 暂无"（对齐旧域 V73 范式；不产数铁律）。
+     */
+    private Map<String, Object> buildModel(ComponentInstance node, Object data, RenderContext ctx) {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("props", node.propsAsMap());
         model.put("data", data);
         model.put("style", node.styleAsMap());
         model.put("node", nodeModel(node));
+        model.put("ctx", ctx != null ? ctx.data() : Map.of());
         return model;
     }
 
