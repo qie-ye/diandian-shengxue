@@ -281,9 +281,18 @@ public class ComponentTreeValidator {
                     issues.add(new AtbValidation.Issue(AtbValidation.Level.SOFT, nodeId, code,
                             "dataSource.path", "BIND_PATH_ILLEGAL", "路径语法非法（禁 $ ? *）: " + path));
                 } else {
-                    issues.add(new AtbValidation.Issue(AtbValidation.Level.WARN, nodeId, code,
-                            "dataSource.path", "CONTEXT_NOT_VERIFIED",
-                            "context 绑定 V1 不做强校验，上线前请人工核对变量路径"));
+                    // 轨2-3 context 强校验（拍板 Q4）：path 按 context 契约解析，不可解析 = HARD 拒存
+                    try {
+                        if (!resolveSchemaPath(MAPPER.readTree(ContextContract.SCHEMA), path)) {
+                            issues.add(new AtbValidation.Issue(AtbValidation.Level.HARD, nodeId, code,
+                                    "dataSource.path", "CONTEXT_PATH_UNRESOLVABLE",
+                                    "context 路径无法按契约解析: " + path));
+                        }
+                    } catch (Exception e) {
+                        issues.add(new AtbValidation.Issue(AtbValidation.Level.HARD, nodeId, code,
+                                "dataSource.path", "CONTEXT_SCHEMA_INVALID",
+                                "context 契约解析失败: " + path));
+                    }
                 }
             }
             case "agent" -> {
@@ -345,38 +354,46 @@ public class ComponentTreeValidator {
             return; // 空路径 = 绑定整包输出，合法
         }
         try {
-            JsonNode schemaNode = MAPPER.readTree(outputSchema);
-            JsonNode cur = schemaNode;
-            int i = 0, n = path.length();
-            while (i < n) {
-                if (path.charAt(i) == '.') {
-                    i++;
-                    continue;
-                }
-                if (i < n && path.charAt(i) == '[') {
-                    int close = path.indexOf(']', i);
-                    if (close < 0 || !cur.path("type").asText("").equals("array")) {
-                        unresolvablePath(path, nodeId, code, issues);
-                        return;
-                    }
-                    cur = cur.path("items");
-                    i = close + 1;
-                } else {
-                    int j = i;
-                    while (j < n && path.charAt(j) != '.' && path.charAt(j) != '[') j++;
-                    String key = path.substring(i, j);
-                    JsonNode props = cur.path("properties");
-                    if (!props.has(key)) {
-                        unresolvablePath(path, nodeId, code, issues);
-                        return;
-                    }
-                    cur = props.path(key);
-                    i = j;
-                }
+            if (!resolveSchemaPath(MAPPER.readTree(outputSchema), path)) {
+                unresolvablePath(path, nodeId, code, issues);
             }
         } catch (Exception e) {
             unresolvablePath(path, nodeId, code, issues);
         }
+    }
+
+    /** 按 JSON Schema 逐段解析 path（支持数组 [n] + properties）；可解析返回 true（agent/context 契约共用） */
+    static boolean resolveSchemaPath(JsonNode schemaNode, String path) {
+        if (schemaNode == null || path == null || path.isBlank()) {
+            return true;
+        }
+        JsonNode cur = schemaNode;
+        int i = 0, n = path.length();
+        while (i < n) {
+            if (path.charAt(i) == '.') {
+                i++;
+                continue;
+            }
+            if (i < n && path.charAt(i) == '[') {
+                int close = path.indexOf(']', i);
+                if (close < 0 || !cur.path("type").asText("").equals("array")) {
+                    return false;
+                }
+                cur = cur.path("items");
+                i = close + 1;
+            } else {
+                int j = i;
+                while (j < n && path.charAt(j) != '.' && path.charAt(j) != '[') j++;
+                String key = path.substring(i, j);
+                JsonNode props = cur.path("properties");
+                if (!props.has(key)) {
+                    return false;
+                }
+                cur = props.path(key);
+                i = j;
+            }
+        }
+        return true;
     }
 
     private void unresolvablePath(String path, String nodeId, String code, List<AtbValidation.Issue> issues) {
