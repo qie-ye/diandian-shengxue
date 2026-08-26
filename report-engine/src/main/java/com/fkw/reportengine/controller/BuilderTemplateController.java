@@ -4,6 +4,7 @@ import com.fkw.common.ApiException;
 import com.fkw.common.ApiResponse;
 import com.fkw.common.ErrorCode;
 import com.fkw.reportengine.atb.AtbValidation;
+import com.fkw.reportengine.atb.render.AtbPdfExporter;
 import com.fkw.reportengine.atb.render.BuilderRenderService;
 import com.fkw.reportengine.entity.AtbTemplate;
 import com.fkw.reportengine.entity.AtbTemplateVersion;
@@ -15,7 +16,9 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -44,6 +47,7 @@ public class BuilderTemplateController {
 
     private final AtbTemplateService templateService;
     private final AdminPermissionService permissionService;
+    private final AtbPdfExporter atbPdfExporter;
 
     // ============================================================
     //  #6 新建模板
@@ -142,6 +146,26 @@ public class BuilderTemplateController {
         boolean mockAgent = req.getMockAgent() == null || req.getMockAgent();
         return ApiResponse.success(templateService.preview(
                 contentAsString(req.getContent()), req.getTemplateCode(), req.getSource(), req.getPreviewData(), mockAgent));
+    }
+
+    /**
+     * ATB 模板 PDF 导出（轨1 A5 双端验收 PDF 端，G14 低成本复用）。
+     * <p>与 preview 同参；渲染完整 HTML（含 ATB 基础 CSS）后经 PdfGenerator 出 PDF 下载。
+     */
+    @Operation(summary = "ATB 模板 PDF 导出", description = "同 preview 参数；返回 application/pdf 附件下载（双端验收 PDF 端）")
+    @PostMapping("/render/export-pdf")
+    public ResponseEntity<byte[]> exportPdf(@RequestBody PreviewRequest req) {
+        permissionService.require("builder.view");
+        boolean mockAgent = req.getMockAgent() == null || req.getMockAgent();
+        BuilderRenderService.RenderResult result = templateService.preview(
+                contentAsString(req.getContent()), req.getTemplateCode(), req.getSource(), req.getPreviewData(), mockAgent);
+        byte[] pdf = atbPdfExporter.exportPdf(result.html());
+        String fileName = (req.getTemplateCode() != null && !req.getTemplateCode().isBlank()
+                ? req.getTemplateCode() : "atb_report") + ".pdf";
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
+                .body(pdf);
     }
 
     // ============================================================

@@ -39,4 +39,14 @@ public class AtbPdfExporter {
         }
         return pdfGenerator.generate(result.html());
     }
+
+    /**
+     * 从已渲染的完整 HTML 文档生成 PDF 字节（供双端验收导出接口复用，避免二次渲染）。
+     *
+     * @param html BuilderRenderService.render() 产出的完整 HTML 文档
+     * @return PDF 字节数组
+     */
+    public byte[] exportPdf(String html) {
+        return pdfGenerator.generate(html);
+    }
 }
