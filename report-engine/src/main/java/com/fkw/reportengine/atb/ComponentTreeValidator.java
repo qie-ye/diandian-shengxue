@@ -326,8 +326,42 @@ public class ComponentTreeValidator {
                     checkPathAgainstSchema(outputSchema, path, nodeId, code, issues);
                 }
             }
+            case "merge" -> {
+                // T5-3 多源绑定：sources[] 每个子源类型合法 + 必填字段（context.path / agent.agentCode / static.value）
+                JsonNode sources = ds.path("sources");
+                if (!sources.isArray() || sources.isEmpty()) {
+                    issues.add(new AtbValidation.Issue(AtbValidation.Level.SOFT, nodeId, code,
+                            "dataSource.sources", "BIND_MERGE_SOURCES_EMPTY", "merge 绑定缺少 sources[]"));
+                    return;
+                }
+                int i = 0;
+                for (JsonNode sub : sources) {
+                    if (sub == null || !sub.isObject()) {
+                        issues.add(new AtbValidation.Issue(AtbValidation.Level.SOFT, nodeId, code,
+                                "dataSource.sources[" + i + "]", "BIND_MERGE_SUB_INVALID", "merge 子源必须为对象"));
+                        i++;
+                        continue;
+                    }
+                    String subType = sub.path("type").asText("");
+                    switch (subType) {
+                        case "static" -> { if (!sub.has("value")) issues.add(new AtbValidation.Issue(
+                                AtbValidation.Level.SOFT, nodeId, code, "dataSource.sources[" + i + "].value",
+                                "BIND_MERGE_SUB_MISSING_VALUE", "merge 子源 static 缺少 value")); }
+                        case "context" -> { if (sub.path("path").asText("").isBlank()) issues.add(new AtbValidation.Issue(
+                                AtbValidation.Level.SOFT, nodeId, code, "dataSource.sources[" + i + "].path",
+                                "BIND_MERGE_SUB_MISSING_PATH", "merge 子源 context 缺少 path")); }
+                        case "agent" -> { if (sub.path("agentCode").asText("").isBlank()) issues.add(new AtbValidation.Issue(
+                                AtbValidation.Level.SOFT, nodeId, code, "dataSource.sources[" + i + "].agentCode",
+                                "BIND_MERGE_SUB_MISSING_AGENT", "merge 子源 agent 缺少 agentCode")); }
+                        default -> issues.add(new AtbValidation.Issue(AtbValidation.Level.SOFT, nodeId, code,
+                                "dataSource.sources[" + i + "].type", "BIND_MERGE_SUB_TYPE_INVALID",
+                                "merge 子源类型非法: " + subType + "（static/context/agent）"));
+                    }
+                    i++;
+                }
+            }
             default -> issues.add(new AtbValidation.Issue(AtbValidation.Level.SOFT, nodeId, code,
-                    "dataSource.type", "BIND_TYPE_INVALID", "绑定类型非法: " + type + "（static/context/agent）"));
+                    "dataSource.type", "BIND_TYPE_INVALID", "绑定类型非法: " + type + "（static/context/agent/merge）"));
         }
     }
 
