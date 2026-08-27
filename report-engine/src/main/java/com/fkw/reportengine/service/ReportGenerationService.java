@@ -90,6 +90,18 @@ public class ReportGenerationService {
     @Autowired(required = false)
     private AgentScopeBridge agentScopeBridge;
 
+    /** ATB 渲染服务（T3-2：ATB 模板用 BuilderRenderService 渲染组件树；字段注入避免构造器签名破坏） */
+    @Autowired(required = false)
+    private com.fkw.reportengine.atb.render.BuilderRenderService builderRenderService;
+
+    /** ATB 数据源装配器（T3-2：执行 data_source_config REMOTE → 硬数据进 data） */
+    @Autowired(required = false)
+    private com.fkw.reportengine.atb.AtbDataAssembler atbDataAssembler;
+
+    /** ATB 模板仓库（T3-2：渲染读组件树 content） */
+    @Autowired(required = false)
+    private com.fkw.reportengine.repository.AtbTemplateRepository atbTemplateRepository;
+
     /** 配置化 Agent 编排器（可选：降级板块重新生成时用于选择性重跑 Agent） */
     @Autowired(required = false)
     private GenericAgentOrchestrator genericOrchestrator;
@@ -1201,11 +1213,39 @@ public class ReportGenerationService {
             result.put("chongNum", countByTier(flat, "CHONG"));
             result.put("wenNum", countByTier(flat, "WEN"));
             result.put("baoNum", countByTier(flat, "BAO"));
+            // 考生头部信息：供"分析报告/志愿表"视图顶部展示（省份/选科/分数/进度），
+            // 数据来自该报告生成时刻的快照（student/province/subjectCombination），与实时档案解耦
+            Map<String, Object> student = asMap(dataContext.get("student"));
+            Map<String, Object> provinceRule = student != null ? asMap(student.get("provinceRule")) : null;
+            result.put("aspirationCategory", provinceRule != null ? provinceRule.get("aspirationType") : null);
+            result.put("enrollArea", dataContext.get("province") != null
+                    ? dataContext.get("province") : (student != null ? student.get("province") : null));
+            result.put("score", student != null ? student.get("score") : null);
+            result.put("filledNum", flat.size());
+            result.put("fillableNum", provinceRule != null ? provinceRule.get("aspirationNum") : null);
+            result.put("batch", provinceRule != null ? provinceRule.get("batch") : null);
+            // 选科组合快照形如 "物理+化学,生物" → primarySubject/secondarySubject
+            String subjectCombination = str(dataContext.get("subjectCombination"));
+            if (subjectCombination != null && !subjectCombination.isBlank()) {
+                int plus = subjectCombination.indexOf('+');
+                if (plus > 0) {
+                    result.put("primarySubject", subjectCombination.substring(0, plus).trim());
+                    result.put("secondarySubject", subjectCombination.substring(plus + 1).trim());
+                } else {
+                    result.put("primarySubject", subjectCombination.trim());
+                }
+            }
             return result;
         } catch (Exception e) {
             log.error("[ReportGenerationService] 读取志愿表快照反序列化失败 taskId={}", taskId, e);
             throw new ApiException(ErrorCode.TEMPLATE_NOT_FOUND.getCode(), "报告数据快照解析失败");
         }
+    }
+
+    /** 把快照里的对象安全转为 Map（非 Map 返回 null） */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object o) {
+        return o instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
     }
 
     /** 提取 majorHistory 中每个专业的历年录取（按 majorCode 索引），供志愿表关联展示 */
@@ -1587,6 +1627,11 @@ public class ReportGenerationService {
         for (Map.Entry<String, Object> entry : map.entrySet()) {
             if (entry.getValue() instanceof String strVal) {
                 String trimmed = strVal.trim();
+                // DeepSeek 偶发把 JSON 用 ```json 围栏包裹（违反提示词约定），先剥离再判定，
+                // 否则 reportData 等字段保持字符串，模板取不到子字段导致整块降级
+                if (trimmed.startsWith("```")) {
+                    trimmed = trimmed.replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", "").trim();
+                }
                 if ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
                     (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
                     try {
@@ -1800,6 +1845,16 @@ public class ReportGenerationService {
             ? request.getReportTitle() : template.getTemplateName();
         Map<String, Object> context = baseContext(request, title);
 
+        // T3-2 ATB 模板：数据由 AtbDataAssembler 装配（data_source_config REMOTE → scoreRank/scoreWeightResult 硬数据），
+        // 不走旧域 executeSingleAdapter；score_weight_result 合并进 scores 逻辑复用。
+        if (isAtbTemplate(template)) {
+            if (atbDataAssembler != null) {
+                atbDataAssembler.assemble(template.getTemplateCode(), context);
+            }
+            mergeScoreWeightResult(context);
+            return context;
+        }
+
         try {
             String dsConfig = template.getDataSourceConfig();
             List<Map<String, Object>> configs = parseDataSourceConfigs(dsConfig);
@@ -1818,6 +1873,11 @@ public class ReportGenerationService {
         mergeScoreWeightResult(context);
 
         return context;
+    }
+
+    /** T3：是否为 ATB 模板（findByCode ATB 回退时 category=ATB 标记） */
+    private boolean isAtbTemplate(ReportTemplate template) {
+        return template != null && "ATB".equals(template.getCategory());
     }
 
     /**
@@ -2099,6 +2159,10 @@ public class ReportGenerationService {
      * FreeMarker渲染HTML
      */
     private String renderHtml(ReportTemplate template, Map<String, Object> dataContext) {
+        // T3-2 ATB 模板：BuilderRenderService 渲染组件树（data=装配硬数据+context，ai=编排输出）
+        if (isAtbTemplate(template)) {
+            return renderAtbHtml(template, dataContext);
+        }
         if (template.getHtmlContent() == null || template.getHtmlContent().isEmpty()) {
             return "";
         }
@@ -2115,6 +2179,35 @@ public class ReportGenerationService {
             Throwable root = e;
             while (root.getCause() != null) root = root.getCause();
             log.error("[ReportGenerationService] FreeMarker root: {}", root.toString());
+            return "<!DOCTYPE html><html><body><p>报告渲染失败，请检查数据完整性</p></body></html>";
+        }
+    }
+
+    /**
+     * T3-2：ATB 模板渲染 — 读 t_atb_template 组件树，BuilderRenderService.render(data + ai)。
+     * data = dataContext（含 AtbDataAssembler 装配的 scoreRank/scoreWeightResult + context），
+     * ai = dataContext.ai（编排输出，agent 绑定读）。
+     */
+    @SuppressWarnings("unchecked")
+    private String renderAtbHtml(ReportTemplate template, Map<String, Object> dataContext) {
+        if (builderRenderService == null || atbTemplateRepository == null) {
+            log.warn("[ReportGenerationService] ATB 渲染依赖未注入，降级空 HTML: {}", template.getTemplateCode());
+            return "<!DOCTYPE html><html><body></body></html>";
+        }
+        try {
+            com.fkw.reportengine.entity.AtbTemplate atb =
+                    atbTemplateRepository.findByTemplateCode(template.getTemplateCode()).orElse(null);
+            if (atb == null || atb.getContent() == null || atb.getContent().isBlank()) {
+                return "";
+            }
+            Map<String, Object> data = new LinkedHashMap<>(dataContext);
+            Object aiObj = data.remove("ai");
+            Map<String, Object> ai = aiObj instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+            com.fkw.reportengine.atb.render.BuilderRenderService.RenderResult result =
+                    builderRenderService.render(atb.getContent(), new com.fkw.reportengine.atb.render.RenderContext(data, ai));
+            return result.html();
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] ATB 渲染失败: template={}, error={}", template.getTemplateCode(), e.getMessage());
             return "<!DOCTYPE html><html><body><p>报告渲染失败，请检查数据完整性</p></body></html>";
         }
     }
