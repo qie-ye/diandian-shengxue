@@ -126,6 +126,8 @@ diandian:
     template-cache-mode: caffeine
     pdf-thread-pool-size: 8
     pdf-queue-capacity: 200
+    # PDF print 覆盖层（旧域移动端模板 HTML↔PDF 差距收敛，OpenHTMLToPDF 不认 var()/grid）
+    pdf-print-css-enabled: true
     ai-call-timeout-ms: 10000
     remote-call-timeout-ms: 5000
     font-path: /opt/fonts/

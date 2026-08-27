@@ -102,6 +102,10 @@ public class ReportGenerationService {
     @Autowired(required = false)
     private com.fkw.reportengine.repository.AtbTemplateRepository atbTemplateRepository;
 
+    /** PDF print 覆盖层注入器（旧域移动端模板 HTML↔PDF 差距收敛，缺失时跳过注入） */
+    @Autowired(required = false)
+    private com.fkw.reportengine.render.ReportPrintCssInjector reportPrintCssInjector;
+
     /** 数字回检器（T6：报告数字质检——防幻觉三铁律，Agent 不产数/数字可追溯/估算必标注） */
     @Autowired(required = false)
     private com.fkw.reportengine.reportcheck.ReportNumberBackchecker reportNumberBackchecker;
@@ -2276,7 +2280,12 @@ public class ReportGenerationService {
      */
     private String generatePdf(String taskId, String html, ReportTemplate template, Long studentId) {
         try {
-            byte[] pdfBytes = pdfGenerator.generate(html);
+            // PDF print 覆盖层：收敛旧域移动端模板 HTML↔PDF 差距（OpenHTMLToPDF 不认 var()/grid）
+            String pdfHtml = html;
+            if (reportProperties.isPdfPrintCssEnabled() && reportPrintCssInjector != null) {
+                pdfHtml = reportPrintCssInjector.inject(html);
+            }
+            byte[] pdfBytes = pdfGenerator.generate(pdfHtml);
             log.info("[ReportGenerationService] taskId={} PDF生成成功: {}KB",
                 taskId, pdfBytes.length / 1024);
 

@@ -428,12 +428,33 @@ class ReportGenerationServiceTest {
                 "majors": [
                   {"majorCode": "M001", "history": [2024, 2023]}
                 ]
+              },
+              "province": "湖南",
+              "subjectCombination": "物理+化学,生物",
+              "student": {
+                "score": 623,
+                "province": "湖南",
+                "provinceRule": {
+                  "batch": "本科批",
+                  "aspirationType": "普通类",
+                  "aspirationNum": 45
+                }
               }
             }
             """);
         when(generationLogRepository.findByTaskId("task-1")).thenReturn(Optional.of(log));
 
         Map<String, Object> result = reportGenerationService.getAspirations("task-1");
+
+        // 考生头部信息（供"分析报告/志愿表"顶部展示）
+        assertEquals("普通类", result.get("aspirationCategory"));
+        assertEquals("湖南", result.get("enrollArea"));
+        assertEquals(623, result.get("score"));
+        assertEquals("物理", result.get("primarySubject"));
+        assertEquals("化学,生物", result.get("secondarySubject"));
+        assertEquals(1, result.get("filledNum"));
+        assertEquals(45, result.get("fillableNum"));
+        assertEquals("本科批", result.get("batch"));
 
         // 扁平化后的志愿行
         @SuppressWarnings("unchecked")

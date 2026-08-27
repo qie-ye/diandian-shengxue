@@ -53,6 +53,9 @@ public class ReportProperties {
     /** 是否启用开发模式（关闭模板缓存） */
     private boolean devMode = false;
 
+    /** PDF print 覆盖层开关（旧域移动端模板 HTML↔PDF 差距收敛，默认开；关闭则按原 OpenHTMLToPDF 直渲） */
+    private boolean pdfPrintCssEnabled = true;
+
     /** 是否强制校验模板变量（校验失败阻止保存） */
     private boolean variableValidationEnforced = true;
 
