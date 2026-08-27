@@ -102,9 +102,8 @@ spring:
 fkw:
   services:
     data-asset:
-      # 本地测试: dd-java-admin-zjh (sit配置端口8080, 含全部7个dataView)
-      url: ${DATA_ASSET_URL:http://localhost:8080}
-      # 远程SIT: url: ${DATA_ASSET_URL:http://8.130.162.12:8084}
+      # 远程 SIT 数据服务（score_weight_result/score_rank 等 dataView 在此可用，8082 为旧版不含 score_weight_result）
+      url: ${DATA_ASSET_URL:http://8.130.162.12:8084}
       timeout: 10000
       api-version: "1.0"
       max-retries: 1
@@ -148,7 +147,7 @@ diandian:
       min-samples: 5
     minio:
       enabled: true
-      endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+      endpoint: ${MINIO_ENDPOINT:http://8.130.162.12:9000}
       access-key: ${MINIO_ACCESS_KEY:minioadmin}
       secret-key: ${MINIO_SECRET_KEY:minioadmin}
       bucket: diandian-reports
