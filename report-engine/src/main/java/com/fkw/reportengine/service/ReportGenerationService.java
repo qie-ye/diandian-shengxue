@@ -102,6 +102,10 @@ public class ReportGenerationService {
     @Autowired(required = false)
     private com.fkw.reportengine.repository.AtbTemplateRepository atbTemplateRepository;
 
+    /** 数字回检器（T6：报告数字质检——防幻觉三铁律，Agent 不产数/数字可追溯/估算必标注） */
+    @Autowired(required = false)
+    private com.fkw.reportengine.reportcheck.ReportNumberBackchecker reportNumberBackchecker;
+
     /** 配置化 Agent 编排器（可选：降级板块重新生成时用于选择性重跑 Agent） */
     @Autowired(required = false)
     private GenericAgentOrchestrator genericOrchestrator;
@@ -1980,6 +1984,14 @@ public class ReportGenerationService {
         context.put("userId", request.getUserId());
         context.put("level", request.getLevel());
         context.put("province", request.getProvince());
+        if (request.getProvince() == null && request.getStudent() != null) {
+            // 顶层 province 未传时，从 student.enrollArea 兜底（province_control 等按省份查询的数据源需要）
+            Object enrollArea = request.getStudent().get("enrollArea");
+            if (enrollArea != null && !enrollArea.toString().isBlank()) {
+                context.put("province", enrollArea.toString());
+                log.info("[ReportGenerationService] province 由 student.enrollArea 兜底: {}", enrollArea);
+            }
+        }
         context.put("subjectType", request.getSubjectType());
         context.put("batch", request.getBatch());
         context.put("reportTitle", reportTitle);
@@ -2205,10 +2217,52 @@ public class ReportGenerationService {
             Map<String, Object> ai = aiObj instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
             com.fkw.reportengine.atb.render.BuilderRenderService.RenderResult result =
                     builderRenderService.render(atb.getContent(), new com.fkw.reportengine.atb.render.RenderContext(data, ai));
+            // T6 数字回检：渲染后对 agent 输出做数字质检（防幻觉三铁律——数字可追溯/估算必标注）
+            runNumberBackcheck(ai, data);
             return result.html();
         } catch (Exception e) {
             log.error("[ReportGenerationService] ATB 渲染失败: template={}, error={}", template.getTemplateCode(), e.getMessage());
             return "<!DOCTYPE html><html><body><p>报告渲染失败，请检查数据完整性</p></body></html>";
+        }
+    }
+
+    /**
+     * T6 数字回检（防幻觉三铁律）：渲染后对 agent 输出数字做质检。
+     * <ul>
+     *   <li>conversion.schoolPct（校内百分位）精确演算回检（校排/总数）；</li>
+     *   <li>conversion.rank 与 context 校排跨源一致性；</li>
+     *   <li>province.range/conversion.output 估算标注（AI 预估须声明）。</li>
+     * </ul>
+     * 最小试点：只记录日志不拦截（DEVIATION/估算标注打 WARN）；完整拦截在 T7 agent 重构后。
+     */
+    @SuppressWarnings("unchecked")
+    private void runNumberBackcheck(Map<String, Object> ai, Map<String, Object> data) {
+        if (reportNumberBackchecker == null || ai == null || ai.isEmpty()) {
+            return;
+        }
+        Object report = ai.get("xqzd_d1_report");
+        if (!(report instanceof Map<?, ?> reportMap)) {
+            return; // 非 D1 报告或编排未产出，跳过
+        }
+        try {
+            List<com.fkw.reportengine.reportcheck.BackcheckItem> items =
+                    reportNumberBackchecker.check((Map<String, Object>) reportMap, data);
+            if (items.isEmpty()) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (com.fkw.reportengine.reportcheck.BackcheckItem item : items) {
+                sb.append(item.field()).append('=').append(item.status()).append(';');
+            }
+            long bad = items.stream().filter(i -> i.status()
+                    != com.fkw.reportengine.reportcheck.BackcheckItem.Status.PASS).count();
+            if (bad > 0) {
+                log.warn("[数字回检] 发现 {} 项非 PASS: {} | items={}", bad, sb, items);
+            } else {
+                log.info("[数字回检] 全部 PASS: {}", sb);
+            }
+        } catch (Exception e) {
+            log.warn("[数字回检] 执行失败(非致命): {}", e.getMessage());
         }
     }
 
