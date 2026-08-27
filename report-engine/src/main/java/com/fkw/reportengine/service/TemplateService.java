@@ -126,14 +126,19 @@ public class TemplateService {
 
     /**
      * 按模板编码查询（带三级缓存）
-     * <p>T3-1 跨表解析：<b>ATB 优先</b>（BINARY 精确查 t_atb_template，避免 utf8mb4_ai_ci 大小写不敏感
-     * 误命中旧域 shengxue_G1 等）；未命中 → 旧域 t_report_template。ATB 返回 category=ATB 适配模板。
+     * <p>T3-1 跨表解析：<b>ATB 优先</b>——BINARY 精确查 t_atb_template（不走缓存，避免旧域大小写不敏感
+     * 误命中 shengxue_G1 且被 Redis L2 缓存固化）；未命中 ATB → 旧域 t_report_template（走缓存）。
+     * ATB 返回 category=ATB 适配模板。
      */
     public ReportTemplate findByCode(String templateCode) {
+        // ATB 检查放缓存之前：BINARY 精确 + 即时生效（不缓存），避免旧域误命中被缓存固化
+        java.util.Optional<ReportTemplate> atb = findAtbAdapter(templateCode);
+        if (atb.isPresent()) {
+            return atb.get();
+        }
         return loadWithCache("template:code:" + templateCode,
-                () -> findAtbAdapter(templateCode)
-                        .orElseGet(() -> templateRepository.findByTemplateCode(templateCode)
-                                .orElseThrow(() -> new TemplateNotFoundException(templateCode))));
+                () -> templateRepository.findByTemplateCode(templateCode)
+                        .orElseThrow(() -> new TemplateNotFoundException(templateCode)));
     }
 
     /**
