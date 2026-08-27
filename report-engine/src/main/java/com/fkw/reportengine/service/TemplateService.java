@@ -172,6 +172,9 @@ public class TemplateService {
         t.setAgentConfig((String) row.get("agent_config"));
         t.setDataSourceConfig((String) row.get("data_source_config"));
         t.setStatus(row.get("status") == null ? null : ((Number) row.get("status")).intValue());
+        // T3：ATB 模板 AI 编排全量命中（agentGray=100）——ATB 组件绑定 agent（xqzd_d1_report/角色），
+        // 必须走编排产出 ai，否则业务组件无数据降级（isAgentEnabled = agentGrayPercent > 0）
+        t.setAgentGrayPercent(100);
         return java.util.Optional.of(t);
     }
 
