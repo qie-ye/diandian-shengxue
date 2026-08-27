@@ -126,50 +126,48 @@ public class TemplateService {
 
     /**
      * 按模板编码查询（带三级缓存）
-     * <p>T3-1 跨表解析：旧域 t_report_template 查不到 → 回退 t_atb_template（ATB 适配 ReportTemplate，
-     * category=ATB 标记，渲染/编排/PDF 分支据此走 ATB 链路）。
+     * <p>T3-1 跨表解析：<b>ATB 优先</b>（BINARY 精确查 t_atb_template，避免 utf8mb4_ai_ci 大小写不敏感
+     * 误命中旧域 shengxue_G1 等）；未命中 → 旧域 t_report_template。ATB 返回 category=ATB 适配模板。
      */
     public ReportTemplate findByCode(String templateCode) {
         return loadWithCache("template:code:" + templateCode,
-                () -> templateRepository.findByTemplateCode(templateCode)
-                        .orElseGet(() -> findAtbAdapter(templateCode)));
+                () -> findAtbAdapter(templateCode)
+                        .orElseGet(() -> templateRepository.findByTemplateCode(templateCode)
+                                .orElseThrow(() -> new TemplateNotFoundException(templateCode))));
     }
 
     /**
-     * T3-1：旧域模板查不到时，从 t_atb_template 构造 ATB 适配 ReportTemplate。
+     * T3-1：BINARY 精确查 t_atb_template → 构造 ATB 适配 ReportTemplate。
      * <p>htmlContent=null（ATB 渲染走 BuilderRenderService）；agentConfig/dataSourceConfig 取自 ATB 主表；
      * category=ATB 作为分支标记（renderHtml/executeDataSources 据此走 ATB 链路）。
      */
-    private ReportTemplate findAtbAdapter(String templateCode) {
-        if (atbTemplateRepository == null) {
-            throw new TemplateNotFoundException(templateCode);
+    private java.util.Optional<ReportTemplate> findAtbAdapter(String templateCode) {
+        if (jdbcTemplate == null) {
+            return java.util.Optional.empty();
         }
-        AtbTemplate atb = atbTemplateRepository.findByTemplateCode(templateCode).orElse(null);
-        if (atb == null) {
-            throw new TemplateNotFoundException(templateCode);
-        }
-        ReportTemplate t = new ReportTemplate();
-        t.setId(atb.getId());
-        t.setTemplateCode(atb.getTemplateCode());
-        t.setTemplateName(atb.getTemplateName());
-        t.setCategory("ATB");
-        t.setAgentConfig(atb.getAgentConfig());
-        t.setStatus(atb.getStatus());
-        t.setDataSourceConfig(readAtbDataSourceConfig(templateCode));
-        return t;
-    }
-
-    /** 读 t_atb_template.data_source_config（V82 列，供 AtbDataAssembler 装配） */
-    private String readAtbDataSourceConfig(String templateCode) {
-        if (jdbcTemplate == null) return null;
+        List<java.util.Map<String, Object>> rows;
         try {
-            return jdbcTemplate.queryForObject(
-                    "SELECT data_source_config FROM t_atb_template WHERE template_code = ?",
-                    String.class, templateCode);
+            // BINARY 精确比较：避免大小写不敏感 collation 把 shengxue_g1(ATB) 与 shengxue_G1(旧域) 混判
+            rows = jdbcTemplate.queryForList(
+                    "SELECT id, template_code, template_name, agent_config, data_source_config, status "
+                    + "FROM t_atb_template WHERE BINARY template_code = ?", templateCode);
         } catch (Exception e) {
-            log.debug("[TemplateService] ATB data_source_config 读取失败(非致命): code={}, error={}", templateCode, e.getMessage());
-            return null;
+            log.debug("[TemplateService] ATB 模板查询失败(非致命): code={}, error={}", templateCode, e.getMessage());
+            return java.util.Optional.empty();
         }
+        if (rows.isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        java.util.Map<String, Object> row = rows.get(0);
+        ReportTemplate t = new ReportTemplate();
+        t.setId(((Number) row.get("id")).longValue());
+        t.setTemplateCode((String) row.get("template_code"));
+        t.setTemplateName((String) row.get("template_name"));
+        t.setCategory("ATB");
+        t.setAgentConfig((String) row.get("agent_config"));
+        t.setDataSourceConfig((String) row.get("data_source_config"));
+        t.setStatus(row.get("status") == null ? null : ((Number) row.get("status")).intValue());
+        return java.util.Optional.of(t);
     }
 
     /**
