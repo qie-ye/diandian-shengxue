@@ -6,6 +6,7 @@ import com.fkw.common.TemplateNotFoundException;
 import com.fkw.reportengine.audit.TemplateChangeAuditService;
 import com.fkw.reportengine.config.ReportProperties;
 import com.fkw.reportengine.datasource.SqlSecurityValidator;
+import com.fkw.reportengine.entity.AtbTemplate;
 import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.entity.TemplateChangeLog;
 import com.fkw.reportengine.entity.TemplateSection;
@@ -14,6 +15,7 @@ import com.fkw.reportengine.appscope.agent.AgentConfig;
 import com.fkw.reportengine.appscope.agent.AgentRegistry;
 import com.fkw.reportengine.appscope.agent.AgentSpec;
 import com.fkw.reportengine.gray.GrayWhiteListService;
+import com.fkw.reportengine.repository.AtbTemplateRepository;
 import com.fkw.reportengine.repository.SectionRepository;
 import com.fkw.reportengine.repository.TemplateRepository;
 import com.fkw.reportengine.repository.TemplateVersionRepository;
@@ -81,6 +83,14 @@ public class TemplateService {
     @Autowired(required = false)
     private TemplateVersionRepository versionRepository;
 
+    /** ATB 模板仓库（T3-1 跨表解析：findByCode 旧域查不到时回退 t_atb_template；字段注入避免构造器签名破坏） */
+    @Autowired(required = false)
+    private AtbTemplateRepository atbTemplateRepository;
+
+    /** JdbcTemplate（T3-1 读 ATB data_source_config 列；字段注入避免构造器签名破坏） */
+    @Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     /** L1缓存: Caffeine本地缓存（100条, TTL可配置） */
     private Cache<String, ReportTemplate> localCache;
 
@@ -116,11 +126,50 @@ public class TemplateService {
 
     /**
      * 按模板编码查询（带三级缓存）
+     * <p>T3-1 跨表解析：旧域 t_report_template 查不到 → 回退 t_atb_template（ATB 适配 ReportTemplate，
+     * category=ATB 标记，渲染/编排/PDF 分支据此走 ATB 链路）。
      */
     public ReportTemplate findByCode(String templateCode) {
         return loadWithCache("template:code:" + templateCode,
                 () -> templateRepository.findByTemplateCode(templateCode)
-                        .orElseThrow(() -> new TemplateNotFoundException(templateCode)));
+                        .orElseGet(() -> findAtbAdapter(templateCode)));
+    }
+
+    /**
+     * T3-1：旧域模板查不到时，从 t_atb_template 构造 ATB 适配 ReportTemplate。
+     * <p>htmlContent=null（ATB 渲染走 BuilderRenderService）；agentConfig/dataSourceConfig 取自 ATB 主表；
+     * category=ATB 作为分支标记（renderHtml/executeDataSources 据此走 ATB 链路）。
+     */
+    private ReportTemplate findAtbAdapter(String templateCode) {
+        if (atbTemplateRepository == null) {
+            throw new TemplateNotFoundException(templateCode);
+        }
+        AtbTemplate atb = atbTemplateRepository.findByTemplateCode(templateCode).orElse(null);
+        if (atb == null) {
+            throw new TemplateNotFoundException(templateCode);
+        }
+        ReportTemplate t = new ReportTemplate();
+        t.setId(atb.getId());
+        t.setTemplateCode(atb.getTemplateCode());
+        t.setTemplateName(atb.getTemplateName());
+        t.setCategory("ATB");
+        t.setAgentConfig(atb.getAgentConfig());
+        t.setStatus(atb.getStatus());
+        t.setDataSourceConfig(readAtbDataSourceConfig(templateCode));
+        return t;
+    }
+
+    /** 读 t_atb_template.data_source_config（V82 列，供 AtbDataAssembler 装配） */
+    private String readAtbDataSourceConfig(String templateCode) {
+        if (jdbcTemplate == null) return null;
+        try {
+            return jdbcTemplate.queryForObject(
+                    "SELECT data_source_config FROM t_atb_template WHERE template_code = ?",
+                    String.class, templateCode);
+        } catch (Exception e) {
+            log.debug("[TemplateService] ATB data_source_config 读取失败(非致命): code={}, error={}", templateCode, e.getMessage());
+            return null;
+        }
     }
 
     /**
