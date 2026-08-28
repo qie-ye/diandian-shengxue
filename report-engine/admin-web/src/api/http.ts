@@ -110,3 +110,44 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
   }
   return json.data as T
 }
+
+/**
+ * 返回原始 Blob 的请求（PDF 预览等非 JSON 响应）。
+ * 鉴权/401/错误处理与 apiFetch 一致；成功返回 resp.blob()。
+ */
+export async function apiFetchBlob(path: string, opts: RequestOptions = {}): Promise<Blob> {
+  const token = getToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(opts.headers || {}),
+  }
+  if (token) headers['Authorization'] = `Bearer ${token}`
+
+  let resp: Response
+  try {
+    resp = await fetch(path, {
+      method: opts.method || 'GET',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+    })
+  } catch (e: any) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      throw new ApiError(-1, '请求超时，请稍后重试')
+    }
+    throw new ApiError(-1, '网络错误，请检查连接')
+  }
+
+  if (resp.status === 401) {
+    clearAuth()
+    window.location.href = '/admin/login'
+    throw new ApiError(401, '登录已过期，请重新登录')
+  }
+
+  if (resp.status >= 400) {
+    const body = await resp.json().catch(() => ({}))
+    throw new ApiError(body?.code || resp.status, body?.message || `请求失败(${resp.status})`, body?.data)
+  }
+
+  return await resp.blob()
+}

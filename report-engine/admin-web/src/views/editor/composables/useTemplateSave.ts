@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { apiFetch } from '@/api/http'
+import { apiFetch, apiFetchBlob } from '@/api/http'
 import { protectFreeMarker, restoreFreeMarker } from '../lib/fmProtect'
 import { splitLeadingFreeMarker } from '../lib/leadingFtl'
 import { E1_TEMPLATE_CSS } from '../lib/e1Css'
@@ -149,6 +149,29 @@ ${css}</style></head>${html}</html>`
   }
 
   /**
+   * PDF 预览（TASK-PDF-08）：与 preview 同链路，出 application/pdf Blob。
+   * @param pdfEngine 可选指定引擎（openhtmltopdf|chromium）；空=后端按模板 pdf_engine 选择
+   */
+  async function previewPdf(
+    editor: any,
+    info: TemplateInfo | null,
+    agentConfig: string | null,
+    pdfEngine?: string,
+  ): Promise<Blob | null> {
+    if (!editor) return null
+    const { fullHtml } = exportFullHtml(editor)
+    try {
+      const body: Record<string, unknown> = { htmlContent: fullHtml, agentConfig: agentConfig || null }
+      if (info) body.templateId = info.id
+      if (pdfEngine) body.pdfEngine = pdfEngine
+      return await apiFetchBlob('/api/admin/template/preview-pdf', { method: 'POST', body })
+    } catch (e: any) {
+      ElMessage.error(e?.message || 'PDF 预览失败')
+      return null
+    }
+  }
+
+  /**
    * 从源码写回画布（Monaco 编辑确认后调用）：
    * 完整 HTML → 拆分 Leading FTL → 重新执行 FTL 保护 → setComponents（更新还原映射）。
    */
@@ -164,5 +187,5 @@ ${css}</style></head>${html}</html>`
     dirty.value = true
   }
 
-  return { dirty, saving, fmMap, leadingFtl, markDirty, loadIntoEditor, save, preview, exportFullHtml, collectSections, applySourceHtml }
+  return { dirty, saving, fmMap, leadingFtl, markDirty, loadIntoEditor, save, preview, previewPdf, exportFullHtml, collectSections, applySourceHtml }
 }

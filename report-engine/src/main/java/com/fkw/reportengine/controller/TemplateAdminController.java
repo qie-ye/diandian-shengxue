@@ -1,6 +1,8 @@
 package com.fkw.reportengine.controller;
 
+import com.fkw.common.ApiException;
 import com.fkw.common.ApiResponse;
+import com.fkw.common.ErrorCode;
 import com.fkw.reportengine.audit.ReportBizTracker;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
 import com.fkw.reportengine.entity.ReportTemplate;
@@ -9,6 +11,10 @@ import com.fkw.reportengine.entity.TemplateChangeLog;
 import com.fkw.reportengine.entity.TemplateSection;
 import com.fkw.reportengine.entity.TemplateVersion;
 import com.fkw.reportengine.gray.GrayWhiteListService;
+import com.fkw.reportengine.render.PdfQualityChecker;
+import com.fkw.reportengine.render.PdfRenderOptions;
+import com.fkw.reportengine.render.PdfRenderer;
+import com.fkw.reportengine.render.PdfRendererRegistry;
 import com.fkw.reportengine.render.TemplateRenderer;
 import com.fkw.reportengine.repository.SectionTypeRepository;
 import com.fkw.reportengine.repository.TemplateChangeLogRepository;
@@ -24,6 +30,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -70,6 +79,10 @@ public class TemplateAdminController {
     private final VariableContractService variableContractService;
     /** 模板渲染引擎 */
     private final TemplateRenderer templateRenderer;
+    /** PDF 渲染器注册表（引擎由模板 pdf_engine 配置驱动；TASK-PDF-08 预览用） */
+    private final PdfRendererRegistry pdfRendererRegistry;
+    /** PDF 质量检测（预览出 PDF 前校验，禁空 PDF） */
+    private final PdfQualityChecker pdfQualityChecker;
     /** 数据源适配器注册表 */
     private final DataSourceAdapterRegistry adapterRegistry;
     /** 灰度白名单服务 */
@@ -198,9 +211,67 @@ public class TemplateAdminController {
     @Operation(summary = "模板预览", description = "用测试数据渲染HTML预览，支持传入htmlContent做无状态预览")
     @PostMapping("/preview")
     public ApiResponse<String> preview(@RequestBody PreviewRequest request) {
+        PreviewContext ctx = resolvePreviewContext(request);
+        try {
+            String rendered = templateRenderer.render(
+                ctx.templateCode(), ctx.templateSource(), ctx.data());
+            return ApiResponse.success(rendered);
+        } catch (Exception e) {
+            // 渲染失败不抛异常，返回错误信息 + 源码方便调试
+            log.warn("预览渲染失败: {}", e.getMessage(), e);
+            return ApiResponse.success("RENDER_ERROR: " + e.getMessage() + "\n\n" + ctx.templateSource());
+        }
+    }
+
+    /**
+     * 模板 PDF 预览（TASK-PDF-08）：与 /preview 同一渲染链路 → PdfRenderer（openhtmltopdf|chromium）→ PDF 字节。
+     *
+     * <p>引擎选择（配置驱动）：请求显式传 {@code pdfEngine} 优先；否则已保存模板取模板 {@code pdf_engine}；
+     * 无状态（htmlContent）预览默认 openhtmltopdf。草稿/未保存模板也可直接预览（设计 §51-52）。
+     */
+    @Operation(summary = "模板 PDF 预览", description = "与 preview 同参；渲染 HTML 后出 PDF（openhtmltopdf/chromium）")
+    @PostMapping("/preview-pdf")
+    public ResponseEntity<byte[]> previewPdf(@RequestBody PreviewRequest request) {
+        PreviewContext ctx = resolvePreviewContext(request);
+        String engineName = request.getPdfEngine();
+        if (engineName == null || engineName.isBlank()) {
+            engineName = ctx.template() != null ? ctx.template().getPdfEngine() : null;
+        }
+        PdfRenderer renderer = pdfRendererRegistry.resolve(engineName);
+        String html;
+        try {
+            html = templateRenderer.render(ctx.templateCode(), ctx.templateSource(), ctx.data());
+        } catch (Exception e) {
+            log.warn("[TemplateAdmin] PDF 预览渲染失败: {}", e.getMessage(), e);
+            throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(), "模板渲染失败: " + e.getMessage());
+        }
+        try {
+            PdfRenderOptions options = PdfRenderOptions.defaults();
+            byte[] pdf = renderer.render(html, options);
+            pdfQualityChecker.validate(pdf, options,
+                new PdfQualityChecker.QualityContext("preview", ctx.templateCode(), ""));
+            String filename = (ctx.templateCode() != null ? ctx.templateCode() : "template") + "-preview.pdf";
+            return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + filename + "\"")
+                .body(pdf);
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("[TemplateAdmin] PDF 预览生成失败: {}", e.getMessage(), e);
+            throw new ApiException(ErrorCode.PDF_GENERATE_FAILED.getCode(), "PDF 预览生成失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 解析预览上下文（preview 与 preview-pdf 共用）：
+     * 模板源码（htmlContent 无状态优先 / templateId 已保存）、预览数据、agent mock、引擎所需模板对象。
+     */
+    private PreviewContext resolvePreviewContext(PreviewRequest request) {
         String templateCode;
         String templateSource;
         String agentConfig = request.getAgentConfig();
+        ReportTemplate template = null;
         if (request.getHtmlContent() != null && !request.getHtmlContent().isBlank()) {
             // 无状态预览：直接渲染传入的源码，无需先保存
             // 使用唯一模板名避免 FreeMarker 缓存污染（固定名 stateless_preview 会被 MruCacheStorage 缓存旧模板）
@@ -208,7 +279,10 @@ public class TemplateAdminController {
             templateSource = request.getHtmlContent();
         } else {
             // 已保存模板预览：从数据库加载
-            ReportTemplate template = templateService.findById(request.getTemplateId());
+            template = templateService.findById(request.getTemplateId());
+            if (template == null) {
+                throw new ApiException(404, "模板不存在: " + request.getTemplateId());
+            }
             templateCode = template.getTemplateCode();
             templateSource = template.getHtmlContent();
             // 已保存预览：未显式传 agent_config 时，从模板自身读取（编排预览场景）
@@ -222,16 +296,12 @@ public class TemplateAdminController {
                 : buildDefaultPreviewData(templateCode);
         // 编排可见性：按 agent_config 的 outputKey 注入占位 mock（putIfAbsent，不覆盖已有 ai 数据）
         injectAgentConfigMock(data, agentConfig, request.getTemplateId(), templateCode);
-        try {
-            String rendered = templateRenderer.render(
-                templateCode, templateSource, data);
-            return ApiResponse.success(rendered);
-        } catch (Exception e) {
-            // 渲染失败不抛异常，返回错误信息 + 源码方便调试
-            log.warn("预览渲染失败: {}", e.getMessage(), e);
-            return ApiResponse.success("RENDER_ERROR: " + e.getMessage() + "\n\n" + templateSource);
-        }
+        return new PreviewContext(templateCode, templateSource, data, template);
     }
+
+    /** 预览渲染上下文（preview / preview-pdf 共用） */
+    private record PreviewContext(String templateCode, String templateSource,
+                                  Map<String, Object> data, ReportTemplate template) {}
 
     /**
      * 编排可见性（TASK-1）：按 agent_config 的 agents[].outputKey 向 ai map 注入占位 mock，
@@ -875,6 +945,8 @@ public class TemplateAdminController {
         private String htmlContent;
         /** 可选：agent_config JSON（编排预览时传入，向 ai map 注入占位 mock；无则零变更） */
         private String agentConfig;
+        /** 可选：PDF 预览指定引擎（openhtmltopdf|chromium；空=已保存模板取 pdf_engine，无状态默认 openhtmltopdf） */
+        private String pdfEngine;
     }
 
     /**

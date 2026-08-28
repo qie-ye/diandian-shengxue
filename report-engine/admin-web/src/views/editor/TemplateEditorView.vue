@@ -35,7 +35,7 @@ const variablesRef = ref<InstanceType<typeof VariablesPanel>>()
 const datasourceRef = ref<InstanceType<typeof DatasourcePanel>>()
 const editor = ref<any>(null)
 
-const { dirty, saving, loadIntoEditor, save, preview, markDirty, exportFullHtml, applySourceHtml } = useTemplateSave()
+const { dirty, saving, loadIntoEditor, save, preview, previewPdf, markDirty, exportFullHtml, applySourceHtml } = useTemplateSave()
 const { agentConfig, savingAgent, drawerVisible: agentDrawer, load: loadAgent, save: saveAgent } = useAgentConfig()
 
 // ============ 加载 ============
@@ -82,6 +82,33 @@ async function handlePreview() {
     previewDialog.value = true
   } finally {
     previewing.value = false
+  }
+}
+
+// ============ PDF 预览（TASK-PDF-08） ============
+const pdfPreviewDialog = ref(false)
+const pdfPreviewUrl = ref('')
+const pdfPreviewing = ref(false)
+
+async function handlePdfPreview() {
+  if (!editor.value) return
+  pdfPreviewing.value = true
+  try {
+    const blob = await previewPdf(editor.value, null, agentConfig.value)
+    if (!blob) return
+    if (pdfPreviewUrl.value) URL.revokeObjectURL(pdfPreviewUrl.value)
+    pdfPreviewUrl.value = URL.createObjectURL(blob)
+    pdfPreviewDialog.value = true
+  } finally {
+    pdfPreviewing.value = false
+  }
+}
+
+function closePdfPreview() {
+  pdfPreviewDialog.value = false
+  if (pdfPreviewUrl.value) {
+    URL.revokeObjectURL(pdfPreviewUrl.value)
+    pdfPreviewUrl.value = ''
   }
 }
 
@@ -150,6 +177,9 @@ function back() { router.push('/template') }
       <el-button size="small" @click="handlePreview" :loading="previewing">
         <el-icon><View /></el-icon> 预览
       </el-button>
+      <el-button size="small" @click="handlePdfPreview" :loading="pdfPreviewing">
+        <el-icon><Document /></el-icon> PDF 预览
+      </el-button>
       <el-button size="small" type="primary" plain @click="agentDrawer = true">
         <el-icon><SetUp /></el-icon> Agent 编排
       </el-button>
@@ -209,6 +239,16 @@ function back() { router.push('/template') }
         style="width: 100%; height: 72vh; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff;"
       />
       <el-empty v-else description="无预览内容" />
+    </el-dialog>
+
+    <!-- PDF 预览弹窗（TASK-PDF-08：同一渲染链路出 PDF，非第二套模板） -->
+    <el-dialog v-model="pdfPreviewDialog" title="PDF 预览" width="80%" top="4vh" @closed="closePdfPreview">
+      <iframe
+        v-if="pdfPreviewUrl"
+        :src="pdfPreviewUrl"
+        style="width: 100%; height: 72vh; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff;"
+      />
+      <el-empty v-else description="PDF 生成中..." />
     </el-dialog>
 
     <!-- 源码编辑（v-if：首次点「源码」才挂载并加载 Monaco chunk） -->
