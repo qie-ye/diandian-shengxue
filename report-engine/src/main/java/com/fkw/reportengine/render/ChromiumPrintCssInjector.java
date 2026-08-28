@@ -22,6 +22,13 @@ public class ChromiumPrintCssInjector {
 
     private static final String PRINT_MEDIA_CSS =
         "<style>\n" + MARKER + "\n"
+        // 布局归一化（非媒体作用域，任何情况都生效；仅命中 .container/.hero-bg，桌面模板零影响）。
+        // hero-bg 禁用 left:50%+translateX(-50%) 居中：Chromium 打印 fit-shrink 按未变换盒子
+        // 计算溢出（右缘≈1050px），会把整页等比压缩到 2/3（px 版式全部变窄）——改用 left/right+margin 居中。
+        + ".container{width:100% !important;max-width:700px !important;margin:0 auto !important;padding:0 !important;}\n"
+        + ".hero-bg{position:absolute !important;top:0 !important;left:0 !important;right:0 !important;"
+        + "margin-left:auto !important;margin-right:auto !important;width:100% !important;max-width:700px !important;"
+        + "height:330px !important;transform:none !important;}\n"
         + "@media print {\n"
         + "  .no-print{display:none !important;}\n"
         + "  .print-only{display:block !important;}\n"

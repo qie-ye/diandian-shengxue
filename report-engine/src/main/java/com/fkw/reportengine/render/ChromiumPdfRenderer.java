@@ -54,6 +54,16 @@ public class ChromiumPdfRenderer implements PdfRenderer {
                 String htmlToRender = chromiumPrintCssInjector.inject(html);
                 page.setContent(htmlToRender);
                 page.waitForLoadState(LoadState.NETWORKIDLE);
+                // 布局归一化（V1.1）：移动端模板 A4 阅读列。用内联 !important 强制，
+                // 绕过个别环境对样式表 max-width 应用不一致的问题；仅命中 .container（桌面模板如 E1 无此类，零影响）
+                page.evaluate(
+                    "document.querySelectorAll('main.container, .container').forEach(function(el){"
+                    + "el.style.setProperty('width','100%','important');"
+                    + "el.style.setProperty('max-width','700px','important');"
+                    + "el.style.setProperty('margin-left','auto','important');"
+                    + "el.style.setProperty('margin-right','auto','important');"
+                    + "el.style.setProperty('padding-left','0','important');"
+                    + "el.style.setProperty('padding-right','0','important');});");
                 page.emulateMedia(new Page.EmulateMediaOptions().setMedia(Media.PRINT));
 
                 boolean headerFooter = !isBlank(options.getHeaderText()) || !isBlank(options.getFooterText());
@@ -61,6 +71,7 @@ public class ChromiumPdfRenderer implements PdfRenderer {
                     .setFormat(options.getFormat())
                     .setPrintBackground(options.isPrintBackground())
                     .setLandscape(options.isLandscape())
+                    .setPreferCSSPageSize(true)   // V1.1 §9：模板 @page（size/margin）优先，正式版式由模板控制
                     .setDisplayHeaderFooter(headerFooter)
                     .setHeaderTemplate(headerTemplate(options))
                     .setFooterTemplate(footerTemplate(options));
@@ -98,12 +109,12 @@ public class ChromiumPdfRenderer implements PdfRenderer {
         if (isBlank(options.getFooterText())) {
             return "";
         }
-        // 占位符 {page}/{total} → Chromium footerTemplate 页码元素
-        String text = options.getFooterText()
+        // 先转义文本（防注入），再替换占位符为 Chromium 页码 span —— span 不得被转义，否则会显示成字面量
+        String text = escapeHtml(options.getFooterText())
             .replace("{page}", "<span class=\"pageNumber\"></span>")
             .replace("{total}", "<span class=\"totalPages\"></span>");
         return "<div style=\"font-size:9px;width:100%;text-align:center;color:#64748B;\">"
-            + escapeHtml(text) + "</div>";
+            + text + "</div>";
     }
 
     private static boolean isBlank(String s) {

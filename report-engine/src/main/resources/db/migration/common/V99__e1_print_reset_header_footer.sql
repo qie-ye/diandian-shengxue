@@ -20,7 +20,9 @@ UPDATE t_report_template
 SET html_content = REPLACE(html_content,
   '</head>',
   CONCAT(@e1_print, '</head>'))
-WHERE template_code = 'zhiyuan_E1';
+-- 防重入：追加型 REPLACE 锚点（</head>）恒存在，重放会重复注入（线上库已出现重复块）；用 V99 特有规则判定
+WHERE template_code = 'zhiyuan_E1'
+  AND html_content NOT LIKE '%.rh-badge{display:none!important%';
 
 UPDATE t_report_template
 SET pdf_header = '{reportTitle}',
