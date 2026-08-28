@@ -22,6 +22,7 @@ import com.fkw.reportengine.controller.ReportUserController;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
 import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.entity.ReportGenerationLog;
+import com.fkw.reportengine.render.PdfQualityChecker;
 import com.fkw.reportengine.render.PdfRenderOptions;
 import com.fkw.reportengine.render.PdfRenderer;
 import com.fkw.reportengine.render.PdfRendererRegistry;
@@ -76,6 +77,9 @@ public class ReportGenerationService {
     private final StringRedisTemplate redisTemplate;
     /** PDF 渲染器注册表（引擎由 t_report_template.pdf_engine 配置驱动，AGENTS.md 红线：禁 templateCode 字面量分支） */
     private final PdfRendererRegistry pdfRendererRegistry;
+
+    /** PDF 质量检测（非空/页数>0/上限/A4；失败降级 HTML + 结构化日志，禁静默空 PDF） */
+    private final PdfQualityChecker pdfQualityChecker;
     /** 生成时间仪式感配置服务（运营可动态调整） */
     private final GenerationTimeConfigService generationTimeConfigService;
     /** 动态延长 visibleTimeDisplay（超时防卡壳，限次、不回写） */
@@ -2281,7 +2285,11 @@ public class ReportGenerationService {
         try {
             // PDF 渲染引擎由模板配置驱动（t_report_template.pdf_engine；AGENTS.md 红线：禁 templateCode 字面量分支）
             PdfRenderer renderer = pdfRendererRegistry.resolve(template.getPdfEngine());
-            byte[] pdfBytes = renderer.render(html, PdfRenderOptions.defaults());
+            PdfRenderOptions options = PdfRenderOptions.defaults();
+            byte[] pdfBytes = renderer.render(html, options);
+            // PDF 质量检测（非空/页数>0/上限/A4；失败抛异常 → 外层 catch 降级 HTML + 结构化日志，禁静默空 PDF）
+            pdfQualityChecker.validate(pdfBytes, options,
+                new PdfQualityChecker.QualityContext(taskId, template.getTemplateCode(), template.getVersion()));
             log.info("[ReportGenerationService] taskId={} PDF生成成功: {}KB, engine={}",
                 taskId, pdfBytes.length / 1024, renderer.engineName());
 
