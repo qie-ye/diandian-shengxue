@@ -1864,6 +1864,7 @@ public class ReportGenerationService {
                 atbDataAssembler.assemble(template.getTemplateCode(), context);
             }
             mergeScoreWeightResult(context);
+            injectStudentProvinceRule(context);
             return context;
         }
 
@@ -1884,7 +1885,51 @@ public class ReportGenerationService {
         // 保留前端快照的 examName/classRank/schoolRank；前端无该科成绩时以 8084 items 兜底生成。
         mergeScoreWeightResult(context);
 
+        // 省份规则注入 student.provinceRule：供模板 2.5「新高考怎么考、怎么招」与 Agent 解读使用。
+        // 优先级: province_rule 数据源（按报告页省份查，V102 配置）→ score_rank.provinceRule（学生档案省份）。
+        injectStudentProvinceRule(context);
+
         return context;
+    }
+
+    /**
+     * 省份规则注入 student.provinceRule（数据服务 8084 返回的填报规则）。
+     *
+     * <p>优先级：① 顶层 {@code provinceRule}（V102 新增 province_rule 数据源，按报告页省份查，语义优先）；
+     * ② {@code scoreRank.provinceRule}（score_rank 按学生档案省份返回，兜底）。
+     * 注入到 {@code student.provinceRule} 后：模板 2.5 可读；GenericPromptAgent 白名单含 student，
+     * 规则随 student 进 AI userContent，供 AI 生成 ruleNote 解读。
+     */
+    @SuppressWarnings("unchecked")
+    private void injectStudentProvinceRule(Map<String, Object> context) {
+        if (context == null) return;
+        Object rule = null;
+        Object top = context.get("provinceRule");
+        if (top instanceof Map<?, ?> m && !m.isEmpty() && hasProvinceRuleContent(m)) {
+            rule = m;
+        } else {
+            Object sr = context.get("scoreRank");
+            if (sr instanceof Map<?, ?> sm) {
+                Object srRule = sm.get("provinceRule");
+                if (srRule instanceof Map<?, ?> m2 && !m2.isEmpty() && hasProvinceRuleContent(m2)) {
+                    rule = m2;
+                }
+            }
+        }
+        if (rule == null) return;
+        Object studentObj = context.get("student");
+        if (studentObj instanceof Map<?, ?> student) {
+            ((Map<String, Object>) student).put("provinceRule", rule);
+            log.info("[ReportGenerationService] 省份规则已注入 student.provinceRule: {}",
+                rule instanceof Map<?, ?> r ? r.keySet() : rule);
+        }
+    }
+
+    /** 省份规则是否有实质内容（防空 Map 覆盖） */
+    private boolean hasProvinceRuleContent(Map<?, ?> rule) {
+        return rule.get("gkMode") != null || rule.get("aspirationNum") != null
+                || rule.get("admissionMode") != null || rule.get("batch") != null
+                || rule.get("majorNum") != null;
     }
 
     /** T3：是否为 ATB 模板（findByCode ATB 回退时 category=ATB 标记） */
