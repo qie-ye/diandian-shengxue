@@ -1441,7 +1441,8 @@ public class ReportGenerationService {
             .doOnNext(v -> saveHtmlToStatus(taskId, ctx.html))
             // PDF生成 (MinIO不可用时跳过, result为null仍正常完结)
             // 加 30s 超时：Batik/OpenHTMLToPDF 可能对复杂 SVG 挂起，超时视为失败降级 HTML 查看，避免任务永久卡 GENERATING
-            .flatMap(v -> Mono.fromCallable(() -> generatePdf(taskId, ctx.html, ctx.template, request.getStudentId()))
+            .flatMap(v -> Mono.fromCallable(() -> generatePdf(taskId, ctx.html, ctx.template, request.getStudentId(),
+                    ctx.dataContext != null ? String.valueOf(ctx.dataContext.getOrDefault("reportTitle", "")) : null))
                 .subscribeOn(Schedulers.boundedElastic())
                 .timeout(Duration.ofSeconds(30))
                 .onErrorResume(e -> {
@@ -2281,11 +2282,15 @@ public class ReportGenerationService {
      *   L2: PDF生成成功 + MinIO失败 → 返回fallback标识（前端降级为HTML查看）
      *   L3: PDF生成失败 → 返回null（前端降级为HTML查看）
      */
-    private String generatePdf(String taskId, String html, ReportTemplate template, Long studentId) {
+    private String generatePdf(String taskId, String html, ReportTemplate template, Long studentId, String reportTitle) {
         try {
             // PDF 渲染引擎由模板配置驱动（t_report_template.pdf_engine；AGENTS.md 红线：禁 templateCode 字面量分支）
             PdfRenderer renderer = pdfRendererRegistry.resolve(template.getPdfEngine());
-            PdfRenderOptions options = PdfRenderOptions.defaults();
+            // 页眉/页脚由模板配置驱动（pdf_header/pdf_footer，支持 {reportTitle}/{page}/{total} 占位符；仅 chromium 引擎渲染）
+            PdfRenderOptions options = PdfRenderOptions.builder()
+                .headerText(resolvePdfPlaceholder(template.getPdfHeader(), reportTitle))
+                .footerText(resolvePdfPlaceholder(template.getPdfFooter(), reportTitle))
+                .build();
             byte[] pdfBytes = renderer.render(html, options);
             // PDF 质量检测（非空/页数>0/上限/A4；失败抛异常 → 外层 catch 降级 HTML + 结构化日志，禁静默空 PDF）
             pdfQualityChecker.validate(pdfBytes, options,
@@ -2313,6 +2318,21 @@ public class ReportGenerationService {
             log.error("[ReportGenerationService] taskId={} PDF生成失败: {}", taskId, e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * 解析 PDF 页眉/页脚文本占位符（{reportTitle} → 报告标题；{page}/{total} 由渲染器替换）。
+     * 空/空白返回 null（不渲染对应页眉/页脚）。
+     */
+    private String resolvePdfPlaceholder(String text, String reportTitle) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String resolved = text;
+        if (reportTitle != null) {
+            resolved = resolved.replace("{reportTitle}", reportTitle);
+        }
+        return resolved;
     }
 
     /**

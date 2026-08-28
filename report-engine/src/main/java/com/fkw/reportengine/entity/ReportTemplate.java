@@ -95,6 +95,14 @@ public class ReportTemplate {
     @Column(name = "pdf_engine", length = 20, nullable = false)
     private String pdfEngine = "openhtmltopdf";
 
+    /** PDF 页眉文本（配置驱动；支持 {reportTitle} 占位符；空=不渲染；仅 chromium 引擎生效） */
+    @Column(name = "pdf_header", length = 255)
+    private String pdfHeader;
+
+    /** PDF 页脚文本（配置驱动；支持 {page}/{total} 占位符；空=不渲染；仅 chromium 引擎生效） */
+    @Column(name = "pdf_footer", length = 255)
+    private String pdfFooter;
+
     /** 模板状态（0=草稿, 1=灰度, 2=已发布） */
     @Column(nullable = false)
     private Integer status = 0;

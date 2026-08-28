@@ -6,6 +6,7 @@ import com.fkw.reportengine.config.ReportProperties;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.LoadState;
+import com.microsoft.playwright.options.Margin;
 import com.microsoft.playwright.options.Media;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -51,12 +52,23 @@ public class ChromiumPdfRenderer implements PdfRenderer {
                 page.setContent(html);
                 page.waitForLoadState(LoadState.NETWORKIDLE);
                 page.emulateMedia(new Page.EmulateMediaOptions().setMedia(Media.PRINT));
-                byte[] pdf = page.pdf(new Page.PdfOptions()
+
+                boolean headerFooter = !isBlank(options.getHeaderText()) || !isBlank(options.getFooterText());
+                Page.PdfOptions pdfOptions = new Page.PdfOptions()
                     .setFormat(options.getFormat())
                     .setPrintBackground(options.isPrintBackground())
-                    .setLandscape(options.isLandscape()));
-                log.info("[ChromiumPdfRenderer] render ok: cost={}ms, {}KB",
-                    System.currentTimeMillis() - start, pdf.length / 1024);
+                    .setLandscape(options.isLandscape())
+                    .setDisplayHeaderFooter(headerFooter)
+                    .setHeaderTemplate(headerTemplate(options))
+                    .setFooterTemplate(footerTemplate(options));
+                if (headerFooter) {
+                    // 页眉页脚渲染在 margin 区域；预留顶部/底部空间避免与正文重叠
+                    pdfOptions.setMargin(new Margin()
+                        .setTop("12mm").setBottom("14mm").setLeft("0mm").setRight("0mm"));
+                }
+                byte[] pdf = page.pdf(pdfOptions);
+                log.info("[ChromiumPdfRenderer] render ok: cost={}ms, {}KB, headerFooter={}",
+                    System.currentTimeMillis() - start, pdf.length / 1024, headerFooter);
                 return pdf;
             }
         } catch (ApiException e) {
@@ -69,5 +81,34 @@ public class ChromiumPdfRenderer implements PdfRenderer {
         } finally {
             browserManager.release();
         }
+    }
+
+    private static String headerTemplate(PdfRenderOptions options) {
+        if (isBlank(options.getHeaderText())) {
+            return "";
+        }
+        return "<div style=\"font-size:9px;width:100%;text-align:center;color:#64748B;\">"
+            + escapeHtml(options.getHeaderText()) + "</div>";
+    }
+
+    private static String footerTemplate(PdfRenderOptions options) {
+        if (isBlank(options.getFooterText())) {
+            return "";
+        }
+        // 占位符 {page}/{total} → Chromium footerTemplate 页码元素
+        String text = options.getFooterText()
+            .replace("{page}", "<span class=\"pageNumber\"></span>")
+            .replace("{total}", "<span class=\"totalPages\"></span>");
+        return "<div style=\"font-size:9px;width:100%;text-align:center;color:#64748B;\">"
+            + escapeHtml(text) + "</div>";
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace("\"", "&quot;");
     }
 }
