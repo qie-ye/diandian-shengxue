@@ -34,6 +34,7 @@ public class ChromiumPdfRenderer implements PdfRenderer {
 
     private final ReportProperties reportProperties;
     private final ChromiumBrowserManager browserManager;
+    private final ChromiumPrintCssInjector chromiumPrintCssInjector;
 
     @Override
     public String engineName() {
@@ -49,7 +50,9 @@ public class ChromiumPdfRenderer implements PdfRenderer {
             try (Page page = browser.newPage()) {
                 ChromiumSecurityGuard.apply(page);
                 page.setDefaultTimeout(Duration.ofSeconds(options.getTimeoutSeconds()).toMillis());
-                page.setContent(html);
+                // 注入通用打印协议（no-print/折叠展开/动画关闭等；模板特定 Web UI 由模板打标处理）
+                String htmlToRender = chromiumPrintCssInjector.inject(html);
+                page.setContent(htmlToRender);
                 page.waitForLoadState(LoadState.NETWORKIDLE);
                 page.emulateMedia(new Page.EmulateMediaOptions().setMedia(Media.PRINT));
 
