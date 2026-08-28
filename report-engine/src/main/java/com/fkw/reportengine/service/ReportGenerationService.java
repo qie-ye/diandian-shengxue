@@ -22,7 +22,9 @@ import com.fkw.reportengine.controller.ReportUserController;
 import com.fkw.reportengine.datasource.DataSourceAdapterRegistry;
 import com.fkw.reportengine.entity.ReportTemplate;
 import com.fkw.reportengine.entity.ReportGenerationLog;
-import com.fkw.reportengine.render.PdfGenerator;
+import com.fkw.reportengine.render.PdfRenderOptions;
+import com.fkw.reportengine.render.PdfRenderer;
+import com.fkw.reportengine.render.PdfRendererRegistry;
 import com.fkw.reportengine.render.TemplateRenderer;
 import com.fkw.reportengine.repository.ReportGenerationLogRepository;
 import com.fkw.reportengine.storage.FileStorageService;
@@ -72,7 +74,8 @@ public class ReportGenerationService {
     private final DataSourceAdapterRegistry adapterRegistry;
     private final ReportProperties reportProperties;
     private final StringRedisTemplate redisTemplate;
-    private final PdfGenerator pdfGenerator;
+    /** PDF 渲染器注册表（引擎由 t_report_template.pdf_engine 配置驱动，AGENTS.md 红线：禁 templateCode 字面量分支） */
+    private final PdfRendererRegistry pdfRendererRegistry;
     /** 生成时间仪式感配置服务（运营可动态调整） */
     private final GenerationTimeConfigService generationTimeConfigService;
     /** 动态延长 visibleTimeDisplay（超时防卡壳，限次、不回写） */
@@ -101,10 +104,6 @@ public class ReportGenerationService {
     /** ATB 模板仓库（T3-2：渲染读组件树 content） */
     @Autowired(required = false)
     private com.fkw.reportengine.repository.AtbTemplateRepository atbTemplateRepository;
-
-    /** PDF print 覆盖层注入器（旧域移动端模板 HTML↔PDF 差距收敛，缺失时跳过注入） */
-    @Autowired(required = false)
-    private com.fkw.reportengine.render.ReportPrintCssInjector reportPrintCssInjector;
 
     /** 数字回检器（T6：报告数字质检——防幻觉三铁律，Agent 不产数/数字可追溯/估算必标注） */
     @Autowired(required = false)
@@ -2280,14 +2279,11 @@ public class ReportGenerationService {
      */
     private String generatePdf(String taskId, String html, ReportTemplate template, Long studentId) {
         try {
-            // PDF print 覆盖层：收敛旧域移动端模板 HTML↔PDF 差距（OpenHTMLToPDF 不认 var()/grid）
-            String pdfHtml = html;
-            if (reportProperties.isPdfPrintCssEnabled() && reportPrintCssInjector != null) {
-                pdfHtml = reportPrintCssInjector.inject(html);
-            }
-            byte[] pdfBytes = pdfGenerator.generate(pdfHtml);
-            log.info("[ReportGenerationService] taskId={} PDF生成成功: {}KB",
-                taskId, pdfBytes.length / 1024);
+            // PDF 渲染引擎由模板配置驱动（t_report_template.pdf_engine；AGENTS.md 红线：禁 templateCode 字面量分支）
+            PdfRenderer renderer = pdfRendererRegistry.resolve(template.getPdfEngine());
+            byte[] pdfBytes = renderer.render(html, PdfRenderOptions.defaults());
+            log.info("[ReportGenerationService] taskId={} PDF生成成功: {}KB, engine={}",
+                taskId, pdfBytes.length / 1024, renderer.engineName());
 
             // 始终本地保存一份
             saveLocalFile(taskId, pdfBytes, ".pdf", "PDF");

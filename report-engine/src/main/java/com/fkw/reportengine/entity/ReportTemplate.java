@@ -91,6 +91,10 @@ public class ReportTemplate {
     @Column(nullable = false, length = 20)
     private String version = "v1.0";
 
+    /** PDF渲染引擎（配置驱动，AGENTS.md 红线：禁 templateCode 字面量分支）；openhtmltopdf|chromium */
+    @Column(name = "pdf_engine", length = 20, nullable = false)
+    private String pdfEngine = "openhtmltopdf";
+
     /** 模板状态（0=草稿, 1=灰度, 2=已发布） */
     @Column(nullable = false)
     private Integer status = 0;
