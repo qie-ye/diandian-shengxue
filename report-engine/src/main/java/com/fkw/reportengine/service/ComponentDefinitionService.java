@@ -318,14 +318,28 @@ public class ComponentDefinitionService {
         if (componentCode == null || !componentCode.matches("^[a-z][a-z0-9_]*$")) {
             throw new ApiException(ErrorCode.PARAM_INVALID, "componentCode 非法（^[a-z][a-z0-9_]*$）");
         }
-        // 方言全量校验
-        com.fkw.reportengine.atb.AtbValidation schemaValidation = schemaValidator.validate(payload, "payload");
-        if (schemaValidation.hasHard()) {
-            throw new ApiException(ErrorCode.BUILDER_BIND_INVALID, "payload 方言校验失败: " + schemaValidation.hard());
-        }
-        // rendererKey=freemarker 时片段必填 + 安全扫描
         try {
             JsonNode p = objectMapper.readTree(payload);
+            if (!p.isObject()) {
+                throw new ApiException(ErrorCode.BUILDER_BIND_INVALID, "payload 必须为对象");
+            }
+            // 方言校验：只校验 propsSchema/dataSchema/styleSchema 三个子 schema。
+            // （不校验整个 payload——顶层 componentCode/name/template/rendererKey 等是组件属性，非 schema 关键字，
+            //   传整个 payload 会误报 SCHEMA_KEYWORD_UNKNOWN）
+            for (String f : new String[]{"propsSchema", "dataSchema", "styleSchema"}) {
+                JsonNode sub = p.path(f);
+                if (sub.isMissingNode() || sub.isNull()) {
+                    continue; // 未声明该 schema = 合法
+                }
+                if (!sub.isObject()) {
+                    throw new ApiException(ErrorCode.BUILDER_BIND_INVALID, f + " 必须为对象");
+                }
+                com.fkw.reportengine.atb.AtbValidation schemaValidation = schemaValidator.validate(sub.toString(), f);
+                if (schemaValidation.hasHard()) {
+                    throw new ApiException(ErrorCode.BUILDER_BIND_INVALID, f + " 方言校验失败: " + schemaValidation.hard());
+                }
+            }
+            // rendererKey=freemarker 时片段必填 + 安全扫描
             String rendererKey = p.path("rendererKey").asText("freemarker");
             if ("freemarker".equals(rendererKey)) {
                 com.fkw.reportengine.atb.AtbValidation.Issue templateIssue =
