@@ -34,6 +34,7 @@
         <!-- 组件版本 -->
         <freemarker.version>2.3.34</freemarker.version>
         <openhtmltopdf.version>1.0.10</openhtmltopdf.version>
+        <playwright.version>1.54.0</playwright.version>
         <caffeine.version>3.2.4</caffeine.version>
         <agentscope.version>2.0.0</agentscope.version>
         <minio.version>8.5.7</minio.version>
@@ -87,6 +88,13 @@
                 <groupId>com.openhtmltopdf</groupId>
                 <artifactId>openhtmltopdf-slf4j</artifactId>
                 <version>${openhtmltopdf.version}</version>
+            </dependency>
+
+            <!-- Playwright (Chromium PDF 渲染，TASK-PDF-11) -->
+            <dependency>
+                <groupId>com.microsoft.playwright</groupId>
+                <artifactId>playwright</artifactId>
+                <version>${playwright.version}</version>
             </dependency>
 
             <!-- MinIO -->

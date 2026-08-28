@@ -154,6 +154,12 @@
             <version>${openhtmltopdf.version}</version>
         </dependency>
 
+        <!-- Playwright (Chromium PDF 渲染，TASK-PDF-11，服务 shengxue_G1) -->
+        <dependency>
+            <groupId>com.microsoft.playwright</groupId>
+            <artifactId>playwright</artifactId>
+        </dependency>
+
         <!-- HTML XHTML 规范化清洗（openhtmltopdf 要求良构 XML） -->
         <dependency>
             <groupId>org.jsoup</groupId>

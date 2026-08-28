@@ -56,6 +56,10 @@ diandian:
     variable-validation-enforced: false     # 开发时不强制变量校验(方便快速迭代)
     minio:
       enabled: false                        # 开发时不上传MinIO, 返回本地路径
+    chromium:
+      enabled: true                         # Chromium PDF 渲染（TASK-PDF-11；本机已 playwright install chromium）
+      max-concurrent-pages: 1               # 实测线上可用内存 2.35G / 无 swap → 仅 1 起步
+      timeout-seconds: 30
 
 # 日志: DEBUG级别 + 彩色控制台输出
 logging:
