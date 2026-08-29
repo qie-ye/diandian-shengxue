@@ -1900,26 +1900,19 @@ public class ReportGenerationService {
     /**
      * 省份规则注入 student.provinceRule（数据服务 8084 返回的填报规则）。
      *
-     * <p>优先级：① 顶层 {@code provinceRule}（V102 新增 province_rule 数据源，按报告页省份查，语义优先）；
-     * ② {@code scoreRank.provinceRule}（score_rank 按学生档案省份返回，兜底）。
+     * <p>唯一数据源：{@code province_rule} 数据源（V102 配置，按报告页省份查，31 省全覆盖，权威数据源）。
+     * <b>不回退 {@code score_rank.provinceRule}</b>——档案省份口径曾致河北学生展示湖北 45×6 的错省事故，
+     * province_rule 上线后该兜底失去存在意义；8084 未覆盖的缺口由 AI ruleTable 兜底、模板置空展示，宁缺勿错。
      * 注入到 {@code student.provinceRule} 后：模板 2.5 可读；GenericPromptAgent 白名单含 student，
-     * 规则随 student 进 AI userContent，供 AI 生成 ruleNote 解读。
+     * 规则随 student 进 AI userContent，供 AI 生成 ruleNote/ruleTable（提示词 v12：以输入真实数据为准）。
      */
     @SuppressWarnings("unchecked")
     private void injectStudentProvinceRule(Map<String, Object> context) {
         if (context == null) return;
         Object rule = null;
         Object top = context.get("provinceRule");
-        if (top instanceof Map<?, ?> m && !m.isEmpty() && hasProvinceRuleContent(m)) {
-            rule = m;
-        } else {
-            Object sr = context.get("scoreRank");
-            if (sr instanceof Map<?, ?> sm) {
-                Object srRule = sm.get("provinceRule");
-                if (srRule instanceof Map<?, ?> m2 && !m2.isEmpty() && hasProvinceRuleContent(m2)) {
-                    rule = m2;
-                }
-            }
+        if (top instanceof Map<?, ?> m && !m.isEmpty()) {
+            rule = extractPrimaryProvinceRule(m);
         }
         if (rule == null) return;
         Object studentObj = context.get("student");
@@ -1927,6 +1920,51 @@ public class ReportGenerationService {
             ((Map<String, Object>) student).put("provinceRule", rule);
             log.info("[ReportGenerationService] 省份规则已注入 student.provinceRule: {}",
                 rule instanceof Map<?, ?> r ? r.keySet() : rule);
+        }
+    }
+
+    /**
+     * province_rule 数据响应解包：8084 真实返回 {@code {items:[{batch,gkMode,admissionMode,aspirationNum,majorNum,isAdjust}]}}
+     * （未传 batch 时本科批+专科批多行），取主行注入 —— 优先 batch 含「本科」，其次志愿数最多；
+     * 兼容直接返回单对象的形态（接口契约预留）。取不到主行返回 null（模板回退 AI ruleTable/暂无）。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> extractPrimaryProvinceRule(Map<?, ?> data) {
+        Object itemsObj = data.get("items");
+        if (itemsObj instanceof List<?> items && !items.isEmpty()) {
+            Map<String, Object> best = null;
+            for (Object o : items) {
+                if (!(o instanceof Map<?, ?> row) || !hasProvinceRuleContent(row)) continue;
+                if (best == null) {
+                    best = new LinkedHashMap<>((Map<String, Object>) row);
+                    continue;
+                }
+                boolean rowBen = String.valueOf(row.get("batch")).contains("本科");
+                boolean bestBen = String.valueOf(best.get("batch")).contains("本科");
+                if (rowBen && !bestBen) {
+                    best = new LinkedHashMap<>((Map<String, Object>) row);
+                } else if (rowBen == bestBen) {
+                    Integer rn = toInteger(row.get("aspirationNum"));
+                    Integer bn = toInteger(best.get("aspirationNum"));
+                    if (rn != null && bn != null && rn > bn) {
+                        best = new LinkedHashMap<>((Map<String, Object>) row);
+                    }
+                }
+            }
+            return best;
+        }
+        if (hasProvinceRuleContent(data)) {
+            return new LinkedHashMap<>((Map<String, Object>) data);
+        }
+        return null;
+    }
+
+    private static Integer toInteger(Object v) {
+        if (v instanceof Number n) return n.intValue();
+        try {
+            return v == null ? null : Integer.valueOf(String.valueOf(v).trim());
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

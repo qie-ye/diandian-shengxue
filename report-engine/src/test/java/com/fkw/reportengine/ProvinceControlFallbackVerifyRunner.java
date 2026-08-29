@@ -141,53 +141,106 @@ public class ProvinceControlFallbackVerifyRunner {
                 + ", 无艺术类=" + !htmlB.contains("艺术类")
                 + ", 无2014=" + !htmlB.contains(">2014<"));
 
-        System.out.println("\n==== ⑦ 模板 2.5 新块 FreeMarker 渲染验证（AI ruleTable 优先/兜底/缺省） ====");
-        String sql105 = java.nio.file.Files.readString(java.nio.file.Path.of(
-                "src/main/resources/db/migration/common/V105__shengxue_G1_rule_table_dynamic.sql"));
-        java.util.regex.Matcher mm105 = java.util.regex.Pattern.compile(
-                "REPLACE\\(html_content,\\s*\\n?'((?:[^'])*)',\\s*\\n?'((?:[^'])*)'\\)").matcher(sql105);
-        if (!mm105.find()) throw new IllegalStateException("V105 未解析到 2.5 卡 REPLACE 对");
-        String newBlock25 = mm105.group(2);
+        System.out.println("\n==== ⑦ 模板 2.5 新块 FreeMarker 渲染验证（真实数据优先/AI兜底/缺省, V106） ====");
+        String sql106 = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/common/V106__shengxue_G1_rule_real_data_first.sql"));
+        java.util.regex.Matcher mm106 = java.util.regex.Pattern.compile(
+                "REPLACE\\(html_content,\\s*\\n?'((?:[^'])*)',\\s*\\n?'((?:[^'])*)'\\)").matcher(sql106);
+        if (!mm106.find()) throw new IllegalStateException("V106 未解析到 2.5 卡 REPLACE 对");
+        // V106 只替换 5 行 assign 区域；以 SIT 当前 2.14 卡片为底板应用替换后渲染整卡
+        String sitBlockV214 = "<#-- 2.5 规则速览 -->\n"
+                + "<div class=\"card\"><div class=\"card-header\"><div><div class=\"card-title\">新高考怎么考、怎么招？</div><div class=\"card-sub\">省份考生模式与投档规则</div></div><span class=\"tag tag-info\">已解锁</span></div>\n"
+                + "<#assign rt={}>\n"
+                + "<#if ai.reportData?? && ai.reportData?is_hash && ai.reportData.ruleTable?? && ai.reportData.ruleTable?is_hash><#assign rt=ai.reportData.ruleTable></#if>\n"
+                + mm106.group(1) + "\n"
+                + "<div class=\"collapse\"><div class=\"collapse-header\"><span>${(student.enrollArea)!\"本省\"}考生模式与投档规则<#if gkMode?has_content>：<span class=\"rule-badge\">${gkMode}</span></#if></span><span class=\"collapse-hint\">点击展开</span><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><polyline points=\"6 9 12 15 18 9\"/></svg></div>\n"
+                + "<div class=\"collapse-body\">\n"
+                + "<div class=\"rule-sub\">规则解读</div>\n"
+                + "<#if ai.reportData.ruleNote?? && ai.reportData.ruleNote?has_content><p class=\"text-sm mb-12 rule-note\">${ai.reportData.ruleNote}</p><#else><div class=\"degraded\">暂无数据，规则数据接入中。</div></#if>\n"
+                + "<div class=\"rule-sub\">规则速览</div>\n"
+                + "<table class=\"data-table rule-table\"><thead><tr><th>规则</th><th>一句话讲清</th></tr></thead><tbody>\n"
+                + "<tr><td>高考模式</td><td><#if gkMode?has_content>${gkMode}<#else>暂无数据</#if></td></tr>\n"
+                + "<tr><td>投档模式</td><td><#if admMode?has_content>${admMode}<#else>暂无数据</#if></td></tr>\n"
+                + "<tr><td>志愿数量</td><td><#if aspNum?has_content>最多可填 ${aspNum} 个志愿<#if mjNum?has_content>，每志愿 ${mjNum} 个专业</#if><#else>暂无数据，规则数据接入中</#if></td></tr>\n"
+                + "<tr><td>调剂建议</td><td><#if adj?has_content>${adj}<#else>暂无数据</#if></td></tr>\n"
+                + "</tbody></table>\n"
+                + "<div class=\"rule-footnote\">以省考试院最新公布的填报规则为准</div>\n"
+                + "</div></div></div>";
+        String newBlock25 = sitBlockV214.replace(mm106.group(1), mm106.group(2));
+        if (!newBlock25.contains("<#assign rule={}")) throw new IllegalStateException("V106 替换未生效");
         loader.putTemplate("t25", newBlock25);
 
-        // (a) AI ruleTable 优先：河北 96 志愿/专业+学校/无调剂
+        // (a) 真实数据优先：student.provinceRule(8084 解包后 96×1/专业/不可调剂) 在位，即使 AI rt 给出旧口径也以真实数据为准
+        Map<String, Object> realRule = Map.of(
+                "batch", "本科批", "gkMode", "3+1+2", "admissionMode", "专业",
+                "aspirationNum", 96, "majorNum", 1, "isAdjust", false, "province", "河北");
         Map<String, Object> rt = Map.of(
                 "gkMode", "3+1+2", "admissionMode", "专业（类）+学校",
                 "aspirationNum", "96", "majorNum", "1", "isAdjust", "该模式无专业调剂");
         Map<String, Object> aiA = Map.of("reportData", Map.of(
                 "ruleNote", "河北省实行3+1+2模式……",
                 "ruleTable", rt));
+        Map<String, Object> studentA = new HashMap<>();
+        studentA.put("enrollArea", "河北");
+        studentA.put("provinceRule", realRule);
         Map<String, Object> dmA2 = new HashMap<>();
         dmA2.put("ai", aiA);
-        dmA2.put("student", Map.of("enrollArea", "河北"));
+        dmA2.put("student", studentA);
         String htmlC = render(cfg, "t25", dmA2);
-        System.out.println("  (a) ruleTable优先: badge=" + (htmlC.contains("rule-badge") && htmlC.contains("3+1+2"))
+        System.out.println("  (a) 真实数据优先: badge=" + (htmlC.contains("rule-badge") && htmlC.contains("3+1+2"))
                 + ", 96志愿=" + htmlC.contains("最多可填 96 个志愿")
-                + ", 无调剂文案=" + htmlC.contains("该模式无专业调剂")
+                + ", 每志愿1专业=" + htmlC.contains("每志愿 1 个专业")
+                + ", 投档模式=专业=" + htmlC.contains("专业<")
                 + ", callout样式=" + htmlC.contains("rule-note")
-                + ", footnote=" + htmlC.contains("以省考试院最新公布的填报规则为准")
-                + ", 无45污染=" + !htmlC.contains("45"));
+                + ", footnote=" + htmlC.contains("以省考试院最新公布的填报规则为准"));
 
-        // (b) 无 ruleTable → 不再回退 score_rank 错省数据，置空显示「暂无数据」（等待 8084 真实规则接入）
-        Map<String, Object> aiB = Map.of("reportData", Map.of("ruleNote", "……"));
+        // (b) 无真实数据 → AI ruleTable 兜底（96×1）
+        Map<String, Object> aiB = Map.of("reportData", Map.of(
+                "ruleNote", "……",
+                "ruleTable", rt));
         Map<String, Object> dmB2 = new HashMap<>();
         dmB2.put("ai", aiB);
         dmB2.put("student", Map.of("enrollArea", "河北"));
-        dmB2.put("scoreRank", Map.of("provinceRule", Map.of(
-                "gkMode", "3+1+2", "admissionMode", "院校专业组",
-                "aspirationNum", 45, "majorNum", 6, "isAdjust", true)));
         String htmlD = render(cfg, "t25", dmB2);
-        System.out.println("  (b) 无ruleTable置空: 暂无数据次数=" + (htmlD.split("暂无数据", -1).length - 1)
-                + "（应为4）, 45不出现=" + !htmlD.contains("45")
-                + ", 院校专业组不出现=" + !htmlD.contains("院校专业组"));
+        System.out.println("  (b) AI兜底: 96志愿=" + htmlD.contains("最多可填 96 个志愿")
+                + ", badge=" + htmlD.contains("rule-badge"));
 
-        // (c) 两路都缺 → 暂无
+        // (c) 双缺 → 暂无数据（score_rank 错省数据不再兜底）
         Map<String, Object> dmC2 = new HashMap<>();
         dmC2.put("ai", Map.of("reportData", Map.of("ruleNote", "")));
         dmC2.put("student", Map.of("enrollArea", "河北"));
+        dmC2.put("scoreRank", Map.of("provinceRule", Map.of(
+                "gkMode", "3+1+2", "admissionMode", "院校专业组",
+                "aspirationNum", 45, "majorNum", 6, "isAdjust", true)));
         String htmlE = render(cfg, "t25", dmC2);
-        System.out.println("  (c) 双缺: 暂无行数=" + (htmlE.split("暂无", -1).length - 1)
-                + ", 无badge=" + !htmlE.contains("rule-badge"));
+        System.out.println("  (c) 双缺置空: 暂无数据次数=" + (htmlE.split("暂无数据", -1).length - 1)
+                + "（应为4）, 45不出现=" + !htmlE.contains("45")
+                + ", 院校专业组不出现=" + !htmlE.contains("院校专业组"));
+
+        System.out.println("\n==== ⑧ injectStudentProvinceRule 解包（反射调用真实私有方法） ====");
+        com.fkw.reportengine.service.ReportGenerationService genSvc2 =
+                (com.fkw.reportengine.service.ReportGenerationService) unsafe.allocateInstance(com.fkw.reportengine.service.ReportGenerationService.class);
+        Method inject = com.fkw.reportengine.service.ReportGenerationService.class
+                .getDeclaredMethod("injectStudentProvinceRule", Map.class);
+        inject.setAccessible(true);
+        // (a) items[专科批, 本科批] → 取本科批主行
+        Map<String, Object> ctx1 = new HashMap<>();
+        ctx1.put("provinceRule", Map.of("items", java.util.List.of(
+                Map.of("batch", "专科批", "gkMode", "3+1+2", "admissionMode", "专业", "aspirationNum", 96, "majorNum", 1, "isAdjust", false),
+                Map.of("batch", "本科批", "gkMode", "3+1+2", "admissionMode", "专业", "aspirationNum", 96, "majorNum", 1, "isAdjust", false))));
+        Map<String, Object> stu1 = new HashMap<>();
+        ctx1.put("student", stu1);
+        inject.invoke(genSvc2, ctx1);
+        Object injected1 = stu1.get("provinceRule");
+        System.out.println("  (a) 本科批主行: " + (injected1 == null ? "未注入!" : ((Map<?, ?>) injected1).get("batch")));
+        // (b) items 空数组 → 不注入（即使 scoreRank 有错省数据也不回退）
+        Map<String, Object> ctx2 = new HashMap<>();
+        ctx2.put("provinceRule", Map.of("items", java.util.List.of()));
+        ctx2.put("scoreRank", Map.of("provinceRule", Map.of("batch", "本科批", "aspirationNum", 45)));
+        Map<String, Object> stu2 = new HashMap<>();
+        ctx2.put("student", stu2);
+        inject.invoke(genSvc2, ctx2);
+        System.out.println("  (b) 空items不注入且不回退score_rank: " + (stu2.get("provinceRule") == null));
 
         System.out.println("\nALL VERIFY DONE");
     }
