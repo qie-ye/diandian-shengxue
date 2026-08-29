@@ -76,6 +76,16 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 请求体解析失败（JSON 语法错误 / 非 UTF-8 编码等）：客户端问题，按参数错误返回，
+     * 不落 99999 系统异常误导排查方向。
+     */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ApiResponse<Void> handleMessageNotReadable(org.springframework.http.converter.HttpMessageNotReadableException e, HttpServletRequest request) {
+        log.warn("请求体解析失败: uri={}, error={}", request.getRequestURI(), e.getMessage());
+        return ApiResponse.fail(ErrorCode.PARAM_INVALID.getCode(), "请求体解析失败，请检查 JSON 格式与 UTF-8 编码");
+    }
+
+    /**
      * 非法参数
      */
     @ExceptionHandler(IllegalArgumentException.class)
