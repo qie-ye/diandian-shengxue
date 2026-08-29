@@ -146,9 +146,10 @@ public class RemoteHttpAdapter implements DataSourceAdapter {
                 });
     }
 
-    /** 「这条赛道是什么格局」只展示省控线(本科批)与特控线 */
+    /** 「这条赛道是什么格局」展示三类批次：本科线(本科批)/专科线(专科批)/特控线(特殊类型招生控制线) */
     private static boolean isCoreBatch(String batchName) {
-        return "本科批".equals(batchName) || (batchName != null && batchName.contains("特殊类型"));
+        return "本科批".equals(batchName) || "专科批".equals(batchName)
+                || (batchName != null && batchName.contains("特殊类型"));
     }
 
     /**

@@ -252,7 +252,7 @@ class RemoteHttpAdapterTest {
     }
 
     @Test
-    @DisplayName("province_control 拼接后过滤: 最新三年 × 本科批/特控线, 排除艺术/体育/专科批")
+    @DisplayName("province_control 拼接后过滤: 最新三年 × 本科线/专科线/特控线, 排除艺术/体育")
     void shouldTrimToLatestThreeYearsAndCoreBatches() {
         when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
                 .thenReturn(Mono.error(new RuntimeException("data-asset down")));
@@ -261,6 +261,7 @@ class RemoteHttpAdapterTest {
                 Map.of("batch", "1538", "batchName", "特殊类型招生控制线", "typeName", "物理类", "year", "2026", "score", "510"),
                 Map.of("batch", "10", "batchName", "专科批", "typeName", "物理类", "year", "2026", "score", "200"),
                 Map.of("batch", "128", "batchName", "艺术类（本科）", "typeName", "物理类", "year", "2026", "score", "344"),
+                Map.of("batch", "126", "batchName", "体育类（本科）", "typeName", "物理类", "year", "2026", "score", "311"),
                 Map.of("batch", "14", "batchName", "本科批", "typeName", "物理类", "year", "2014", "score", "573")))));
 
         Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
@@ -269,12 +270,13 @@ class RemoteHttpAdapterTest {
         StepVerifier.create(adapter.fetch(config, params))
                 .assertNext(result -> {
                     List<?> items = (List<?>) ((Map<?, ?>) result.get("provinceControl")).get("items");
-                    assertEquals(2, items.size());
-                    Map<?, ?> first = (Map<?, ?>) items.get(0);
-                    assertEquals("本科批", first.get("batchName"));
-                    assertEquals("2026", first.get("year"));
-                    Map<?, ?> second = (Map<?, ?>) items.get(1);
-                    assertTrue(String.valueOf(second.get("batchName")).contains("特殊类型"));
+                    assertEquals(3, items.size());
+                    for (Object o : items) {
+                        Map<?, ?> r = (Map<?, ?>) o;
+                        assertEquals("2026", r.get("year"));
+                        String bn = String.valueOf(r.get("batchName"));
+                        assertTrue(bn.equals("本科批") || bn.equals("专科批") || bn.contains("特殊类型"), "batchName=" + bn);
+                    }
                 })
                 .verifyComplete();
     }

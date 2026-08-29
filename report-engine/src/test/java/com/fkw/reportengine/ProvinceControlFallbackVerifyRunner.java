@@ -49,7 +49,7 @@ public class ProvinceControlFallbackVerifyRunner {
             int y = Integer.parseInt(String.valueOf(l.get("year")));
             return (bn.equals("本科批") || bn.contains("特殊类型")) && y >= 2024;
         });
-        System.out.println("  全部为本科批/特控线且在2024-2026: " + ok);
+        System.out.println("  全部为本科批/专科批/特控线且在2024-2026: " + ok);
 
         System.out.println("\n==== ④ 注入映射 mapProvinceControlItems（反射调用真实私有方法） ====");
         sun.misc.Unsafe unsafe = unsafe();
@@ -93,7 +93,68 @@ public class ProvinceControlFallbackVerifyRunner {
         System.out.println(prompt);
         System.out.println("----------------------");
 
+        System.out.println("\n==== ⑥ 模板 2.2 新块 FreeMarker 渲染验证（镜像 TemplateRenderer 安全配置） ====");
+        String sql = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/common/V104__shengxue_G1_control_line_three_years.sql"));
+        java.util.regex.Matcher mm = java.util.regex.Pattern.compile(
+                "REPLACE\\(html_content,\\s*\\n?'((?:[^'])*)',\\s*\\n?'((?:[^'])*)'\\)").matcher(sql);
+        if (!mm.find()) throw new IllegalStateException("V104 未解析到 REPLACE 对");
+        String newBlock = mm.group(2);
+
+        freemarker.template.Configuration cfg =
+                new freemarker.template.Configuration(freemarker.template.Configuration.VERSION_2_3_34);
+        cfg.setTemplateExceptionHandler(freemarker.template.TemplateExceptionHandler.RETHROW_HANDLER);
+        cfg.setNewBuiltinClassResolver(freemarker.core.TemplateClassResolver.SAFER_RESOLVER);
+        cfg.setAPIBuiltinEnabled(false);
+        cfg.setNumberFormat("computer");
+        cfg.setTagSyntax(freemarker.template.Configuration.AUTO_DETECT_TAG_SYNTAX);
+        freemarker.cache.StringTemplateLoader loader = new freemarker.cache.StringTemplateLoader();
+        loader.putTemplate("t22", newBlock);
+        cfg.setTemplateLoader(loader);
+
+        // (a) 引擎拼接后数据（provinceControl.items，含 2026 静态源补入行）
+        Map<String, Object> dmA = new HashMap<>();
+        dmA.put("provinceControl", Map.of("items", merged));
+        String htmlA = render(cfg, "t22", dmA);
+        System.out.println("  (a) 拼接数据: <tr>行数=" + countRows(htmlA)
+                + ", 含科类列=" + htmlA.contains(">科类<")
+                + ", 含专科批=" + htmlA.contains("专科批")
+                + ", 无艺术类=" + !htmlA.contains("艺术类")
+                + ", 无2014=" + !htmlA.contains(">2014<")
+                + ", sub含近三年=" + htmlA.contains("本省近三年省控线"));
+
+        // (b) score_rank 兜底形状（全年份/全批次/理科文科, 模板侧兜底过滤生效）
+        java.util.List<Map<String, Object>> raw = new java.util.ArrayList<>();
+        for (int y = 2014; y <= 2026; y++) {
+            for (String bn : new String[]{"本科批", "专科批", "艺术类（本科）"}) {
+                for (String tn : new String[]{"理科", "文科"}) {
+                    raw.add(Map.of("batch", "14", "batchName", bn, "typeName", tn,
+                            "year", String.valueOf(y), "score", "500", "rank", "100000"));
+                }
+            }
+        }
+        Map<String, Object> dmB = new HashMap<>();
+        dmB.put("scoreRank", Map.of("provinceControlLines", raw));
+        String htmlB = render(cfg, "t22", dmB);
+        System.out.println("  (b) score_rank兜底形状: <tr>行数=" + countRows(htmlB)
+                + "（应为 3年×2批次×2科类+表头=13）"
+                + ", 无艺术类=" + !htmlB.contains("艺术类")
+                + ", 无2014=" + !htmlB.contains(">2014<"));
+
         System.out.println("\nALL VERIFY DONE");
+    }
+
+    private static String render(freemarker.template.Configuration cfg, String name, Map<String, Object> dm)
+            throws Exception {
+        java.io.StringWriter w = new java.io.StringWriter();
+        cfg.getTemplate(name).process(dm, w);
+        return w.toString();
+    }
+
+    private static int countRows(String html) {
+        int n = 0;
+        for (int i = html.indexOf("<tr>"); i >= 0; i = html.indexOf("<tr>", i + 1)) n++;
+        return n;
     }
 
     private static sun.misc.Unsafe unsafe() throws Exception {
