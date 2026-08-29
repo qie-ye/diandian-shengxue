@@ -141,6 +141,54 @@ public class ProvinceControlFallbackVerifyRunner {
                 + ", 无艺术类=" + !htmlB.contains("艺术类")
                 + ", 无2014=" + !htmlB.contains(">2014<"));
 
+        System.out.println("\n==== ⑦ 模板 2.5 新块 FreeMarker 渲染验证（AI ruleTable 优先/兜底/缺省） ====");
+        String sql105 = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/common/V105__shengxue_G1_rule_table_dynamic.sql"));
+        java.util.regex.Matcher mm105 = java.util.regex.Pattern.compile(
+                "REPLACE\\(html_content,\\s*\\n?'((?:[^'])*)',\\s*\\n?'((?:[^'])*)'\\)").matcher(sql105);
+        if (!mm105.find()) throw new IllegalStateException("V105 未解析到 2.5 卡 REPLACE 对");
+        String newBlock25 = mm105.group(2);
+        loader.putTemplate("t25", newBlock25);
+
+        // (a) AI ruleTable 优先：河北 96 志愿/专业+学校/无调剂
+        Map<String, Object> rt = Map.of(
+                "gkMode", "3+1+2", "admissionMode", "专业（类）+学校",
+                "aspirationNum", "96", "majorNum", "1", "isAdjust", "该模式无专业调剂");
+        Map<String, Object> aiA = Map.of("reportData", Map.of(
+                "ruleNote", "河北省实行3+1+2模式……",
+                "ruleTable", rt));
+        Map<String, Object> dmA2 = new HashMap<>();
+        dmA2.put("ai", aiA);
+        dmA2.put("student", Map.of("enrollArea", "河北"));
+        String htmlC = render(cfg, "t25", dmA2);
+        System.out.println("  (a) ruleTable优先: badge=" + (htmlC.contains("rule-badge") && htmlC.contains("3+1+2"))
+                + ", 96志愿=" + htmlC.contains("最多可填 96 个志愿")
+                + ", 无调剂文案=" + htmlC.contains("该模式无专业调剂")
+                + ", callout样式=" + htmlC.contains("rule-note")
+                + ", footnote=" + htmlC.contains("以省考试院最新公布的填报规则为准")
+                + ", 无45污染=" + !htmlC.contains("45"));
+
+        // (b) 无 ruleTable → 不再回退 score_rank 错省数据，置空显示「暂无数据」（等待 8084 真实规则接入）
+        Map<String, Object> aiB = Map.of("reportData", Map.of("ruleNote", "……"));
+        Map<String, Object> dmB2 = new HashMap<>();
+        dmB2.put("ai", aiB);
+        dmB2.put("student", Map.of("enrollArea", "河北"));
+        dmB2.put("scoreRank", Map.of("provinceRule", Map.of(
+                "gkMode", "3+1+2", "admissionMode", "院校专业组",
+                "aspirationNum", 45, "majorNum", 6, "isAdjust", true)));
+        String htmlD = render(cfg, "t25", dmB2);
+        System.out.println("  (b) 无ruleTable置空: 暂无数据次数=" + (htmlD.split("暂无数据", -1).length - 1)
+                + "（应为4）, 45不出现=" + !htmlD.contains("45")
+                + ", 院校专业组不出现=" + !htmlD.contains("院校专业组"));
+
+        // (c) 两路都缺 → 暂无
+        Map<String, Object> dmC2 = new HashMap<>();
+        dmC2.put("ai", Map.of("reportData", Map.of("ruleNote", "")));
+        dmC2.put("student", Map.of("enrollArea", "河北"));
+        String htmlE = render(cfg, "t25", dmC2);
+        System.out.println("  (c) 双缺: 暂无行数=" + (htmlE.split("暂无", -1).length - 1)
+                + ", 无badge=" + !htmlE.contains("rule-badge"));
+
         System.out.println("\nALL VERIFY DONE");
     }
 
