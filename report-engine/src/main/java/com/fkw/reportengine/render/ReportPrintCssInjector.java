@@ -59,6 +59,8 @@ public class ReportPrintCssInjector {
               .section-label .dot{background:#2563EB !important;}
               .section-desc{color:#64748B !important;}
               .collapse-body{display:block !important;max-height:none !important;height:auto !important;overflow:visible !important;}
+              /* V107 折叠组件 details 化：openhtmltopdf 不识别 details/summary，块级化保证内容可见 */
+              details.collapse,summary.collapse-header,.collapse-body{display:block !important;}
               .collapse-header{cursor:default;}
               .collapse-header svg{display:none !important;}
 

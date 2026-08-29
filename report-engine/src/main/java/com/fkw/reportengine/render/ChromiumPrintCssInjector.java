@@ -38,6 +38,9 @@ public class ChromiumPrintCssInjector {
         + "  *,*::before,*::after{animation:none !important;transition:none !important;}\n"
         + "  .animate{opacity:1 !important;transform:none !important;}\n"
         + "  .collapse-body{display:block !important;max-height:none !important;height:auto !important;overflow:visible !important;}\n"
+        // V107 折叠组件 details 化：chromium 打印对未 [open] details 用 UA content-visibility:hidden 藏内容，作者样式强制展开
+        + "  details.collapse:not([open])>.collapse-body{content-visibility:visible !important;display:block !important;}\n"
+        + "  details.collapse,summary.collapse-header{display:block !important;}\n"
         + "  .collapse-header{cursor:default;}\n"
         + "  .collapse-header svg{display:none !important;}\n"
         + "  thead{display:table-header-group;}\n"
