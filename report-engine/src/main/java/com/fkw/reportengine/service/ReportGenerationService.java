@@ -1917,7 +1917,11 @@ public class ReportGenerationService {
         if (rule == null) return;
         Object studentObj = context.get("student");
         if (studentObj instanceof Map<?, ?> student) {
-            ((Map<String, Object>) student).put("provinceRule", rule);
+            // student 可能为不可变 Map（请求未带快照时 baseContext 塞 emptyMap），直接 put 会抛
+            // UnsupportedOperationException 导致整条流水线失败，故复制为可变 Map 再注入
+            Map<String, Object> mutableStudent = new LinkedHashMap<>((Map<String, Object>) student);
+            mutableStudent.put("provinceRule", rule);
+            context.put("student", mutableStudent);
             log.info("[ReportGenerationService] 省份规则已注入 student.provinceRule: {}",
                 rule instanceof Map<?, ?> r ? r.keySet() : rule);
         }
