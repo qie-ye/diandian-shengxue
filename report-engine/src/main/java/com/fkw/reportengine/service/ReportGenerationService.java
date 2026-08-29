@@ -1434,6 +1434,7 @@ public class ReportGenerationService {
                 .timeout(Duration.ofSeconds(aiPhaseTimeoutSeconds(ctx.template)))
                 .onErrorResume(e -> {
                     log.warn("[ReportGenerationService] taskId={} AI超时/失败(已降级): {}", taskId, e.getMessage());
+                    notifyAiPhaseFailure(taskId, ctx, "AI阶段超时/异常(报告已降级为无AI内容): " + e.getMessage());
                     return Mono.just(false);
                 }))
             .doOnNext(v -> updateProgress(taskId, "GENERATING", 80))
@@ -1560,12 +1561,23 @@ public class ReportGenerationService {
                 // AI 阶段进度细分（a1/a2/a2b/a3 各 Agent 完成时回调）——避免"生成中"长时间停在 60% 的"卡住"体感
                 pct -> updateProgress(taskId, "GENERATING", pct))
             .flatMap(aiContent -> {
-                if (aiContent == null || aiContent.isEmpty()) return Mono.just(false);
+                if (aiContent == null || aiContent.isEmpty()) {
+                    notifyAiPhaseFailure(taskId, ctx, "AI返回内容为空(报告已降级为无AI内容)");
+                    return Mono.just(false);
+                }
                 String validated = validateAiContent(ctx.dataContext, aiContent);
-                if (validated == null || validated.isEmpty()) return Mono.just(false);
+                if (validated == null || validated.isEmpty()) {
+                    notifyAiPhaseFailure(taskId, ctx, "AI内容校验失败(报告已降级为无AI内容)");
+                    return Mono.just(false);
+                }
 
                 // 解析AI JSON → 注入为结构化Map（FreeMarker可访问子字段）
                 Map<String, Object> aiData = parseAiJson(validated);
+                // JSON 字面量 "null" 会解析为 null Map：无键可比对，自查会静默漏报，这里显式降级并落干预信
+                if (aiData == null) {
+                    notifyAiPhaseFailure(taskId, ctx, "AI内容解析为空(报告已降级为无AI内容)");
+                    return Mono.just(false);
+                }
                 // 深层解析：将 aiData 中嵌套的 JSON 字符串值（如 reportData）递归解析为 Map
                 // 避免模板使用 ?eval 解析（SAFER_RESOLVER 禁用 ?eval）
                 deepParseJsonStrings(aiData);
@@ -1610,6 +1622,30 @@ public class ReportGenerationService {
                 }
                 return Mono.just(true);
             });
+    }
+
+    /**
+     * AI 阶段整体失败（超时/异常/空内容）→ 落站内信人工干预（异步、非致命）。
+     * 与展示前自查（stillMissing 分支）互补：覆盖"AI 根本没产出内容"的完全降级场景，
+     * 此时报告以无 AI 的 HTML 正常 SUCCESS 落库，全部 AI 板块显示降级占位。
+     * degraded_sections 取 agent_config 全部 outputKey（config 不可得时留空，仅靠 reason 归因）。
+     */
+    private void notifyAiPhaseFailure(String taskId, GenContext ctx, String reason) {
+        try {
+            if (interventionService == null || ctx == null || ctx.template == null) return;
+            List<String> sections = null;
+            try {
+                AgentConfig agentCfg = templateService.loadAgentConfig(ctx.template.getTemplateCode());
+                Set<String> keys = GenericAgentOrchestrator.collectMissingKeys(new HashMap<>(), agentCfg);
+                if (!keys.isEmpty()) sections = new ArrayList<>(keys);
+            } catch (Exception ignore) {
+                // agent_config 不可得时不阻断落信，degraded_sections 留空
+            }
+            interventionService.notifyDegraded(taskId, ctx.template.getTemplateCode(),
+                    ctx.studentId, ctx.userId, sections, reason);
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] taskId={} AI阶段失败站内信落库异常(非致命): {}", taskId, e.getMessage());
+        }
     }
 
     /**
