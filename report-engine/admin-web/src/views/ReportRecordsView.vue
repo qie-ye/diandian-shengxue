@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listReportRecords,
@@ -106,9 +106,9 @@ const pendingSize = ref(50)
 const pendingTotal = ref(0)
 let pendingReqSeq = 0
 
-async function loadPendingReviews() {
+async function loadPendingReviews(silent = false) {
   const seq = ++pendingReqSeq
-  loadingPending.value = true
+  if (!silent) loadingPending.value = true
   try {
     const res = await listReportRecords(undefined, undefined, 'PENDING', pendingPage.value - 1, pendingSize.value)
     if (seq !== pendingReqSeq) return
@@ -116,11 +116,21 @@ async function loadPendingReviews() {
     pendingTotal.value = res.total
   } catch (e: any) {
     if (seq !== pendingReqSeq) return
-    ElMessage.error(e?.message || '待审核列表加载失败')
+    if (!silent) ElMessage.error(e?.message || '待审核列表加载失败')
   } finally {
-    if (seq === pendingReqSeq) loadingPending.value = false
+    if (!silent && seq === pendingReqSeq) loadingPending.value = false
   }
 }
+
+// 待审核列表轮询：与角标同频 30s，静默刷新（报告生成完成进入待审核后无需手动刷新页面）
+const PENDING_POLL_MS = 30_000
+let pendingPollTimer: number | null = null
+onUnmounted(() => {
+  if (pendingPollTimer !== null) {
+    window.clearInterval(pendingPollTimer)
+    pendingPollTimer = null
+  }
+})
 
 function searchPendingReviews() {
   pendingPage.value = 1 // size 变化回第一页
@@ -310,6 +320,9 @@ async function handleRelease(row: ReportRecord) {
 
 onMounted(async () => {
   await Promise.all([loadRecords(), loadPendingReviews(), loadInterventions(), loadPendingCount(), reportPending.refresh()])
+  pendingPollTimer = window.setInterval(() => {
+    if (!document.hidden) loadPendingReviews(true)
+  }, PENDING_POLL_MS)
 })
 
 function statusType(status: string): 'success' | 'danger' | 'warning' | 'info' {
