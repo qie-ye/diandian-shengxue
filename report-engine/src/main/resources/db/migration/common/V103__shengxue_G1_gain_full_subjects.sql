@@ -64,6 +64,8 @@ WHERE agent_code = 'xqzd_d1_report'
   AND content NOT LIKE '%全量输出%';
 
 -- 5) 提示词 v10：rank 带圈序号枚举扩展到 ⑨（9 科场景使用）
+--    注意: 不要用 NOT LIKE '%⑨%' 做守卫 —— utf8mb4 ai_ci collation 会把带圈数字与 ASCII 数字折叠相等，
+--    内容里的普通数字 9 会让守卫误判已应用；本 REPLACE 自身幂等（替换后旧串闭合引号移位，不再匹配）。
 UPDATE t_agent_prompt
 SET content = REPLACE(content,
 '"rank": "①|②|③|④|⑤|⑥"',
@@ -72,8 +74,7 @@ SET content = REPLACE(content,
   updated_at = NOW(),
   updated_by = 'system'
 WHERE agent_code = 'xqzd_d1_report'
-  AND content LIKE '%"rank": "①|②|③|④|⑤|⑥"%'
-  AND content NOT LIKE '%⑨%';
+  AND content LIKE '%"rank": "①|②|③|④|⑤|⑥"%';
 
 -- 6) 版本表新增 v10（提示词版本归因：内容已升级为 v10）
 INSERT INTO t_agent_prompt_version (agent_code, version, content, output_schema, smoke_status, published_at, created_by, created_at)
