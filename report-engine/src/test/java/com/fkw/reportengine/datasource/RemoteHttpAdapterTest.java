@@ -11,6 +11,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,11 +25,14 @@ class RemoteHttpAdapterTest {
     @Mock
     private DataAssetClient dataAssetClient;
 
+    @Mock
+    private ProvinceControlStaticFallback provinceControlFallback;
+
     private RemoteHttpAdapter adapter;
 
     @BeforeEach
     void setUp() {
-        adapter = new RemoteHttpAdapter(dataAssetClient);
+        adapter = new RemoteHttpAdapter(dataAssetClient, provinceControlFallback);
     }
 
     @Test
@@ -159,5 +163,101 @@ class RemoteHttpAdapterTest {
     @DisplayName("REMOTE优先级=80")
     void shouldHavePriority80() {
         assertEquals(80, adapter.getPriority());
+    }
+
+    // ===== province_control 静态源兜底（必改②） =====
+
+    @Test
+    @DisplayName("province_control 8084失败 → 静态源兜底结果包裹在resultKey下")
+    void shouldFallbackToStaticSourceOnError() {
+        when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
+                .thenReturn(Mono.error(new RuntimeException("data-asset 500")));
+        Map<String, Object> fb = Map.of("items", List.of(
+                Map.of("batch", "14", "batchName", "本科批", "typeName", "物理类",
+                        "year", "2026", "score", "452", "rank", "230000", "scoreSection", "230000", "diff", "-7")));
+        when(provinceControlFallback.fetch("河北")).thenReturn(Mono.just(fb));
+
+        Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
+        Map<String, Object> params = Map.of("province", "河北");
+
+        StepVerifier.create(adapter.fetch(config, params))
+                .assertNext(result -> {
+                    assertEquals(1, result.size());
+                    Map<?, ?> inner = (Map<?, ?>) result.get("provinceControl");
+                    assertEquals(fb, inner);
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("province_control 8084成功但items为空 → 静态源兜底")
+    void shouldFallbackWhenItemsEmpty() {
+        when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
+                .thenReturn(Mono.just(Map.of("items", Collections.emptyList())));
+        when(provinceControlFallback.fetch("广东"))
+                .thenReturn(Mono.just(Map.of("items", List.of(Map.of("batchName", "本科批", "year", "2026")))));
+
+        Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
+        Map<String, Object> params = Map.of("province", "广东");
+
+        StepVerifier.create(adapter.fetch(config, params))
+                .assertNext(result -> {
+                    Map<?, ?> inner = (Map<?, ?>) result.get("provinceControl");
+                    assertFalse(((List<?>) inner.get("items")).isEmpty());
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("province_control 8084正常返回 → 不触发兜底")
+    void shouldNotFallbackWhenItemsPresent() {
+        Map<String, Object> remote = Map.of("items", List.of(Map.of("batchName", "本科批")));
+        when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
+                .thenReturn(Mono.just(remote));
+
+        Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
+        Map<String, Object> params = Map.of("province", "河北");
+
+        StepVerifier.create(adapter.fetch(config, params))
+                .assertNext(result -> {
+                    Map<?, ?> inner = (Map<?, ?>) result.get("provinceControl");
+                    assertEquals(remote, inner);
+                })
+                .verifyComplete();
+        verify(provinceControlFallback, never()).fetch(anyString());
+    }
+
+    @Test
+    @DisplayName("其他dataView失败 → 仍降级空Map，不走静态源")
+    void shouldNotFallbackForOtherDataViews() {
+        when(dataAssetClient.executeRemoteQuery(eq("score_rank"), anyMap()))
+                .thenReturn(Mono.error(new RuntimeException("boom")));
+
+        Map<String, Object> config = Map.of("dataView", "score_rank", "resultKey", "scoreRank");
+        Map<String, Object> params = Map.of("province", "河北");
+
+        StepVerifier.create(adapter.fetch(config, params))
+                .assertNext(result -> assertEquals(Collections.emptyMap(), result.get("scoreRank")))
+                .verifyComplete();
+        verify(provinceControlFallback, never()).fetch(anyString());
+    }
+
+    @Test
+    @DisplayName("province_control 兜底也无数据 → items为空数组，模板可判缺")
+    void shouldReturnEmptyItemsWhenFallbackEmpty() {
+        when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
+                .thenReturn(Mono.error(new RuntimeException("boom")));
+        when(provinceControlFallback.fetch("河北"))
+                .thenReturn(Mono.just(Map.of("items", Collections.emptyList())));
+
+        Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
+        Map<String, Object> params = Map.of("province", "河北");
+
+        StepVerifier.create(adapter.fetch(config, params))
+                .assertNext(result -> {
+                    Map<?, ?> inner = (Map<?, ?>) result.get("provinceControl");
+                    assertTrue(((List<?>) inner.get("items")).isEmpty());
+                })
+                .verifyComplete();
     }
 }

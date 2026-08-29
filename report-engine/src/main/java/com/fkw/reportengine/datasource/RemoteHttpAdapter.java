@@ -28,6 +28,7 @@ import java.util.Map;
 public class RemoteHttpAdapter implements DataSourceAdapter {
 
     private final DataAssetClient dataAssetClient;
+    private final ProvinceControlStaticFallback provinceControlFallback;
 
     @Override
     public String getType() {
@@ -93,9 +94,44 @@ public class RemoteHttpAdapter implements DataSourceAdapter {
                 log.debug("[REMOTE] 查询成功: dataView={}", dataView);
                 return Collections.singletonMap(resultKey, (Object) result);
             })
+            .flatMap(wrapped -> fallbackIfProvinceControlEmpty(dataView, resultKey, params, wrapped))
             .onErrorResume(e -> {
                 log.warn("[REMOTE] data-asset调用失败(已降级): dataView={}, error={}", dataView, e.getMessage());
+                if (isProvinceControl(dataView)) {
+                    return provinceControlResult(resultKey, params);
+                }
                 return Mono.just(Collections.singletonMap(resultKey, (Object) Collections.emptyMap()));
             });
+    }
+
+    private static boolean isProvinceControl(String dataView) {
+        return "province_control".equals(dataView);
+    }
+
+    /**
+     * province_control 特殊兜底：8084 成功但 items 为空（查无数据）时，切静态源直连。
+     * 其余 dataView 不受影响，原样透传。
+     */
+    private Mono<Map<String, Object>> fallbackIfProvinceControlEmpty(
+            String dataView, String resultKey, Map<String, Object> params, Map<String, Object> wrapped) {
+        if (!isProvinceControl(dataView)) {
+            return Mono.just(wrapped);
+        }
+        Object inner = wrapped.get(resultKey);
+        boolean hasItems = inner instanceof Map<?, ?> m
+                && m.get("items") instanceof List<?> l && !l.isEmpty();
+        if (hasItems) {
+            return Mono.just(wrapped);
+        }
+        log.info("[REMOTE] province_control 8084 无数据，走静态源兜底: province={}",
+                params == null ? null : params.get("province"));
+        return provinceControlResult(resultKey, params);
+    }
+
+    /** 静态源兜底结果包裹 resultKey（fetch 始终发射，失败时 items 为空数组） */
+    private Mono<Map<String, Object>> provinceControlResult(String resultKey, Map<String, Object> params) {
+        Object province = params == null ? null : params.get("province");
+        return provinceControlFallback.fetch(province == null ? null : String.valueOf(province))
+                .map(fb -> Collections.<String, Object>singletonMap(resultKey, fb));
     }
 }

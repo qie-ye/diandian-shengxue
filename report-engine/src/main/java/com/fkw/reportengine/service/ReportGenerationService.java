@@ -1865,6 +1865,7 @@ public class ReportGenerationService {
             }
             mergeScoreWeightResult(context);
             injectStudentProvinceRule(context);
+            injectStudentProvinceControlLines(context);
             return context;
         }
 
@@ -1888,6 +1889,10 @@ public class ReportGenerationService {
         // 省份规则注入 student.provinceRule：供模板 2.5「新高考怎么考、怎么招」与 Agent 解读使用。
         // 优先级: province_rule 数据源（按报告页省份查，V102 配置）→ score_rank.provinceRule（学生档案省份）。
         injectStudentProvinceRule(context);
+
+        // 省控线注入 student.provinceControlLines：供 AI 解读（ProvinceRuleService.buildScoreLines）使用。
+        // 优先级: province_control 数据源（按报告页省份查，V101 配置，含最新年份）→ score_rank.provinceControlLines（档案省份）。
+        injectStudentProvinceControlLines(context);
 
         return context;
     }
@@ -1930,6 +1935,104 @@ public class ReportGenerationService {
         return rule.get("gkMode") != null || rule.get("aspirationNum") != null
                 || rule.get("admissionMode") != null || rule.get("batch") != null
                 || rule.get("majorNum") != null;
+    }
+
+    /**
+     * 省控线注入 student.provinceControlLines（消费方: ProvinceRuleService.buildScoreLines → AI prompt，
+     * 消费端零改动，形状沿用现有 {year, typeName, batchName, score, rank}）。
+     *
+     * <p>优先级：① 顶层 {@code provinceControl.items}（province_control 数据源，按报告页省份查，含最新年份，
+     * 补 score_rank 数据只到 2025 的缺口）；② {@code scoreRank.provinceControlLines}（score_rank 按学生档案省份返回，兜底）。
+     * 8084 items 无科类字段（每批次物理类/历史类各一行），typeName 留空；静态源兜底的 items 带 typeName 时透传
+     * （归一化去掉尾缀「类」，buildScoreLines 会再追加）。
+     * 注入前做提示词卫生过滤：剔除艺术类/体育类批次，仅保留最新年份往前 4 年，上限 40 条。
+     * 模板 2.2 卡读的是顶层 provinceControl / scoreRank，不受本注入影响。
+     */
+    @SuppressWarnings("unchecked")
+    private void injectStudentProvinceControlLines(Map<String, Object> context) {
+        if (context == null) return;
+        List<Map<String, Object>> lines = null;
+        String source = null;
+        Object pc = context.get("provinceControl");
+        if (pc instanceof Map<?, ?> pm) {
+            List<Map<String, Object>> mapped = mapProvinceControlItems(pm.get("items"));
+            if (!mapped.isEmpty()) {
+                lines = mapped;
+                source = "province_control";
+            }
+        }
+        if (lines == null) {
+            Object sr = context.get("scoreRank");
+            if (sr instanceof Map<?, ?> sm) {
+                Object pcl = sm.get("provinceControlLines");
+                if (pcl instanceof List<?> l && !l.isEmpty()) {
+                    lines = new ArrayList<>();
+                    for (Object o : l) {
+                        if (o instanceof Map<?, ?> m) {
+                            lines.add(new LinkedHashMap<>((Map<String, Object>) m));
+                        }
+                    }
+                    source = "score_rank";
+                }
+            }
+        }
+        if (lines == null || lines.isEmpty()) return;
+        Object studentObj = context.get("student");
+        if (studentObj instanceof Map<?, ?> student) {
+            ((Map<String, Object>) student).put("provinceControlLines", lines);
+            log.info("[ReportGenerationService] 省控线已注入 student.provinceControlLines: {} 条, 来源={}", lines.size(), source);
+        }
+    }
+
+    /**
+     * 8084/静态源 items[{batch,batchName,(typeName,)year,score,rank,scoreSection,diff}]
+     * → 现有 provinceControlLines 形状 {year, typeName?, batchName, score, rank}，附提示词卫生过滤。
+     */
+    private List<Map<String, Object>> mapProvinceControlItems(Object itemsObj) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (!(itemsObj instanceof List<?> items) || items.isEmpty()) return out;
+        int maxYear = 0;
+        for (Object o : items) {
+            if (o instanceof Map<?, ?> m) {
+                maxYear = Math.max(maxYear, parseYear(m.get("year")));
+            }
+        }
+        if (maxYear <= 0) return out;
+        for (Object o : items) {
+            if (!(o instanceof Map<?, ?> m)) continue;
+            String batchName = str(m.get("batchName")) == null ? "" : str(m.get("batchName"));
+            // 艺术类/体育类批次与省控线解读无关，剔除
+            if (batchName.startsWith("艺术") || batchName.startsWith("体育")) continue;
+            int y = parseYear(m.get("year"));
+            if (y > 0 && y < maxYear - 3) continue; // 近 4 年
+            Map<String, Object> line = new LinkedHashMap<>();
+            line.put("year", m.get("year"));
+            Object typeName = m.get("typeName");
+            if (typeName != null && !String.valueOf(typeName).isBlank()) {
+                String t = String.valueOf(typeName);
+                line.put("typeName", t.endsWith("类") ? t.substring(0, t.length() - 1) : t);
+            }
+            line.put("batchName", batchName);
+            line.put("score", m.get("score"));
+            line.put("rank", m.get("rank"));
+            out.add(line);
+            if (out.size() >= PROVINCE_CONTROL_LINE_LIMIT) break;
+        }
+        return out;
+    }
+
+    /** AI prompt 省控线条数上限（防数据异常时撑爆提示词） */
+    private static final int PROVINCE_CONTROL_LINE_LIMIT = 40;
+
+    private static int parseYear(Object v) {
+        if (v == null) return 0;
+        String s = String.valueOf(v).trim();
+        if (s.length() < 4) return 0;
+        try {
+            return Integer.parseInt(s.substring(0, 4));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /** T3：是否为 ATB 模板（findByCode ATB 回退时 category=ATB 标记） */

@@ -222,7 +222,8 @@ class DataAssetClientIntegrationTest {
     @Test
     @DisplayName("RemoteHttpAdapter 通过 DataAssetClient 获取数据")
     void shouldFetchDataViaRemoteAdapter() {
-        RemoteHttpAdapter adapter = new RemoteHttpAdapter(client);
+        RemoteHttpAdapter adapter = new RemoteHttpAdapter(client,
+                new com.fkw.reportengine.datasource.ProvinceControlStaticFallback(WebClient.builder()));
 
         Map<String, Object> config = Map.of("dataView", "student_profile", "resultKey", "student");
         Map<String, Object> result = adapter.fetch(config, Map.of("studentId", 12345L)).block();
@@ -239,7 +240,8 @@ class DataAssetClientIntegrationTest {
     @Test
     @DisplayName("RemoteHttpAdapter 降级处理不存在的 dataView")
     void shouldDegradeOnUnknownDataView() {
-        RemoteHttpAdapter adapter = new RemoteHttpAdapter(client);
+        RemoteHttpAdapter adapter = new RemoteHttpAdapter(client,
+                new com.fkw.reportengine.datasource.ProvinceControlStaticFallback(WebClient.builder()));
 
         StepVerifier.create(adapter.fetch(
             Map.of("dataView", "unknown_view", "resultKey", "data"),
