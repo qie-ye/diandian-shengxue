@@ -155,9 +155,16 @@
         </dependency>
 
         <!-- Playwright (Chromium PDF 渲染，TASK-PDF-11，服务 shengxue_G1) -->
+        <!-- driver-bundle(约194MB) 不打进 fat jar：服务器外置驱动，启动脚本设 PLAYWRIGHT_DRIVER_PATH -->
         <dependency>
             <groupId>com.microsoft.playwright</groupId>
             <artifactId>playwright</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.microsoft.playwright</groupId>
+                    <artifactId>driver-bundle</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- HTML XHTML 规范化清洗（openhtmltopdf 要求良构 XML） -->
