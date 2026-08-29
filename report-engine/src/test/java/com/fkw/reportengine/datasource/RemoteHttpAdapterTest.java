@@ -195,7 +195,7 @@ class RemoteHttpAdapterTest {
         when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
                 .thenReturn(Mono.just(Map.of("items", Collections.emptyList())));
         when(provinceControlFallback.fetch("广东"))
-                .thenReturn(Mono.just(Map.of("items", List.of(Map.of("batchName", "本科批", "year", "2026")))));
+                .thenReturn(Mono.just(Map.of("items", List.of(Map.of("batch", "14", "batchName", "本科批", "year", "2026")))));
 
         Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
         Map<String, Object> params = Map.of("province", "广东");
@@ -209,11 +209,22 @@ class RemoteHttpAdapterTest {
     }
 
     @Test
-    @DisplayName("province_control 8084正常返回 → 不触发兜底")
-    void shouldNotFallbackWhenItemsPresent() {
-        Map<String, Object> remote = Map.of("items", List.of(Map.of("batchName", "本科批")));
+    @DisplayName("province_control 8084有数据 → 仍拉静态源拼接: 数字以8084为准, 借科类, 补缺失年份")
+    void shouldMergeStaticSourceWhenItemsPresent() {
+        Map<String, Object> remote = Map.of("items", List.of(
+                Map.of("batch", "14", "batchName", "本科批", "year", "2025",
+                        "score", "459", "rank", "224230", "scoreSection", "224230", "diff", "11"),
+                Map.of("batch", "14", "batchName", "本科批", "year", "2024",
+                        "score", "448", "rank", "207066", "scoreSection", "207066", "diff", "9")));
         when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
                 .thenReturn(Mono.just(remote));
+        when(provinceControlFallback.fetch("河北")).thenReturn(Mono.just(Map.of("items", List.of(
+                Map.of("batch", "14", "batchName", "本科批", "typeName", "物理类",
+                        "year", "2026", "score", "443", "rank", "237416", "scoreSection", "237416", "diff", "-16"),
+                Map.of("batch", "14", "batchName", "本科批", "typeName", "物理类",
+                        "year", "2025", "score", "459", "rank", "224230", "scoreSection", "224230", "diff", "11"),
+                Map.of("batch", "14", "batchName", "本科批", "typeName", "历史类",
+                        "year", "2025", "score", "477", "rank", "64897", "scoreSection", "64897", "diff", "28")))));
 
         Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
         Map<String, Object> params = Map.of("province", "河北");
@@ -221,10 +232,51 @@ class RemoteHttpAdapterTest {
         StepVerifier.create(adapter.fetch(config, params))
                 .assertNext(result -> {
                     Map<?, ?> inner = (Map<?, ?>) result.get("provinceControl");
-                    assertEquals(remote, inner);
+                    List<?> items = (List<?>) inner.get("items");
+                    // 2026(静态补) + 2025(8084, 借物理类科类) + 2024(8084, 无匹配科类); 静态源的2025历史类行被8084组覆盖丢弃
+                    assertEquals(3, items.size());
+                    Map<?, ?> r2026 = (Map<?, ?>) items.get(0);
+                    assertEquals("2026", r2026.get("year"));
+                    assertEquals("443", r2026.get("score"));
+                    assertEquals("物理类", r2026.get("typeName"));
+                    Map<?, ?> r2025 = (Map<?, ?>) items.get(1);
+                    assertEquals("2025", r2025.get("year"));
+                    assertEquals("459", r2025.get("score"));
+                    assertEquals("物理类", r2025.get("typeName"));
+                    Map<?, ?> r2024 = (Map<?, ?>) items.get(2);
+                    assertEquals("2024", r2024.get("year"));
+                    assertEquals("448", r2024.get("score"));
+                    assertNull(r2024.get("typeName"));
                 })
                 .verifyComplete();
-        verify(provinceControlFallback, never()).fetch(anyString());
+    }
+
+    @Test
+    @DisplayName("province_control 拼接后过滤: 最新三年 × 本科批/特控线, 排除艺术/体育/专科批")
+    void shouldTrimToLatestThreeYearsAndCoreBatches() {
+        when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
+                .thenReturn(Mono.error(new RuntimeException("data-asset down")));
+        when(provinceControlFallback.fetch("广东")).thenReturn(Mono.just(Map.of("items", List.of(
+                Map.of("batch", "14", "batchName", "本科批", "typeName", "物理类", "year", "2026", "score", "443"),
+                Map.of("batch", "1538", "batchName", "特殊类型招生控制线", "typeName", "物理类", "year", "2026", "score", "510"),
+                Map.of("batch", "10", "batchName", "专科批", "typeName", "物理类", "year", "2026", "score", "200"),
+                Map.of("batch", "128", "batchName", "艺术类（本科）", "typeName", "物理类", "year", "2026", "score", "344"),
+                Map.of("batch", "14", "batchName", "本科批", "typeName", "物理类", "year", "2014", "score", "573")))));
+
+        Map<String, Object> config = Map.of("dataView", "province_control", "resultKey", "provinceControl");
+        Map<String, Object> params = Map.of("province", "广东");
+
+        StepVerifier.create(adapter.fetch(config, params))
+                .assertNext(result -> {
+                    List<?> items = (List<?>) ((Map<?, ?>) result.get("provinceControl")).get("items");
+                    assertEquals(2, items.size());
+                    Map<?, ?> first = (Map<?, ?>) items.get(0);
+                    assertEquals("本科批", first.get("batchName"));
+                    assertEquals("2026", first.get("year"));
+                    Map<?, ?> second = (Map<?, ?>) items.get(1);
+                    assertTrue(String.valueOf(second.get("batchName")).contains("特殊类型"));
+                })
+                .verifyComplete();
     }
 
     @Test
@@ -243,8 +295,8 @@ class RemoteHttpAdapterTest {
     }
 
     @Test
-    @DisplayName("province_control 兜底也无数据 → items为空数组，模板可判缺")
-    void shouldReturnEmptyItemsWhenFallbackEmpty() {
+    @DisplayName("province_control 双源都空 → items为空数组，模板可判缺")
+    void shouldReturnEmptyItemsWhenBothEmpty() {
         when(dataAssetClient.executeRemoteQuery(eq("province_control"), anyMap()))
                 .thenReturn(Mono.error(new RuntimeException("boom")));
         when(provinceControlFallback.fetch("河北"))

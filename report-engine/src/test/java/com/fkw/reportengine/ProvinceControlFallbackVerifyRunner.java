@@ -37,7 +37,21 @@ public class ProvinceControlFallbackVerifyRunner {
         Map<String, Object> cached = fallback.fetch("河北").block(Duration.ofSeconds(8));
         System.out.println("  二次调用(应命中缓存,不再打外网) items.size = " + ((List<?>) cached.get("items")).size());
 
-        System.out.println("\n==== ③ 注入映射 mapProvinceControlItems（反射调用真实私有方法） ====");
+        System.out.println("\n==== ③ 双源拼接 mergeAndTrim（真实静态源数据） ====");
+        List<Map<String, Object>> sim8084 = List.of(
+                Map.of("batch", "14", "batchName", "本科批", "year", "2025", "score", "459", "rank", "224230", "scoreSection", "224230", "diff", "11"),
+                Map.of("batch", "14", "batchName", "本科批", "year", "2024", "score", "448", "rank", "207066", "scoreSection", "207066", "diff", "9"));
+        List<Map<String, Object>> merged = com.fkw.reportengine.datasource.RemoteHttpAdapter.mergeAndTrim(sim8084, items);
+        System.out.println("  模拟8084(2024-2025本科批,无科类) + 静态源(2014-2026全批次) -> 输出 " + merged.size() + " 条:");
+        merged.forEach(l -> System.out.println("    " + l));
+        boolean ok = merged.stream().allMatch(l -> {
+            String bn = String.valueOf(l.get("batchName"));
+            int y = Integer.parseInt(String.valueOf(l.get("year")));
+            return (bn.equals("本科批") || bn.contains("特殊类型")) && y >= 2024;
+        });
+        System.out.println("  全部为本科批/特控线且在2024-2026: " + ok);
+
+        System.out.println("\n==== ④ 注入映射 mapProvinceControlItems（反射调用真实私有方法） ====");
         sun.misc.Unsafe unsafe = unsafe();
         com.fkw.reportengine.service.ReportGenerationService genSvc =
                 (com.fkw.reportengine.service.ReportGenerationService) unsafe.allocateInstance(com.fkw.reportengine.service.ReportGenerationService.class);
@@ -66,9 +80,11 @@ public class ProvinceControlFallbackVerifyRunner {
         System.out.println("  8084映射后条数 = " + lines8084.size());
         lines8084.forEach(l -> System.out.println("    " + l));
 
-        System.out.println("\n==== ④ AI 消费端 buildProvinceRulePrompt（真实方法） ====");
+        System.out.println("\n==== ⑤ AI 消费端 buildProvinceRulePrompt（真实方法, 输入=拼接后 provinceControl.items） ====");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> injected = (List<Map<String, Object>>) map.invoke(genSvc, merged);
         Map<String, Object> student = new HashMap<>();
-        student.put("provinceControlLines", lines8084);
+        student.put("provinceControlLines", injected);
         Map<String, Object> dataContext = new HashMap<>();
         dataContext.put("province", "河北");
         dataContext.put("student", student);
