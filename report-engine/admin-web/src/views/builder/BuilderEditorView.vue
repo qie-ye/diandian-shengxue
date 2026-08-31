@@ -206,17 +206,34 @@ async function runValidate() {
 
 function jumpToNode(nodeId?: string | null) {
   if (!nodeId || !editor) return
-  let target: any = null
-  for (const c of editor.getWrapper().findAll()) {
-    const attrs = c.get('attributes') || {}
-    if (attrs['data-atb-id'] === nodeId) {
-      target = c
-      break
-    }
+  // 画布节点位于 .atb-canvas__host 内 iframe 的 contentDocument 中；
+  // editor.getCanvas().getBody() 在部分版本查不到 ATB 节点，直接用 iframe 文档定位（与用户点击同一 DOM）
+  let el: HTMLElement | null = null
+  try {
+    const frame = document.querySelector('.atb-canvas__host iframe') as HTMLIFrameElement | null
+    el = (frame?.contentDocument?.querySelector(`[data-atb-id="${nodeId}"]`) as HTMLElement) || null
+  } catch {
+    /* 画布未就绪 */
   }
-  if (target) {
-    editor.select(target)
-    target.getEl()?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  if (!el) return
+  try {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  } catch {
+    /* 忽略滚动异常 */
+  }
+  // 用 DOM 鼠标事件模拟真实点击 → 走 GrapesJS 原生选中路径（与用户点击同路径，兼容性最稳）
+  try {
+    const r = el.getBoundingClientRect()
+    const x = r.left + r.width / 2
+    const y = r.top + r.height / 2
+    const w: any = el.ownerDocument?.defaultView || window
+    const opts = { bubbles: true, cancelable: true, composed: true, view: w, clientX: x, clientY: y, button: 0 }
+    el.dispatchEvent(new w.MouseEvent('pointerdown', opts))
+    el.dispatchEvent(new w.MouseEvent('mousedown', opts))
+    el.dispatchEvent(new w.MouseEvent('mouseup', opts))
+    el.dispatchEvent(new w.MouseEvent('click', opts))
+  } catch {
+    /* 事件派发异常忽略 */
   }
 }
 
@@ -287,6 +304,12 @@ async function initEditor() {
     } finally {
       loading.value = false
       scheduleValidate()
+      // 画布 setComponents 后仍有 badge 同步/占位清理等延迟变更，首次校验可能跑到未稳定树
+      // （拿到 0 issue 且无后续变更触发再校验）——延迟再校验一次，确保初始 issue 反映稳定后的树
+      if (validateTimer) clearTimeout(validateTimer)
+      validateTimer = setTimeout(() => {
+        void runValidate()
+      }, 2500)
     }
   })
   editor.on('component:update', (c: any) => { syncBadge(c); markDirty() })
