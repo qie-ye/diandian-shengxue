@@ -12,10 +12,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import grapesCSS from '@/vendor/grapes.min.css?url'
 import grapesJS from '@/vendor/grapes.min.js?url'
 import {
-  fetchComponents, fetchAgents, fetchThemes, getDraft, getTemplate, saveTemplate,
+  fetchComponents, fetchAgents, fetchThemes, getDraft, getTemplate, saveTemplate, validateTemplate,
   type ComponentGroup, type ComponentContract, type AtbTheme,
 } from '@/api/builder'
-import { contractToBlocks, treeToGjs, gjsToTree, parseTree, nanoid12 } from './lib/adapter'
+import { contractToBlocks, treeToGjs, gjsToTree, parseTree, nanoid12, badgeNode } from './lib/adapter'
 import RightPanel from './components/RightPanel.vue'
 import PreviewDialog from './components/PreviewDialog.vue'
 import PublishDialog from './components/PublishDialog.vue'
@@ -143,6 +143,94 @@ function cleanupPlaceholders(component: any) {
   phs.forEach((c: any) => c.remove())
 }
 
+// ========== T12 / P1B：绑定徽标同步（画布 dataSource 绑定 badge） ==========
+
+/**
+ * 节点 data-atb-ds 变化时同步画布徽标（新增/更新/移除）。
+ * 徽标 = 独立子节点（data-atb-badge，无 data-atb-code → 不进树 JSON）。
+ */
+function syncBadge(component: any) {
+  if (!component || !editor) return
+  const attrs = component.get('attributes') || {}
+  if (!attrs['data-atb-code']) return
+  let ds: any = null
+  const raw = attrs['data-atb-ds']
+  if (raw) {
+    try {
+      ds = JSON.parse(raw)
+    } catch {
+      ds = null
+    }
+  }
+  const active = ds && ds.type && ds.type !== 'none'
+  const existing = component.components().filter((c: any) => (c.get('attributes') || {})['data-atb-badge'])
+  if (!active) {
+    existing.forEach((c: any) => c.remove())
+    return
+  }
+  const def = badgeNode(ds) as any
+  if (!def) return
+  if (existing.length > 0) {
+    existing[0].set('content', def.content)
+    existing[0].setAttributes({ 'data-atb-badge': ds.type })
+    existing[0].setStyle(def.style)
+  } else {
+    component.components().add(def, { at: 0 })
+  }
+}
+
+// ========== T12 / P1B：编辑中实时校验预跑（#10 validate 防抖） ==========
+
+let validateTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleValidate() {
+  if (!templateCode || !editor || loading.value) return
+  if (validateTimer) clearTimeout(validateTimer)
+  validateTimer = setTimeout(() => {
+    void runValidate()
+  }, 1000)
+}
+
+async function runValidate() {
+  if (!templateCode || !editor || loading.value) return
+  try {
+    const tree = gjsToTree(editor, themeId.value || undefined)
+    const report = await validateTemplate({ templateCode, content: tree })
+    issues.value = report.issues || []
+  } catch {
+    // 校验接口暂不可用：保留上次结果，不打扰编辑
+  }
+}
+
+// ========== T12 / P1B：软错误标红列表 nodeId 定位跳转 ==========
+
+function jumpToNode(nodeId?: string | null) {
+  if (!nodeId || !editor) return
+  let target: any = null
+  for (const c of editor.getWrapper().findAll()) {
+    const attrs = c.get('attributes') || {}
+    if (attrs['data-atb-id'] === nodeId) {
+      target = c
+      break
+    }
+  }
+  if (target) {
+    editor.select(target)
+    target.getEl()?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  }
+}
+
+// ========== T12 / P1B：agent 下拉实时刷新（新建智能体无刷新可见） ==========
+
+async function refreshAgents() {
+  try {
+    const res = await fetchAgents()
+    agents.value = res.agents
+  } catch {
+    /* 刷新失败忽略，保留下拉现状 */
+  }
+}
+
 // ========== GrapesJS 加载与初始化 ==========
 
 function loadScript(src: string): Promise<void> {
@@ -198,9 +286,10 @@ async function initEditor() {
       await loadDraft()
     } finally {
       loading.value = false
+      scheduleValidate()
     }
   })
-  editor.on('component:update', () => markDirty())
+  editor.on('component:update', (c: any) => { syncBadge(c); markDirty() })
   editor.on('component:add', (c: any) => { ensureUniqueId(c); cleanupPlaceholders(c); markDirty() })
   editor.on('component:remove', () => markDirty())
   editor.on('component:selected', (c: any) => onSelect(c))
@@ -224,6 +313,7 @@ async function loadDraft() {
 
 function markDirty() {
   lastSave.value = ''
+  scheduleValidate()
 }
 
 // ========== 保存（P1A 最小闭环：调 #2，revision=0 或当前草稿 revision） ==========
@@ -289,6 +379,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   // 销毁编辑器实例（含画布 iframe），避免路由切换后实例/监听残留
+  if (validateTimer) clearTimeout(validateTimer)
   editor?.destroy?.()
   editor = null
 })
@@ -336,10 +427,16 @@ onBeforeUnmount(() => {
         <div v-if="loading" class="atb-canvas__loading">加载中...</div>
         <div v-else-if="errorMsg" class="atb-canvas__error">{{ errorMsg }}</div>
         <div ref="canvasEl" class="atb-canvas__host" />
-        <!-- 软错误列表（标红可存） -->
+        <!-- 软错误列表（标红可存；nodeId 定位跳转） -->
         <div v-if="issues.length > 0" class="atb-canvas__issues">
-          <div v-for="(i, idx) in issues" :key="idx" class="atb-canvas__issue" :class="`is-${i.level.toLowerCase()}`">
-            [{{ i.level }}] {{ i.code }} — {{ i.message }}
+          <div
+            v-for="(i, idx) in issues"
+            :key="idx"
+            class="atb-canvas__issue"
+            :class="[`is-${i.level.toLowerCase()}`, { 'is-jumpable': !!i.nodeId }]"
+            @click="jumpToNode(i.nodeId)"
+          >
+            [{{ i.level }}] {{ i.code }} — {{ i.message }}<span v-if="i.nodeId" class="atb-canvas__issue-jump">↪ 定位</span>
           </div>
         </div>
       </main>
@@ -351,6 +448,7 @@ onBeforeUnmount(() => {
         :contract="selectedContract"
         :agents="agents"
         @changed="markDirty"
+        @refresh-agents="refreshAgents"
       />
     </div>
 
@@ -520,5 +618,16 @@ onBeforeUnmount(() => {
 }
 .atb-canvas__issue.is-hard {
   color: var(--el-color-danger);
+}
+.atb-canvas__issue.is-jumpable {
+  cursor: pointer;
+}
+.atb-canvas__issue.is-jumpable:hover {
+  text-decoration: underline;
+}
+.atb-canvas__issue-jump {
+  margin-left: 4px;
+  color: var(--el-color-primary);
+  font-size: 11px;
 }
 </style>

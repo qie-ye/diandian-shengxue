@@ -9,6 +9,7 @@
  */
 import { ref, watch, computed } from 'vue'
 import type { ComponentContract, AgentInfo } from '@/api/builder'
+import SchemaField from './SchemaField.vue'
 
 const props = defineProps<{
   editor: any
@@ -19,6 +20,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'changed'): void
+  // T12 / P1B：agent 下拉展开时通知父级重新拉 3.4，新建智能体无刷新可见
+  (e: 'refresh-agents'): void
 }>()
 
 // ========== 表单状态（从选中节点 data-* 属性反解） ==========
@@ -86,6 +89,14 @@ function schemaOf(key: string): any {
   return props.contract?.propsSchema?.properties?.[key] || {}
 }
 
+/** 字段必填判定：字段级 required:true，或 propsSchema 根 required[] 数组包含该键（§4.2/§5.1 两种写法兼容） */
+function isFieldRequired(key: string): boolean {
+  const s = schemaOf(key)
+  if (s?.required === true) return true
+  const root = props.contract?.propsSchema as any
+  return Array.isArray(root?.required) && root.required.includes(key)
+}
+
 function propKeys(): string[] {
   const p = props.contract?.propsSchema?.properties
   return p ? Object.keys(p) : []
@@ -113,29 +124,14 @@ const agentOutputKeys = computed(() => {
     <template v-else>
       <div class="atb-right__title">{{ contract.name }}<span class="atb-right__code">{{ contract.componentCode }}</span></div>
 
-      <!-- 属性面板（propsSchema 驱动） -->
+      <!-- 属性面板（propsSchema 驱动，T12：SchemaField 递归控件 + 校验映射） -->
       <div class="atb-right__section">
         <div class="atb-right__section-title">属性</div>
         <div v-for="k in propKeys()" :key="k" class="atb-field">
-          <label class="atb-field__label">{{ schemaOf(k).title || k }}</label>
-          <el-select v-if="schemaOf(k).type === 'enum'" v-model="formProps[k]" size="small" @change="onPropsChange">
-            <el-option
-              v-for="(opt, i) in schemaOf(k).enum"
-              :key="String(opt)"
-              :label="(schemaOf(k).enumNames?.[i]) || String(opt)"
-              :value="opt"
-            />
-          </el-select>
-          <el-switch v-else-if="schemaOf(k).type === 'boolean'" v-model="formProps[k]" size="small" @change="onPropsChange" />
-          <el-input-number
-            v-else-if="schemaOf(k).type === 'number'"
-            v-model="formProps[k]"
-            size="small"
-            controls-position="right"
-            style="width: 100%"
-            @change="onPropsChange"
-          />
-          <el-input v-else v-model="formProps[k]" size="small" @change="onPropsChange" />
+          <label class="atb-field__label">
+            {{ schemaOf(k).title || k }}<span v-if="isFieldRequired(k)" class="atb-field__req">*</span>
+          </label>
+          <SchemaField :schema="schemaOf(k)" v-model="formProps[k]" @change="onPropsChange" />
         </div>
       </div>
 
@@ -170,7 +166,14 @@ const agentOutputKeys = computed(() => {
         <template v-if="dataSource.type === 'agent'">
           <div class="atb-field">
             <label class="atb-field__label">智能体</label>
-            <el-select v-model="dataSource.agentCode" size="small" style="width: 100%" filterable @change="onDataSourceChange">
+            <el-select
+              v-model="dataSource.agentCode"
+              size="small"
+              style="width: 100%"
+              filterable
+              @change="onDataSourceChange"
+              @visible-change="(v: boolean) => { if (v) emit('refresh-agents') }"
+            >
               <el-option
                 v-for="a in agents"
                 :key="a.agentCode"
@@ -181,7 +184,14 @@ const agentOutputKeys = computed(() => {
           </div>
           <div class="atb-field" v-if="agentOutputKeys.length > 0">
             <label class="atb-field__label">输出字段（path）</label>
-            <el-select v-model="dataSource.path" size="small" clearable style="width: 100%" @change="onDataSourceChange">
+            <el-select
+              v-model="dataSource.path"
+              size="small"
+              clearable
+              style="width: 100%"
+              @change="onDataSourceChange"
+              @visible-change="(v: boolean) => { if (v) emit('refresh-agents') }"
+            >
               <el-option label="（整包输出）" value="" />
               <el-option v-for="k in agentOutputKeys" :key="k" :label="k" :value="k" />
             </el-select>
@@ -258,6 +268,10 @@ const agentOutputKeys = computed(() => {
   font-size: 12px;
   margin-bottom: 4px;
   color: var(--el-text-color-regular);
+}
+.atb-field__req {
+  color: var(--el-color-danger);
+  margin-left: 2px;
 }
 .atb-field__hint {
   font-size: 11px;

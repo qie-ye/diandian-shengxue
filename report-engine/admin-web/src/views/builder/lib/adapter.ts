@@ -73,6 +73,50 @@ function placeholderNode(label: string): Record<string, unknown> {
 }
 
 /**
+ * dataSource 绑定徽标（P1B：绑定后节点 badge 标识）。
+ * 画布上以独立子节点呈现（data-atb-badge 标记，无 data-atb-code → 不进树 JSON）。
+ * agent 显示 ⚡agentCode / context 显示 ☰path / static 显示 ═。
+ */
+const BADGE_STYLE: Record<string, string> = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  alignSelf: 'flex-start',
+  margin: '2px 0 0 2px',
+  padding: '0 8px',
+  borderRadius: '10px',
+  fontSize: '11px',
+  lineHeight: '18px',
+  fontWeight: '500',
+  fontFamily: 'Consolas, Menlo, monospace',
+  userSelect: 'none',
+}
+
+/** 徽标文案（按 dataSource.type） */
+const BADGE_LABEL: Record<string, string> = { agent: '⚡ agent', context: '☰ context', static: '═ static' }
+/** 徽标配色（按 dataSource.type） */
+const BADGE_COLOR: Record<string, string> = { agent: '#7c3aed', context: '#2563eb', static: '#64748b' }
+
+/** 构造 dataSource 绑定徽标节点（无绑定返回 null） */
+export function badgeNode(ds?: { type?: string; agentCode?: string; path?: string } | null): Record<string, unknown> | null {
+  if (!ds || !ds.type) return null
+  const type = ds.type
+  const sub = type === 'agent' ? ` ${ds.agentCode || ''}` : type === 'context' ? ` ${ds.path || ''}` : ''
+  const color = BADGE_COLOR[type] || '#64748b'
+  return {
+    tagName: 'div',
+    attributes: { 'data-atb-badge': type },
+    style: { ...BADGE_STYLE, color, border: `1px solid ${color}40`, background: `${color}14` },
+    content: `${BADGE_LABEL[type] || type}${sub}`,
+    editable: false,
+    selectable: false,
+    draggable: false,
+    droppable: false,
+    removable: false,
+    copyable: false,
+  }
+}
+
+/**
  * 树节点 → GrapesJS component 定义。
  * @param node ATB 节点（page 根时取其 children）
  * @param names componentCode → 中文名映射（占位标签用；缺省回退 componentCode）
@@ -89,12 +133,17 @@ export function treeToGjsNode(node: AtbNode, names?: Record<string, string>, con
   const gjs: Record<string, unknown> = { tagName: 'div', attributes: attrs }
   // 非容器组件禁止拖入子组件（24 组件仅 section/grid_2col 是容器），否则保存时触发服务端 11007 硬校验
   if (containers && !containers.has(node.componentCode)) gjs.droppable = false
+  const children: Record<string, unknown>[] = []
+  // 绑定徽标置首位（独立子节点，不含 data-atb-code → 不进入树 JSON）
+  const badge = badgeNode(node.dataSource as { type?: string; agentCode?: string; path?: string })
+  if (badge) children.push(badge)
   if (node.children && node.children.length > 0) {
-    gjs.components = node.children.map((c) => treeToGjsNode(c, names, containers))
+    children.push(...node.children.map((c) => treeToGjsNode(c, names, containers)))
   } else {
     // 无子节点时挂占位子节点，保证拖入/载入的组件在画布上可见可点（拖入与载入同一路径，行为一致）
-    gjs.components = [placeholderNode(names?.[node.componentCode] || node.componentCode)]
+    children.push(placeholderNode(names?.[node.componentCode] || node.componentCode))
   }
+  gjs.components = children
   return gjs
 }
 
