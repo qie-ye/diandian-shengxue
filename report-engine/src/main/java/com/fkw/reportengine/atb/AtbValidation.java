@@ -33,6 +33,11 @@ public class AtbValidation {
         this.issues = issues == null ? List.of() : List.copyOf(issues);
     }
 
+    /** 全部问题（含 WARN）— getter 供 Jackson 序列化为 "issues"（API 设计 §3.2 契约，save/validate 响应消费） */
+    public List<Issue> getIssues() {
+        return issues;
+    }
+
     /** 全部问题（含 WARN） */
     public List<Issue> all() {
         return issues;
