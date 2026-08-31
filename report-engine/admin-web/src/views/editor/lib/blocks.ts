@@ -795,7 +795,7 @@ export const SECTION_BLOCKS: EditorBlock[] = [
                       "classes": [
                         "sec-badge"
                       ],
-                      "components": "高频专业"
+                      "components": "推荐专业"
                     }
                   ]
                 }
@@ -908,7 +908,7 @@ export const SECTION_BLOCKS: EditorBlock[] = [
         }
       ]
     },
-    "freemarker": "<#if recommendMajors?? && recommendMajors.majors??>\n<#assign topMajors = recommendMajors.majors>\n<div class=\"sec\">\n  <table class=\"sec-title-table\"><tr>\n    <td style=\"width:26px;\"><div class=\"sec-icon\" style=\"background:#2563eb;\">专</div></td>\n    <td class=\"sec-name\">5. 专业解读</td>\n    <td style=\"text-align:right;\"><span class=\"sec-badge\">TOP${topMajors?size} 高频专业</span></td>\n  </tr></table>\n  <#list topMajors as m>\n  <div class=\"card\">\n    <table class=\"major-head-table\"><tr>\n      <td style=\"width:44px;\"><span class=\"major-top\">TOP ${m_index + 1}</span></td>\n      <td class=\"major-name\">${m.majorName!\"-\"}</td>\n      <td class=\"major-cat\">${m.matchReason!\"\"}</td>\n    </tr></table>\n    <#if ai?? && ai.majorInsights??>\n      <#list ai.majorInsights as mi>\n        <#if (mi.majorName!\"\") == (m.majorName!\"\")>\n          <#if mi.visionText??><div class=\"quote-box\">${mi.visionText}</div></#if>\n          <#if mi.bodyText??><div class=\"quote-box\">${mi.bodyText}</div></#if>\n          <#if mi.intentText??><div class=\"quote-box\">${mi.intentText}</div></#if>\n          <#if mi.evalText??><div class=\"quote-box\" style=\"border-left-color:#22c55e;\">${mi.evalText}</div></#if>\n        </#if>\n      </#list>\n    </#if>\n  </div>\n  </#list>\n</div>\n</#if>",
+    "freemarker": "<#if recommendMajors?? && recommendMajors.majors??>\n<#assign topMajors = recommendMajors.majors>\n<div class=\"sec\">\n  <table class=\"sec-title-table\"><tr>\n    <td style=\"width:26px;\"><div class=\"sec-icon\" style=\"background:#2563eb;\">专</div></td>\n    <td class=\"sec-name\">5. 专业解读</td>\n    <td style=\"text-align:right;\"><span class=\"sec-badge\">TOP${topMajors?size} 推荐专业</span></td>\n  </tr></table>\n  <#list topMajors as m>\n  <div class=\"card\">\n    <table class=\"major-head-table\"><tr>\n      <td style=\"width:44px;\"><span class=\"major-top\">TOP ${m_index + 1}</span></td>\n      <td class=\"major-name\">${m.majorName!\"-\"}</td>\n      <td class=\"major-cat\">${m.matchReason!\"\"}</td>\n    </tr></table>\n    <#if ai?? && ai.majorInsights??>\n      <#list ai.majorInsights as mi>\n        <#if (mi.majorName!\"\") == (m.majorName!\"\")>\n          <#if mi.visionText??><div class=\"quote-box\">${mi.visionText}</div></#if>\n          <#if mi.bodyText??><div class=\"quote-box\">${mi.bodyText}</div></#if>\n          <#if mi.intentText??><div class=\"quote-box\">${mi.intentText}</div></#if>\n          <#if mi.evalText??><div class=\"quote-box\" style=\"border-left-color:#22c55e;\">${mi.evalText}</div></#if>\n        </#if>\n      </#list>\n    </#if>\n  </div>\n  </#list>\n</div>\n</#if>",
     "dataSource": {
       "type": "AI",
       "model": "zy_major_insight",

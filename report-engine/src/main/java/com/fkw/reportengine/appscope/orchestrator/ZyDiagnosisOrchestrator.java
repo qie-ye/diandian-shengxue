@@ -102,7 +102,18 @@ public class ZyDiagnosisOrchestrator {
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> aspList;
-        Object raw = dataContext.get("aspirations");
+        // 取数优先级：aspirationList.aspirations（真志愿表，志愿组级）→ 顶层 aspirations（兼容旧调用/单测）
+        // → majorHistory.majors（兜底）。线上 E1 恒无顶层 aspirations，原先直接落到 majorHistory
+        // （专业展开扁平列表、无 majorGroupCode/enrollmentCode）→ 同一院校多组被合并、无录取史组整组缺失，
+        // AI 统计的志愿数与省份配额/小程序志愿表（aspirationList 口径）冲突。
+        Object raw = null;
+        Object al = dataContext.get("aspirationList");
+        if (al instanceof Map) {
+            raw = ((Map<String, Object>) al).get("aspirations");
+        }
+        if (raw == null || (raw instanceof List && ((List<?>) raw).isEmpty())) {
+            raw = dataContext.get("aspirations");
+        }
         if (raw == null || (raw instanceof List && ((List<?>) raw).isEmpty())) {
             Object mh = dataContext.get("majorHistory");
             if (mh instanceof Map) {
@@ -686,7 +697,7 @@ public class ZyDiagnosisOrchestrator {
         String vision = "报考「" + name + "」通常无特殊视力要求，具体以当年招生体检指导意见为准；如有色弱、色盲等情形请结合院校招生要求综合判断。";
         String body = "「" + name + "」对身体条件一般无特殊硬性门槛，以当年体检指导意见和院校招生章程为准。";
         String intent = "结合您的选科组合、成绩与职业意向，报考「" + name + "」具备一定可行性，建议结合个人兴趣与家庭规划综合评估。";
-        String eval = "「" + name + "」在本次志愿/推荐中属于高频专业，其录取、薪酬与就业趋势详见本报告后续部分，可据此权衡志愿梯度。";
+        String eval = "「" + name + "」是本次推荐的重点专业，其录取、薪酬与就业趋势详见本报告后续部分，可据此权衡志愿梯度。";
         return new String[]{vision, body, intent, eval};
     }
 
@@ -775,6 +786,8 @@ public class ZyDiagnosisOrchestrator {
     /**
      * 就业率兜底注入 — 当数据服务未提供 employmentRate/empGrowth 时，用 AI 估算值填充。
      * 仅覆盖缺失字段，已有真实数据的专业不覆盖。
+     * 薪酬类 AI 估算值须通过合理性校验（专科/本科分层区间），失真值拒绝注入（宁缺勿错）——
+     * 湖北专科报告曾出现学前教育应届起薪 10.7 万/年的 AI 编造值。
      */
     @SuppressWarnings("unchecked")
     private void injectEmploymentFallback(Map<String, Object> dataContext,
@@ -784,7 +797,13 @@ public class ZyDiagnosisOrchestrator {
         Map<String, Object> rmMap = (Map<String, Object>) rawRm;
         Object majorsObj = rmMap.get("majors");
         if (!(majorsObj instanceof java.util.List<?> majors)) return;
+        String batch = String.valueOf(dataContext.getOrDefault("batch", ""));
+        boolean zhuanke = batch.contains("专科");
+        double salaryMax = zhuanke ? FALLBACK_SALARY_MAX_ZHUANKE : FALLBACK_SALARY_MAX;
+        double threeMax = zhuanke ? FALLBACK_THREE_MAX_ZHUANKE : FALLBACK_THREE_MAX;
+        double fiveMax = zhuanke ? FALLBACK_FIVE_MAX_ZHUANKE : FALLBACK_FIVE_MAX;
         int fc = 0;
+        boolean salaryInjected = false;
         for (var fb : fallbackList) {
             for (Object item : majors) {
                 if (!(item instanceof Map)) continue;
@@ -793,23 +812,31 @@ public class ZyDiagnosisOrchestrator {
                     boolean injected = false;
                     if (isMissing(major.get("employmentRate")) && fb.employmentRate() != null && !fb.employmentRate().isBlank()) {
                         major.put("employmentRate", fb.employmentRate());
+                        major.put("employmentAiGenerated", true); // 模板区块7 渲染"（AI估算）"角标（V118）
                         injected = true;
                     }
                     if (isMissing(major.get("empGrowth")) && fb.empGrowth() != null && !fb.empGrowth().isBlank()) {
                         major.put("empGrowth", fb.empGrowth());
+                        major.put("employmentAiGenerated", true); // 模板区块7 渲染"（AI估算）"角标（V118）
                         injected = true;
                     }
-                    if (isMissing(major.get("avgSalary")) && fb.avgSalary() != null && fb.avgSalary() > 0) {
-                        major.put("avgSalary", fb.avgSalary());
+                    Double salary = sanitizeFallbackSalary(fb.avgSalary(), salaryMax, "avgSalary", fb.majorName());
+                    if (isMissing(major.get("avgSalary")) && salary != null) {
+                        major.put("avgSalary", salary);
                         injected = true;
+                        salaryInjected = true;
                     }
-                    if (isMissing(major.get("avgThreeSalary")) && fb.avgThreeSalary() != null && fb.avgThreeSalary() > 0) {
-                        major.put("avgThreeSalary", fb.avgThreeSalary());
+                    Double three = sanitizeFallbackSalary(fb.avgThreeSalary(), threeMax, "avgThreeSalary", fb.majorName());
+                    if (isMissing(major.get("avgThreeSalary")) && three != null) {
+                        major.put("avgThreeSalary", three);
                         injected = true;
+                        salaryInjected = true;
                     }
-                    if (isMissing(major.get("avgFiveSalary")) && fb.avgFiveSalary() != null && fb.avgFiveSalary() > 0) {
-                        major.put("avgFiveSalary", fb.avgFiveSalary());
+                    Double five = sanitizeFallbackSalary(fb.avgFiveSalary(), fiveMax, "avgFiveSalary", fb.majorName());
+                    if (isMissing(major.get("avgFiveSalary")) && five != null) {
+                        major.put("avgFiveSalary", five);
                         injected = true;
+                        salaryInjected = true;
                     }
                     if (injected) fc++;
                     break;
@@ -817,6 +844,33 @@ public class ZyDiagnosisOrchestrator {
             }
         }
         if (fc > 0) log.info("[ZyDiagnosis] 就业率AI兜底: {} 个专业已补全", fc);
+        // 薪酬含 AI 估算值 → 置位标记，模板薪酬来源声明条件化（V117）
+        if (salaryInjected) rmMap.put("salaryAiGenerated", true);
+    }
+
+    /** AI 兜底薪酬合理性下限（年薪，元）：应届起薪低于 2.4 万视为编造 */
+    private static final double FALLBACK_SALARY_MIN = 24_000;
+    /** 非专科上限：应届 15 万 / 3 年 30 万 / 5 年 50 万 */
+    private static final double FALLBACK_SALARY_MAX = 150_000;
+    private static final double FALLBACK_THREE_MAX = 300_000;
+    private static final double FALLBACK_FIVE_MAX = 500_000;
+    /** 专科上限（与 V116 prompt 分层区间对齐）：应届 8 万 / 3 年 14.4 万 / 5 年 20 万 */
+    private static final double FALLBACK_SALARY_MAX_ZHUANKE = 80_000;
+    private static final double FALLBACK_THREE_MAX_ZHUANKE = 144_000;
+    private static final double FALLBACK_FIVE_MAX_ZHUANKE = 200_000;
+
+    /**
+     * AI 兜底薪酬合理性校验：超出区间返回 null（拒绝注入，模板显示暂无）。
+     * 仅校验 AI 估算值；数据服务原值不经此方法（注入侧只覆盖缺失字段）。
+     */
+    private static Double sanitizeFallbackSalary(Double v, double max, String field, String majorName) {
+        if (v == null || v <= 0) return null;
+        if (v < FALLBACK_SALARY_MIN || v > max) {
+            log.warn("[ZyDiagnosis] AI兜底薪酬失真已拦截: major={}, field={}, value={}, 合理区间[{},{}]",
+                    majorName, field, v, (long) FALLBACK_SALARY_MIN, (long) max);
+            return null;
+        }
+        return v;
     }
 
     /** 判断字段是否缺失（null/空字符串/数字0） */
@@ -972,7 +1026,7 @@ public class ZyDiagnosisOrchestrator {
         sb.append("- majorName 必须与上面专业列表完全一致\n");
         sb.append("- 已有 employmentRate/empGrowth/薪资 数据的专业，原样保留不要改\n");
         sb.append("- 标记为 \"???请估算\" 的字段，必须用行业知识估算后替换（如 employmentRate: \"85%-92%\"，empGrowth: \"稳定增长5-8%\"）\n");
-        sb.append("- 薪资(avgSalary/avgThreeSalary/avgFiveSalary)为 0 的字段，必须用估算值替换（如 avgSalary: 96000）\n");
+        sb.append("- 薪资(avgSalary/avgThreeSalary/avgFiveSalary)为 0 的字段，必须用估算值替换。估算必须符合培养层次真实水平：本科专业应届起薪参考 60000-120000，专科/高职专业应届起薪参考 40000-80000，三年/五年薪资按 1.3-1.8 / 1.8-2.5 倍合理推算，严禁超出所属层次区间\n");
         sb.append("- 严禁删除或遗漏任何专业条目\n");
         sb.append("\n## 输出硬性要求\n");
         sb.append("1. 只输出专业就业JSON，禁止输出任何内部字段名、枚举值或拼音标注。\n");

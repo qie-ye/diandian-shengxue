@@ -288,7 +288,7 @@ var SECTION_BLOCKS = [
                     components: [{ tagName: 'tr', components: [
                         { tagName: 'td', attributes: { 'style': 'width:26px;' }, components: [{ tagName: 'div', classes: ['sec-icon'], attributes: { 'style': 'background:#2563eb;' }, components: '专' }] },
                         { tagName: 'td', classes: ['sec-name'], components: '5. 专业解读' },
-                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '高频专业' }] }
+                        { tagName: 'td', attributes: { 'style': 'text-align:right;' }, components: [{ tagName: 'span', classes: ['sec-badge'], components: '推荐专业' }] }
                     ]}]
                 },
                 {
@@ -316,7 +316,7 @@ var SECTION_BLOCKS = [
   <table class="sec-title-table"><tr>
     <td style="width:26px;"><div class="sec-icon" style="background:#2563eb;">专</div></td>
     <td class="sec-name">5. 专业解读</td>
-    <td style="text-align:right;"><span class="sec-badge">TOP\${topMajors?size} 高频专业</span></td>
+    <td style="text-align:right;"><span class="sec-badge">TOP\${topMajors?size} 推荐专业</span></td>
   </tr></table>
   <#list topMajors as m>
   <div class="card">

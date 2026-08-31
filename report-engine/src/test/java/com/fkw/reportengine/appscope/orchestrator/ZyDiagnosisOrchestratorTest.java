@@ -80,6 +80,119 @@ class ZyDiagnosisOrchestratorTest {
         return agent;
     }
 
+    // ============ 志愿表取数源：aspirationList.aspirations 优先 ============
+
+    /**
+     * 线上 E1 的 dataContext 只有 aspirationList（真志愿表，志愿组级）+ majorHistory（专业展开扁平列表，
+     * 无 majorGroupCode）。修复前 AI 读 majorHistory：同院校多专业组被合并、无录取史组缺失 → 志愿数偏小，
+     * 与省份配额/小程序志愿表冲突。修复后应按 aspirationList 的志愿组计数。
+     */
+    @Test
+    void aspirations_ReadsAspirationListFirst_GroupCountCorrect() {
+        // 3 个志愿组：深圳大学两组（majorGroupCode 01/02）+ 中山大学一组，每组 2 个专业 = 6 个专业
+        List<Map<String, Object>> groups = List.of(
+            Map.of("universityName", "深圳大学", "majorGroupCode", "01", "cwbType", "CHONG", "isAdjust", true,
+                "majors", List.of(Map.of("majorName", "计算机类"), Map.of("majorName", "软件工程"))),
+            Map.of("universityName", "深圳大学", "majorGroupCode", "02", "cwbType", "WEN", "isAdjust", true,
+                "majors", List.of(Map.of("majorName", "自动化"), Map.of("majorName", "机械设计"))),
+            Map.of("universityName", "中山大学", "majorGroupCode", "01", "cwbType", "BAO", "isAdjust", true,
+                "majors", List.of(Map.of("majorName", "临床医学"), Map.of("majorName", "口腔医学")))
+        );
+        Map<String, Object> ctx = new LinkedHashMap<>();
+        ctx.put("student", mockStudent);
+        ctx.put("aspirationList", Map.of("aspirations", groups));
+        // 干扰源：majorHistory 专业展开扁平列表（若误读此源，深圳大学两组会被合并为 1 组）
+        ctx.put("majorHistory", Map.of("majors", List.of(
+            Map.of("collegeName", "深圳大学", "majorName", "计算机类"),
+            Map.of("collegeName", "深圳大学", "majorName", "软件工程"),
+            Map.of("collegeName", "深圳大学", "majorName", "自动化"),
+            Map.of("collegeName", "中山大学", "majorName", "临床医学"))));
+        ctx.put("province", "广东");
+        ctx.put("batch", "本科批");
+        ctx.put("subjectType", "物理类");
+
+        // a1 mock：记录注入的 prompt 文本，并返回正常输出
+        ReActAgent rationalityAgent = mock(ReActAgent.class);
+        Msg outMsg = mock(Msg.class);
+        try {
+            when(outMsg.getTextContent()).thenReturn(objectMapper.writeValueAsString(buildRationalityOutput()));
+        } catch (Exception e) {
+            when(outMsg.getTextContent()).thenReturn("{}");
+        }
+        List<String> prompts = new ArrayList<>();
+        doAnswer(inv -> {
+            for (Msg m : inv.<List<Msg>>getArgument(0)) {
+                prompts.add(m.getTextContent());
+            }
+            return Mono.just(outMsg);
+        }).when(rationalityAgent).call(Mockito.<List<Msg>>any(), any(RuntimeContext.class));
+        doReturn(rationalityAgent).when(agentBuilder).buildZyRationality(any(), any());
+
+        var result = orchestrator.analyze("task-asp-list", 1L, 100L, 1, ctx, "广东", "本科批").block();
+        assertNotNull(result, "aspirationList 有数据时不应报 ASPIRATION_EMPTY");
+
+        // 校验注入 a1 的 prompt：志愿组/专业计数来自 aspirationList 而非 majorHistory
+        String prompt = String.join("\n", prompts);
+        assertFalse(prompt.isBlank(), "a1 prompt 应被捕获");
+        assertTrue(prompt.contains("共 3 个志愿"), "应按 aspirationList 志愿组计数(3 组)，实际: " + prompt.substring(0, Math.min(200, prompt.length())));
+        assertTrue(prompt.contains("内含 6 个专业"), "专业总数应为 6，实际 prompt 未含该计数");
+        assertTrue(prompt.contains("深圳大学"), "prompt 应含志愿组院校");
+    }
+
+    // ============ AI 兜底薪酬失真拦截（专科分层区间） ============
+
+    /**
+     * 专科批次下，AI 兜底估算的应届起薪 10.7 万（学前教育）超出专科上限 8 万 → 拒绝注入（模板显示暂无）；
+     * 合理值（软件技术 6.5 万）正常注入。数据服务原值不经该校验（注入侧仅覆盖缺失字段）。
+     */
+    @Test
+    void employmentFallback_ImplausibleZhuankeSalary_Rejected() {
+        Map<String, Object> ctx = buildDataContext();
+        ctx.put("batch", "专科批");
+        Map<String, Object> major1 = new LinkedHashMap<>();
+        major1.put("majorName", "学前教育");
+        Map<String, Object> major2 = new LinkedHashMap<>();
+        major2.put("majorName", "软件技术");
+        Map<String, Object> recommendMajors = new LinkedHashMap<>();
+        recommendMajors.put("majors", List.of(major1, major2));
+        ctx.put("recommendMajors", recommendMajors);
+
+        ZyEmploymentOutput emp = new ZyEmploymentOutput(
+            "专科专业就业分析",
+            new ZyEmploymentOutput.EmploymentTrend("整体稳定"),
+            List.of(), List.of(),
+            List.of(
+                // 失真值：应届 10.7 万 / 3年 15 万 / 5年 22 万，均超专科上限
+                new ZyEmploymentOutput.EmploymentFallback("学前教育", "90%", "+2%", 107000.0, 150000.0, 220000.0),
+                // 合理值：应届 6.5 万 / 3年 9.5 万 / 5年 13 万
+                new ZyEmploymentOutput.EmploymentFallback("软件技术", "92%", "+3%", 65000.0, 95000.0, 130000.0)));
+
+        doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
+        doReturn(mockAgentWithOutput(emp)).when(agentBuilder).buildZyEmployment();
+        doReturn(mockAgentWithOutput(buildRecommendOutput())).when(agentBuilder).buildZyRecommend(any());
+
+        var result = orchestrator.analyze("task-salary", 1L, 100L, 3, ctx, "湖北", "专科批").block();
+        assertNotNull(result);
+
+        // 失真值拦截：学前教育三个薪资字段均不得注入
+        assertTrue(major1.get("avgSalary") == null || ((Number) major1.get("avgSalary")).doubleValue() == 0,
+                "失真起薪(10.7万)应被拦截, 实际: " + major1.get("avgSalary"));
+        assertTrue(major1.get("avgThreeSalary") == null, "失真三年薪资应被拦截");
+        assertTrue(major1.get("avgFiveSalary") == null, "失真五年薪资应被拦截");
+        // 就业率/增长率非薪资字段，仍正常注入
+        assertEquals("90%", major1.get("employmentRate"));
+        // 就业率/增长率 AI 兜底注入 → 该专业置 employmentAiGenerated（模板区块7 渲染"（AI估算）"角标，V118）
+        assertEquals(Boolean.TRUE, major1.get("employmentAiGenerated"));
+        assertEquals(Boolean.TRUE, major2.get("employmentAiGenerated"));
+
+        // 合理值正常注入
+        assertEquals(65000.0, ((Number) major2.get("avgSalary")).doubleValue());
+        assertEquals(95000.0, ((Number) major2.get("avgThreeSalary")).doubleValue());
+        assertEquals(130000.0, ((Number) major2.get("avgFiveSalary")).doubleValue());
+        // 薪酬含 AI 估算值 → salaryAiGenerated 置位（模板 V117 薪酬来源声明条件化依赖此标记）
+        assertEquals(Boolean.TRUE, recommendMajors.get("salaryAiGenerated"));
+    }
+
     // ============ 空志愿表快速失败 ============
 
     @Test
