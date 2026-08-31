@@ -3,6 +3,16 @@ spring:
     name: app-service
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:monolith}
+  # 能量豆账本：与老后端（yudao）共用同一 MySQL 库（member_user_extends / member_user_ability_points_records）
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:diandian}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
   redis:
     host: ${REDIS_HOST:localhost}
     port: ${REDIS_PORT:6379}

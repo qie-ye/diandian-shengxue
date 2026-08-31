@@ -413,15 +413,15 @@ public class ReportGenerationService {
     }
 
     /**
-     * 能量豆预扣 + 任务状态初始化 + 异步派发生成任务
+     * 能量豆预扣（强约束）+ 任务状态初始化 + 异步派发生成任务
+     *
+     * 预扣失败（余额不足/能量豆服务异常）时直接抛出异常拒绝生成，任务状态与PENDING日志均不落库；
+     * 同时清理幂等键，保证用户补足能量豆后可立即重试。
      */
     private void deductAndDispatch(ReportUserController.GenerateRequest request, String taskId, int energyCost,
                                    GenerationTimeConfigService.ResolvedResult resolved,
                                    GenerationTimeConfigService.ReviewConfig reviewConfig) {
-        if (!tryDeductEnergy(request.getUserId(), energyCost, taskId) && energyCost > 0) {
-            log.warn("[ReportGenerationService] 能量豆预扣失败(已降级跳过): userId={}, taskId={}",
-                    request.getUserId(), taskId);
-        }
+        tryDeductEnergyOrThrow(request, energyCost, taskId);
 
         ReportUserController.TaskStatus status = new ReportUserController.TaskStatus();
         status.setTaskId(taskId);
@@ -2681,21 +2681,45 @@ public class ReportGenerationService {
     }
 
     /**
-     * 预扣能量豆（失败时降级跳过，不阻断生成流程）
+     * 预扣能量豆（强约束）
+     *
+     * - 余额不足 → 抛 INSUFFICIENT_ENERGY(10904)，拒绝生成
+     * - 能量豆服务不可用/超时/熔断 → 抛 SERVICE_UNAVAILABLE，拒绝生成（不允许无扣点放行）
+     * - 扣点失败时清理幂等键，避免 5 秒内重试命中幽灵 taskId
      */
-    private boolean tryDeductEnergy(Long userId, int amount, String taskId) {
-        if (energyBeanClient == null || amount <= 0) return true;
-        try {
-            Boolean ok = energyBeanClient.deduct(userId, amount, taskId).block(Duration.ofSeconds(3));
-            if (Boolean.TRUE.equals(ok)) {
-                log.info("[ReportGenerationService] 能量豆预扣成功: userId={}, amount={}", userId, amount);
-                return true;
-            }
-            log.warn("[ReportGenerationService] 能量豆预扣失败: userId={}, amount={}", userId, amount);
-        } catch (Exception e) {
-            log.warn("[ReportGenerationService] 能量豆预扣异常(降级跳过): {}", e.getMessage());
+    private void tryDeductEnergyOrThrow(ReportUserController.GenerateRequest request, int energyCost, String taskId) {
+        if (energyCost <= 0) return;
+        if (energyBeanClient == null) {
+            throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE.getCode(), "能量豆服务未配置，无法生成报告");
         }
-        return false;
+        try {
+            Boolean ok = energyBeanClient.deduct(request.getUserId(), energyCost, taskId).block(Duration.ofSeconds(3));
+            if (Boolean.TRUE.equals(ok)) {
+                log.info("[ReportGenerationService] 能量豆预扣成功: userId={}, amount={}, taskId={}",
+                        request.getUserId(), energyCost, taskId);
+                return;
+            }
+            log.warn("[ReportGenerationService] 能量豆预扣失败(余额不足): userId={}, amount={}, taskId={}",
+                    request.getUserId(), energyCost, taskId);
+            cleanupIdempotencyKey(request);
+            throw new ApiException(ErrorCode.INSUFFICIENT_ENERGY.getCode(), "能量豆不足，无法生成报告");
+        } catch (ApiException ae) {
+            throw ae;
+        } catch (Exception e) {
+            log.error("[ReportGenerationService] 能量豆预扣异常(拒绝生成): userId={}, taskId={}, error={}",
+                    request.getUserId(), taskId, e.getMessage());
+            cleanupIdempotencyKey(request);
+            throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE.getCode(), "能量豆扣点失败，请稍后重试");
+        }
+    }
+
+    /** 扣点失败后删除幂等键，允许用户立即重试（正常提交流程中该键为 5s TTL） */
+    private void cleanupIdempotencyKey(ReportUserController.GenerateRequest request) {
+        try {
+            redisTemplate.delete(buildIdempotencyKey(request));
+        } catch (Exception ex) {
+            log.warn("[ReportGenerationService] 幂等键清理失败(非致命): {}", ex.getMessage());
+        }
     }
 
     /**

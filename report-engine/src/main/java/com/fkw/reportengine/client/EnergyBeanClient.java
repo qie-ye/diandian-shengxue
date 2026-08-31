@@ -68,6 +68,10 @@ public class EnergyBeanClient {
             });
     }
 
+    /**
+     * 扣点（强约束）：错误/超时/熔断一律向调用方抛出，由上层决定拒绝生成；
+     * 仅当 app-service 正常返回 data=false（余额不足/用户不存在）时返回 false。
+     */
     public Mono<Boolean> deduct(Long userId, Integer amount, String orderId) {
         return webClient.post()
             .uri("/api/energy/deduct")
@@ -79,16 +83,7 @@ public class EnergyBeanClient {
             .bodyToMono(new ParameterizedTypeReference<ApiResponse<Boolean>>() {})
             .map(ApiResponse::getData)
             .timeout(Duration.ofMillis(timeout))
-            .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
-            .onErrorResume(e -> {
-                if (e instanceof CallNotPermittedException) {
-                    log.warn("[EnergyBeanClient] 熔断器打开, 扣点降级放行: userId={}", userId);
-                    return Mono.just(true);
-                }
-                log.error("[EnergyBeanClient] 扣点失败: userId={}, amount={}, orderId={}, error={}",
-                    userId, amount, orderId, e.getMessage());
-                return Mono.just(false);
-            });
+            .transformDeferred(CircuitBreakerOperator.of(circuitBreaker));
     }
 
     public Mono<Boolean> refund(Long userId, Integer amount, String orderId) {
