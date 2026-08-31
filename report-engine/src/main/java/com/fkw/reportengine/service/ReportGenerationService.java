@@ -579,6 +579,11 @@ public class ReportGenerationService {
 
     /** 孤儿 PENDING/GENERATING 标记为 FAILED（引擎重启中断），避免前端永久"生成中" */
     private void markOrphanFailed(String taskId) {
+        markOrphanFailed(taskId, "任务中断（引擎重启），请重新生成");
+    }
+
+    /** 孤儿 PENDING/GENERATING 标记为 FAILED（可自定义失败原因） */
+    private void markOrphanFailed(String taskId, String reason) {
         if (jdbcTemplate == null) {
             return;
         }
@@ -586,12 +591,44 @@ public class ReportGenerationService {
             int rows = jdbcTemplate.update(
                     "UPDATE t_report_generation_log SET status=?, error_msg=?, completed_at=NOW(), updated_at=NOW() "
                             + "WHERE task_id=? AND status IN ('PENDING','GENERATING')",
-                    "FAILED", "任务中断（引擎重启），请重新生成", taskId);
+                    "FAILED", reason, taskId);
             if (rows > 0) {
                 log.info("[ReportGenerationService] 孤儿任务标记 FAILED: taskId={}", taskId);
             }
         } catch (Exception e) {
             log.warn("[ReportGenerationService] 孤儿任务标记失败(非致命): taskId={}, error={}", taskId, e.getMessage());
+        }
+    }
+
+    /**
+     * 超时清扫入口：将卡死的 PENDING/GENERATING 任务置为 FAILED（DB + Redis 双写）。
+     *
+     * <p>场景：引擎发布/重启中断了在途生成任务，但 Redis 里陈旧的"生成中"态仍存活（TTL 7 天），
+     * queryStatus 会一直返回旧态，永远走不到 {@link #recoverFromDb} 的孤儿清理，前端进度条永久卡死。
+     * 这里 DB 置 FAILED 的同时把 Redis 任务态也覆写为 FAILED，保证用户下次轮询立即返回失败。
+     *
+     * @param taskId 任务ID
+     * @param reason 失败原因（为空时使用默认文案）
+     */
+    public void failStuckTask(String taskId, String reason) {
+        String safeReason = (reason == null || reason.isBlank()) ? "生成超时（任务中断），请重新生成" : reason;
+        markOrphanFailed(taskId, safeReason);
+        try {
+            ReportUserController.TaskStatus st = getTaskStatus(taskId);
+            if (st != null && !("SUCCESS".equals(st.getStatus()) || "SUCCESS_HTML_ONLY".equals(st.getStatus()))) {
+                st.setStatus("FAILED");
+                st.setErrorMsg(safeReason);
+                st.setProgressPercent(100);
+                st.setVisibleStatus("no");
+                saveTaskStatus(taskId, st);
+                log.warn("[ReportGenerationService] 卡死任务 Redis 态已置 FAILED: taskId={}, reason={}", taskId, safeReason);
+            } else if (st != null) {
+                // DB 判定为孤儿但 Redis 已是成功态（极端不一致）：以清扫结果为准，清除缓存态
+                redisTemplate.delete(TASK_KEY_PREFIX + taskId);
+                log.warn("[ReportGenerationService] 卡死任务缓存态与DB不一致，已清除 Redis 态: taskId={}", taskId);
+            }
+        } catch (Exception e) {
+            log.warn("[ReportGenerationService] 卡死任务 Redis 态处理失败(非致命): taskId={}, error={}", taskId, e.getMessage());
         }
     }
 
