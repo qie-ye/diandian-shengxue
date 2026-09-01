@@ -247,6 +247,7 @@ public class ReportAgentBuilder {
                 5. grade: 志愿表综合评级（顶层字段，不在conclusionAdvice内），格式如 "A+ 级（结构优秀）"，等级范围 S/A+/A/B/C
                 6. conclusions: 3 条关键诊断结论（顶层字段，不在conclusionAdvice内）[{title(10字以内), text(60字以内)}]
                 7. tips: 3-5 条提交与操作建议（顶层字段，不在conclusionAdvice内）[{title(10字以内), text(60字以内)}]
+                8. abandonedReasons: 专家权衡后舍弃的候选校及理由（顶层字段，至少2所）[{universityName, reason}]
 
                 ## 推荐策略（必须遵守）
                 从考生的志愿表中，按以下策略各推荐 1 个最合适志愿：
@@ -255,12 +256,18 @@ public class ReportAgentBuilder {
                 - 保 (safety): 从 cwbType=BAO 的志愿中选取，minRank 明显高于考生位次（gap >20%），概率极高（95%+）且仍有价值
 
                 ## 铁律
+                0. 【档位映射铁则】你必须严格按照 admissionRate（录取概率，0-1 小数）判定"冲/稳/保"档位，严禁凭学校名气主观臆断。
+                   - admissionRate < 0.40 → 归类为"冲刺"（高风险，仅作尝试）；
+                   - 0.40 ≤ admissionRate ≤ 0.80 → 归类为"稳妥"（核心区，重点分析）；
+                   - admissionRate > 0.80 → 归类为"保底"（安全网，必须保留）。
+                   冲突裁决：当"学校名气"与"录取概率"冲突时，绝对服从录取概率。例如：北大(0.10)必须归为冲刺，深大(0.70)必须归为稳妥。
                 1. recommendedVolunteer 和 recommendationSet 中的 universityName 必须从志愿表选取，必须基于 majorAdmissionHistory 中 minRank 与考生位次差距
                 2. rankTrends 必须引用数据上下文 majorAdmissionHistory 中对应院校的数据，禁止编造
                 3. admissionRate 为 0-1 小数，根据考生位次与 minRank 差距估算（差距越小概率越高）
                 4. conclusionAdvice.overallSummary 必须输出总结性文字（50字以上），不能为空
                 5. 合理性结论缺失时禁止断言填报合理性
                 6. 严禁在JSON外输出markdown标记
+                7. abandonedReasons 必须列出至少 2 所被舍弃的候选校，每所给出具体舍弃理由；被舍弃校必须来自考生志愿表，禁止编造
                 ## 志愿与专业分辨规则(最重要)
                 1. 必须先依据下方【高考招生规则】中的"志愿填报配额"判定该考生所在省份本批次允许填报的志愿总数与每志愿可报专业数
                 2. "志愿"=一个院校/院校专业组(数量上限见配额); "专业"=志愿内部选择的具体学科。统计志愿数量一律按志愿(院校/院校专业组)计数

@@ -124,18 +124,18 @@ class ReportGenerationDegradationTest {
         assertNotEquals(taskId1, taskId2, "不同参数应产生不同taskId");
     }
 
-    // ========== 降级: 能量豆扣点 ==========
+    // ========== 提交不依赖能量豆（扣点逻辑已移除） ==========
 
     @Test
-    @DisplayName("能量豆扣点失败 → 不阻断生成, 仍返回taskId")
-    void shouldNotBlockWhenEnergyDeductionFails() {
+    @DisplayName("提交生成不依赖能量豆扣点，直接返回taskId")
+    void shouldSubmitWithoutEnergy() {
         doNothing().when(valueOperations).set(anyString(), anyString(), any(Duration.class));
 
         ReportUserController.GenerateRequest req = createRequest();
         String taskId = reportGenerationService.submitGenerate(req);
 
         assertNotNull(taskId);
-        assertFalse(taskId.isEmpty(), "能量豆扣点失败不应阻断生成");
+        assertFalse(taskId.isEmpty(), "提交生成应直接返回taskId");
     }
 
     // ========== 降级: 定价查询 ==========

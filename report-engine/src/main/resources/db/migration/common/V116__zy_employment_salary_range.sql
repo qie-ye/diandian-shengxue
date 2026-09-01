@@ -48,7 +48,7 @@ WHERE agent_code = 'zy_employment'
 -- 4) 改动日志 PUBLISH 1.0 → 1.1（幂等）
 INSERT INTO t_agent_prompt_change_log
   (agent_code, operation, from_version, to_version, created_version, reason, old_value, new_value, operator_id, operator_name, changed_at)
-SELECT agent_code, 'PUBLISH', '1.0', '1.1', '1.1', 'ZY_EMPLOYMENT_SALARY_RANGE', NULL, NULL, 'SYSTEM', 'SYSTEM', NOW()
+SELECT agent_code, 'PUBLISH', '1.0', '1.1', '1.1', 'ZY_EMPLOYMENT_SALARY_RANGE', NULL, NULL, NULL, 'SYSTEM', NOW()
 FROM t_agent_prompt
 WHERE agent_code = 'zy_employment'
   AND NOT EXISTS (SELECT 1 FROM t_agent_prompt_change_log c

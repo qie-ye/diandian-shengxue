@@ -9,7 +9,6 @@ import com.fkw.reportengine.appscope.agent.ReportContext;
 import com.fkw.reportengine.appscope.bridge.AgentScopeBridge;
 import com.fkw.reportengine.appscope.orchestrator.GenericAgentOrchestrator;
 import com.fkw.reportengine.audit.ReportAuditService;
-import com.fkw.reportengine.client.EnergyBeanClient;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import com.fkw.reportengine.config.CeremonyPacer;
@@ -117,10 +116,6 @@ public class ReportGenerationService {
     @Autowired(required = false)
     private GenericAgentOrchestrator genericOrchestrator;
 
-    /** 能量豆客户端（可选） */
-    @Autowired(required = false)
-    private EnergyBeanClient energyBeanClient;
-
     /** Redisson分布式锁客户端（可选） */
     @Autowired(required = false)
     private RedissonClient redissonClient;
@@ -164,7 +159,7 @@ public class ReportGenerationService {
      * 流程:
      * 1. 快速幂等校验 (Redis SET NX, 5s)
      * 2. 分布式锁内创建taskId + 记录幂等键 (锁仅保护临界区)
-     * 3. 锁外: 能量豆预扣 + 异步派发
+     * 3. 锁外: 异步派发
      *
      * 幂等性: 同templateCode+studentId+level 5秒内返回同一个taskId
      */
@@ -191,12 +186,10 @@ public class ReportGenerationService {
 
         String taskId = createTaskWithLock(request, idempotencyKey);
 
-        // 仪式感开启时顺延幂等TTL，覆盖等待期重复提交返回同一taskId（防重复扣能量豆）
+        // 仪式感开启时顺延幂等TTL，覆盖等待期重复提交返回同一taskId（防重复创建任务）
         maybeExtendIdempotencyTtl(idempotencyKey, resolved);
 
-        int energyCost = resolveEnergyCost(request.getLevel());
-
-        deductAndDispatch(request, taskId, energyCost, resolved, reviewConfig);
+        dispatchTask(request, taskId, resolved, reviewConfig);
         return taskId;
     }
 
@@ -294,7 +287,7 @@ public class ReportGenerationService {
      * v1.3.1 核心链路改动：追加快照摘要（student/sxpg/scores/xkpt/interest/dysx/profile/xqzd
      * + subjectType/subjectCombination/batch/province/schoolName/gkInfoId 稳定 JSON 的 SHA-256 前 12 位）。
      * 用户修改成绩/测评/选科/定位/批次等任何影响报告数据的维度后重提 → hash 变化 → 命中不同幂等 key → 生成新报告；
-     * 相同数据重提 → hash 相同 → 命中同一 key → 返回同一 taskId（不重复扣能量豆）。
+     * 相同数据重提 → hash 相同 → 命中同一 key → 返回同一 taskId（不重复创建任务）。
      * <p>
      * v1.3.2 修复：原 hash 遗漏 sxpg（升学评估定位快照）与选科等基础参数——用户改定位/选科后
      * hash 不变 → 幂等命中旧 taskId → 新请求被吞（表现为列表遗漏 + 返回旧报告内容）。
@@ -380,7 +373,7 @@ public class ReportGenerationService {
 
     /**
      * 分布式锁保护临界区: idempotency二次检查 → taskId生成 → 幂等键写入
-     * 锁仅保护这里的竞态窗口，不涵盖能量豆扣费和异步派发。
+     * 锁仅保护这里的竞态窗口，不涵盖异步派发。
      */
     private String createTaskWithLock(ReportUserController.GenerateRequest request, String idempotencyKey) {
         String lockKey = "report:lock:" + idempotencyKey;
@@ -413,16 +406,11 @@ public class ReportGenerationService {
     }
 
     /**
-     * 能量豆预扣（强约束）+ 任务状态初始化 + 异步派发生成任务
-     *
-     * 预扣失败（余额不足/能量豆服务异常）时直接抛出异常拒绝生成，任务状态与PENDING日志均不落库；
-     * 同时清理幂等键，保证用户补足能量豆后可立即重试。
+     * 任务状态初始化 + 异步派发生成任务
      */
-    private void deductAndDispatch(ReportUserController.GenerateRequest request, String taskId, int energyCost,
-                                   GenerationTimeConfigService.ResolvedResult resolved,
-                                   GenerationTimeConfigService.ReviewConfig reviewConfig) {
-        tryDeductEnergyOrThrow(request, energyCost, taskId);
-
+    private void dispatchTask(ReportUserController.GenerateRequest request, String taskId,
+                              GenerationTimeConfigService.ResolvedResult resolved,
+                              GenerationTimeConfigService.ReviewConfig reviewConfig) {
         ReportUserController.TaskStatus status = new ReportUserController.TaskStatus();
         status.setTaskId(taskId);
         status.setStatus("PENDING");
@@ -455,7 +443,7 @@ public class ReportGenerationService {
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(
                         v -> {},
-                        e -> onGenerateFailed(taskId, request, energyCost, e)
+                        e -> onGenerateFailed(taskId, request, e)
                 );
     }
 
@@ -481,12 +469,11 @@ public class ReportGenerationService {
     }
 
     /**
-     * 生成失败回调：退款 + 更新状态 + 通知用户
+     * 生成失败回调：更新状态 + 通知用户
      */
     private void onGenerateFailed(String taskId, ReportUserController.GenerateRequest request,
-                                  int energyCost, Throwable e) {
+                                  Throwable e) {
         log.error("[ReportGenerationService] 生成失败: taskId={}, error={}", taskId, e.getMessage(), e);
-        tryRefundEnergy(request.getUserId(), energyCost, taskId);
         // 日志记录置为 FAILED，避免 PENDING 永远卡在"生成中"
         try {
             jdbcTemplate.update("UPDATE t_report_generation_log SET status='FAILED', updated_at=NOW() WHERE task_id=?", taskId);
@@ -1783,7 +1770,7 @@ public class ReportGenerationService {
         // shortcut: audit 异步; 增强阶段快照 if 需细化各阶段耗时
         if (auditService != null) {
             auditService.logSuccessEvent(ctx.userId, ctx.template.getId(),
-                    ctx.template.getTemplateCode(), String.valueOf(0), 0);
+                    ctx.template.getTemplateCode(), String.valueOf(0));
         }
         notifyUser(taskId, ctx.userId, ctx.pdfUrl != null,
             ctx.pdfUrl != null ? "报告生成成功" : "报告生成成功(HTML查看)");
@@ -1865,7 +1852,7 @@ public class ReportGenerationService {
         final String taskId;
         /** 学生ID */
         final Long studentId;
-        /** 账号用户ID（用于通知/能量豆归属） */
+        /** 账号用户ID（用于通知） */
         final Long userId;
         /** 模板 */
         ReportTemplate template;
@@ -2663,77 +2650,6 @@ public class ReportGenerationService {
         } catch (Exception e) {
             log.warn("[ReportGenerationService] basic JSON validation failed (degraded): {}", e.getMessage());
             return aiContent; // shortcut: basic pass-through; AgentScope Middleware handles real validation
-        }
-    }
-
-    // ========== 能量豆 ==========
-
-    /**
-     * 根据报告等级解析能量豆消耗
-     */
-    private static int resolveEnergyCost(Integer level) {
-        return switch (level != null ? level : 1) {
-            case 2 -> 50;
-            case 3 -> 100;
-            case 4 -> 200;
-            default -> 30;
-        };
-    }
-
-    /**
-     * 预扣能量豆（强约束）
-     *
-     * - 余额不足 → 抛 INSUFFICIENT_ENERGY(10904)，拒绝生成
-     * - 能量豆服务不可用/超时/熔断 → 抛 SERVICE_UNAVAILABLE，拒绝生成（不允许无扣点放行）
-     * - 扣点失败时清理幂等键，避免 5 秒内重试命中幽灵 taskId
-     */
-    private void tryDeductEnergyOrThrow(ReportUserController.GenerateRequest request, int energyCost, String taskId) {
-        if (energyCost <= 0) return;
-        if (energyBeanClient == null) {
-            throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE.getCode(), "能量豆服务未配置，无法生成报告");
-        }
-        try {
-            Boolean ok = energyBeanClient.deduct(request.getUserId(), energyCost, taskId).block(Duration.ofSeconds(3));
-            if (Boolean.TRUE.equals(ok)) {
-                log.info("[ReportGenerationService] 能量豆预扣成功: userId={}, amount={}, taskId={}",
-                        request.getUserId(), energyCost, taskId);
-                return;
-            }
-            log.warn("[ReportGenerationService] 能量豆预扣失败(余额不足): userId={}, amount={}, taskId={}",
-                    request.getUserId(), energyCost, taskId);
-            cleanupIdempotencyKey(request);
-            throw new ApiException(ErrorCode.INSUFFICIENT_ENERGY.getCode(), "能量豆不足，无法生成报告");
-        } catch (ApiException ae) {
-            throw ae;
-        } catch (Exception e) {
-            log.error("[ReportGenerationService] 能量豆预扣异常(拒绝生成): userId={}, taskId={}, error={}",
-                    request.getUserId(), taskId, e.getMessage());
-            cleanupIdempotencyKey(request);
-            throw new ApiException(ErrorCode.SERVICE_UNAVAILABLE.getCode(), "能量豆扣点失败，请稍后重试");
-        }
-    }
-
-    /** 扣点失败后删除幂等键，允许用户立即重试（正常提交流程中该键为 5s TTL） */
-    private void cleanupIdempotencyKey(ReportUserController.GenerateRequest request) {
-        try {
-            redisTemplate.delete(buildIdempotencyKey(request));
-        } catch (Exception ex) {
-            log.warn("[ReportGenerationService] 幂等键清理失败(非致命): {}", ex.getMessage());
-        }
-    }
-
-    /**
-     * 退还能量豆（异步，失败不阻断主流程）
-     */
-    private void tryRefundEnergy(Long userId, int amount, String taskId) {
-        if (energyBeanClient == null || amount <= 0) return;
-        try {
-            energyBeanClient.refund(userId, amount, taskId).subscribe(
-                ok -> log.info("[ReportGenerationService] 能量豆退点成功: userId={}, amount={}", userId, amount),
-                e -> log.warn("[ReportGenerationService] 能量豆退点失败: {}", e.getMessage())
-            );
-        } catch (Exception e) {
-            log.warn("[ReportGenerationService] 能量豆退点异常: {}", e.getMessage());
         }
     }
 }

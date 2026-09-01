@@ -190,19 +190,16 @@ class CircuitBreakerIntegrationTest {
     }
 
     @Test
-    @DisplayName("Resilience4jConfig: Registry + 2个CB + getter")
+    @DisplayName("Resilience4jConfig: Registry + dataAsset CB + getter")
     void shouldCreateRegistryAndGetCircuitBreakers() {
         CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(Map.of(
-                "dataAssetClient", fastConfig,
-                "energyBeanClient", fastConfig
+                "dataAssetClient", fastConfig
         ));
 
         registry.circuitBreaker("dataAssetClient");
-        registry.circuitBreaker("energyBeanClient");
 
-        assertEquals(2, registry.getAllCircuitBreakers().size(),
-                "应有2个CB实例");
+        assertEquals(1, registry.getAllCircuitBreakers().size(),
+                "应有1个CB实例");
         assertNotNull(registry.circuitBreaker("dataAssetClient"));
-        assertNotNull(registry.circuitBreaker("energyBeanClient"));
     }
 }

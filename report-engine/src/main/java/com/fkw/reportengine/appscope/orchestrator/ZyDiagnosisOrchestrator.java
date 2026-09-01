@@ -258,33 +258,46 @@ public class ZyDiagnosisOrchestrator {
             if (!needRecommend) { meta.put("recommend", "SKIPPED"); return; }
             try {
                 ReActAgent agent = agentBuilder.buildZyRecommend(dataContext);
-                String prompt = buildRecommendPrompt(dataContext, aspList, ai, meta);
-                Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "r3");
-                ZyRecommendOutput out = parseOutput(result, ZyRecommendOutput.class);
+                ZyRecommendOutput out = null;
+                List<String> lastErrors = new ArrayList<>();
+                // V0 第三刀：校验不过 → 报错重试（最多2次），不再静默剔除任何院校
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    String prompt = buildRecommendPrompt(dataContext, aspList, ai, meta);
+                    Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "r3");
+                    out = parseOutput(result, ZyRecommendOutput.class);
+                    lastErrors = validateRecommend(out, aspList);
+                    if (lastErrors.isEmpty()) {
+                        break;
+                    }
+                    log.warn("[ZyDiagnosis] 3推荐校验未通过，第{}次重试: {}", attempt, String.join("; ", lastErrors));
+                    out = null;
+                }
+                if (out == null || !lastErrors.isEmpty()) {
+                    throw new IllegalStateException("推荐校验未通过: " + String.join("; ", lastErrors));
+                }
 
-                // admissionTrendList: 独立产出，无校验依赖
+                // admissionTrendList: 独立产出
                 ai.put("admissionTrendList", out.admissionTrendList() != null
                         ? out.admissionTrendList() : java.util.Collections.emptyList());
 
-                // recommendedVolunteer: 不在志愿表则仅丢弃该推荐，不连坐整体作废
+                // recommendedVolunteer: 已过校验（必在志愿表），直接落
                 ZyRecommendOutput.RecommendedVolunteer rv = out.recommendedVolunteer();
-                boolean rvValid = isValidRec(rv, aspList);
-                ai.put("recommendedVolunteer", rvValid
+                ai.put("recommendedVolunteer", rv != null
                         ? toVolunteerMap(rv) : java.util.Collections.emptyMap());
-                if (rv != null && !rvValid) {
-                    log.warn("[ZyDiagnosis] 推荐院校不在志愿表，已丢弃: {}", rv.universityName());
-                }
 
-                // recommendationSet: rush/steady/safety 逐个校验，非法条目剔除、合法保留
+                // recommendationSet: 已过档位/志愿表校验，合法保留
                 Map<String, Object> recSet = new LinkedHashMap<>();
                 if (out.recommendationSet() != null) {
-                    if (isValidRec(out.recommendationSet().rush(), aspList)) recSet.put("rush", toVolunteerMap(out.recommendationSet().rush()));
-                    if (isValidRec(out.recommendationSet().steady(), aspList)) recSet.put("steady", toVolunteerMap(out.recommendationSet().steady()));
-                    if (isValidRec(out.recommendationSet().safety(), aspList)) recSet.put("safety", toVolunteerMap(out.recommendationSet().safety()));
+                    if (out.recommendationSet().rush() != null) recSet.put("rush", toVolunteerMap(out.recommendationSet().rush()));
+                    if (out.recommendationSet().steady() != null) recSet.put("steady", toVolunteerMap(out.recommendationSet().steady()));
+                    if (out.recommendationSet().safety() != null) recSet.put("safety", toVolunteerMap(out.recommendationSet().safety()));
                 }
                 if (!recSet.isEmpty()) {
                     ai.put("recommendationSet", recSet);
                 }
+
+                // V0 第三刀：专家取舍理由渲染到报告（E1 模板 10.5 节读取 ai.abandonedReasons）
+                ai.put("abandonedReasons", toAbandonedList(out.abandonedReasons()));
 
                 // conclusionAdvice: 有实质总结才写入（防空卡片伪装 OK）
                 boolean hasConclusion = false;
@@ -301,7 +314,7 @@ public class ZyDiagnosisOrchestrator {
                 }
 
                 // 统一判定：有任意实质产出才 OK，否则 FALLBACK（走 fallback-card，不渲染空卡片）
-                boolean hasAny = hasConclusion || !recSet.isEmpty() || rvValid
+                boolean hasAny = hasConclusion || !recSet.isEmpty() || rv != null
                         || (out.admissionTrendList() != null && !out.admissionTrendList().isEmpty());
                 if (!hasAny) {
                     throw new IllegalStateException("推荐总结无实质产出(空/字段全空)");
@@ -315,6 +328,7 @@ public class ZyDiagnosisOrchestrator {
                 ai.remove("admissionTrendList");
                 ai.remove("recommendedVolunteer");
                 ai.remove("recommendationSet");
+                ai.remove("abandonedReasons");
                 ai.remove("conclusionAdvice");
             }
         }).doOnSuccess(v -> reportProgress(progress, 80))
@@ -576,13 +590,119 @@ public class ZyDiagnosisOrchestrator {
 
     /**
      * 推荐志愿是否在考生志愿表中（universityName 匹配 universityName 或 collegeName）。
-     * 校验失败只剔除该条目，不再整体作废 Agent3 结果。
+     * <p>V0 第三刀：不再"静默丢弃"——不合规由 {@link #validateRecommend} 汇总为错误并触发重试。
      */
     private boolean isValidRec(ZyRecommendOutput.RecommendedVolunteer rv, List<Map<String, Object>> aspList) {
         if (rv == null || rv.universityName() == null) return false;
-        String name = rv.universityName();
+        return isValidRec(rv.universityName(), aspList);
+    }
+
+    /** 校名是否在志愿表（防编造校验用） */
+    private boolean isValidRec(String universityName, List<Map<String, Object>> aspList) {
+        if (universityName == null) return false;
         return aspList.stream()
-            .anyMatch(a -> name.equals(a.get("universityName")) || name.equals(a.get("collegeName")));
+            .anyMatch(a -> universityName.equals(a.get("universityName")) || universityName.equals(a.get("collegeName")));
+    }
+
+    /** V0 第一刀档位映射阈值（与提示词铁律0 对齐；若与数据服务 60/90 口径冲突，可在此单点放宽） */
+    private static final double TIER_RUSH_MAX = 0.40;      // admissionRate < 0.40 → 冲刺
+    private static final double TIER_STEADY_MIN = 0.40;    // 0.40 ≤ rate ≤ 0.80 → 稳妥
+    private static final double TIER_STEADY_MAX = 0.80;
+    private static final double TIER_SAFETY_MIN = 0.80;    // rate > 0.80 → 保底
+
+    /**
+     * V0 第三刀：推荐输出合规校验（破除静默剔除）。
+     * 任一错误 → 调用方报错并让模型重试，而非偷偷删掉。
+     */
+    private List<String> validateRecommend(ZyRecommendOutput out, List<Map<String, Object>> aspList) {
+        List<String> errors = new ArrayList<>();
+        if (out == null) {
+            errors.add("推荐输出为空");
+            return errors;
+        }
+        // 1) 每个推荐志愿必须来自志愿表（防编造）
+        ZyRecommendOutput.RecommendedVolunteer rv = out.recommendedVolunteer();
+        if (rv != null && !isValidRec(rv, aspList)) {
+            errors.add("推荐院校不在志愿表: " + rv.universityName());
+        }
+        if (out.recommendationSet() != null) {
+            checkTier(out.recommendationSet().rush(), "rush", errors, aspList);
+            checkTier(out.recommendationSet().steady(), "steady", errors, aspList);
+            checkTier(out.recommendationSet().safety(), "safety", errors, aspList);
+        }
+        // 2) abandoned_reasons（V0 第三刀硬约束）：志愿表 <4 所时降为至少 1 所，避免小表无法满足
+        List<ZyRecommendOutput.AbandonedReason> ars = out.abandonedReasons();
+        int required = aspList.size() >= 4 ? 2 : 1;
+        if (ars == null || ars.isEmpty()) {
+            errors.add("abandonedReasons 缺失（第三刀硬约束，至少 " + required + " 所）");
+        } else if (ars.size() < required) {
+            errors.add("abandonedReasons 不足 " + required + " 所，实际 " + ars.size());
+        } else {
+            for (int i = 0; i < ars.size(); i++) {
+                ZyRecommendOutput.AbandonedReason ar = ars.get(i);
+                if (ar == null || !isNotBlank(ar.universityName()) || !isNotBlank(ar.reason())) {
+                    errors.add("abandonedReasons[" + i + "] 缺少院校名或舍弃理由");
+                    continue;
+                }
+                if (!isValidRec(ar.universityName(), aspList)) {
+                    errors.add("abandonedReasons[" + i + "] 院校不在志愿表(禁止编造): " + ar.universityName());
+                }
+                if (isRecommended(out, ar.universityName())) {
+                    errors.add("abandonedReasons[" + i + "] 与推荐院校矛盾: " + ar.universityName());
+                }
+            }
+        }
+        return errors;
+    }
+
+    /** 档位与录取概率一致性（V0 第一刀/第三刀：阈值 = 提示词铁律0） */
+    private void checkTier(ZyRecommendOutput.RecommendedVolunteer rv, String slot,
+                           List<String> errors, List<Map<String, Object>> aspList) {
+        if (rv == null) return; // 某档位无候选可合法为空（数据服务同语义）
+        if (!isValidRec(rv, aspList)) {
+            errors.add("recommendationSet." + slot + " 院校不在志愿表: " + rv.universityName());
+            return;
+        }
+        double r = rv.admissionRate();
+        boolean ok = switch (slot) {
+            case "rush" -> r < TIER_RUSH_MAX;
+            case "steady" -> r >= TIER_STEADY_MIN && r <= TIER_STEADY_MAX;
+            case "safety" -> r > TIER_SAFETY_MIN;
+            default -> true;
+        };
+        if (!ok) {
+            errors.add("recommendationSet." + slot + " 档位与录取概率矛盾: " + rv.universityName()
+                    + " admissionRate=" + r + "（冲<" + TIER_RUSH_MAX + "/稳" + TIER_STEADY_MIN + "~" + TIER_STEADY_MAX
+                    + "/保>" + TIER_SAFETY_MIN + "，铁律0）");
+        }
+    }
+
+    /** 校名是否已出现在最终推荐（防"既推荐又放弃"自相矛盾） */
+    private boolean isRecommended(ZyRecommendOutput out, String name) {
+        if (out.recommendedVolunteer() != null && name.equals(out.recommendedVolunteer().universityName())) {
+            return true;
+        }
+        if (out.recommendationSet() != null) {
+            for (ZyRecommendOutput.RecommendedVolunteer r : java.util.List.of(
+                    out.recommendationSet().rush(), out.recommendationSet().steady(), out.recommendationSet().safety())) {
+                if (r != null && name.equals(r.universityName())) return true;
+            }
+        }
+        return false;
+    }
+
+    /** abandonedReasons → ai map（E1 模板 10.5 节渲染，XML 转义） */
+    private List<Map<String, Object>> toAbandonedList(List<ZyRecommendOutput.AbandonedReason> list) {
+        if (list == null) return java.util.Collections.emptyList();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ZyRecommendOutput.AbandonedReason ar : list) {
+            if (ar == null) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("universityName", escapeXml(ar.universityName()));
+            m.put("reason", escapeXml(ar.reason()));
+            out.add(m);
+        }
+        return out;
     }
 
     /** 专业解读 4 维度至少一项有内容（防空板块伪装 OK） */

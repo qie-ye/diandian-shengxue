@@ -376,13 +376,15 @@ class ZyDiagnosisOrchestratorTest {
     // ============ 事实校验: 推荐院校不在志愿表 ============
 
     @Test
-    void recommendedNotInList_DropsOnlyThatEntry_KeepsConclusion() {
+    void recommendedNotInList_WholeRecommendFallsBack() {
+        // V0 第三刀：推荐院校不在志愿表 → 校验不通过 → 整体 FALLBACK（不再静默丢弃单条并保留结论）
         ZyRecommendOutput badRec = new ZyRecommendOutput(
             List.of(),
             new ZyRecommendOutput.RecommendedVolunteer("999", "北京大学", "计算机", 0.8, "评论"),
             null,
             new ZyRecommendOutput.ConclusionAdvice("总结", "建议"),
-            null, List.of(), List.of()
+            null, List.of(), List.of(),
+            List.of(new ZyRecommendOutput.AbandonedReason("中山大学", "位次差距过大"))
         );
 
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
@@ -392,24 +394,27 @@ class ZyDiagnosisOrchestratorTest {
         Map<String, Object> ai = parseResult(result);
 
         assertEquals("OK", getMeta(ai, "rationality"));
-        // 推荐院校"北京大学"不在志愿表 → 仅丢弃该推荐，conclusionAdvice 保留，meta 仍 OK（局部降级，不连坐）
-        assertEquals("OK", getMeta(ai, "recommend"));
-        assertEquals(Collections.emptyMap(), ai.get("recommendedVolunteer"));
-        assertTrue(ai.containsKey("conclusionAdvice"));
+        // 推荐院校"北京大学"不在志愿表 → 整个推荐降级走 fallback-card，结论不保留（破除静默剔除）
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        assertFalse(ai.containsKey("recommendedVolunteer"));
+        assertFalse(ai.containsKey("conclusionAdvice"));
         assertFalse(ai.containsKey("recommendationSet"));
+        assertTrue(ai.containsKey("fallback"));
     }
 
     @Test
-    void recommend_PartialSet_KeepsValidEntries() {
+    void recommend_InvalidTierEntry_WholeRecommendFallsBack() {
+        // V0 第三刀：档位与录取概率矛盾（0.72 不应归"冲"）→ 校验不通过 → 整体 FALLBACK（不再静默剔除非法条目）
         ZyRecommendOutput rec = new ZyRecommendOutput(
             List.of(),
             new ZyRecommendOutput.RecommendedVolunteer("201", "深圳大学", "计算机科学与技术", 0.72, "性价比高"),
             new ZyRecommendOutput.RecommendationSet(
                 new ZyRecommendOutput.RecommendedVolunteer("201", "深圳大学", "计算机科学与技术", 0.72, "稳"),
-                new ZyRecommendOutput.RecommendedVolunteer("999", "北京大学", "计算机", 0.5, "冲"),
+                new ZyRecommendOutput.RecommendedVolunteer("101", "中山大学", "计算机类", 0.5, "稳"),
                 null),
             new ZyRecommendOutput.ConclusionAdvice("填报策略合理", "保持梯度"),
-            null, List.of(), List.of()
+            null, List.of(), List.of(),
+            List.of(new ZyRecommendOutput.AbandonedReason("华南理工大学", "就业面窄"))
         );
 
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
@@ -418,12 +423,12 @@ class ZyDiagnosisOrchestratorTest {
         var result = orchestrator.analyze("task-test-1", 1L, 100L,2, buildDataContext(), "广东", "本科批").block();
         Map<String, Object> ai = parseResult(result);
 
-        assertEquals("OK", getMeta(ai, "recommend"));
-        Map<?, ?> set = (Map<?, ?>) ai.get("recommendationSet");
-        assertNotNull(set);
-        assertTrue(set.containsKey("rush"), "深圳大学 合法应保留");
-        assertFalse(set.containsKey("steady"), "北京大学 非法应剔除");
-        assertFalse(set.containsKey("safety"), "null 条目应跳过");
+        assertEquals("OK", getMeta(ai, "rationality"));
+        // rush 档位 0.72 与录取概率矛盾 → 整个推荐降级，非法条目不再被静默剔除
+        assertEquals("FALLBACK", getMeta(ai, "recommend"));
+        assertFalse(ai.containsKey("recommendationSet"));
+        assertFalse(ai.containsKey("recommendedVolunteer"));
+        assertTrue(ai.containsKey("fallback"));
     }
 
     @Test
@@ -432,7 +437,8 @@ class ZyDiagnosisOrchestratorTest {
         ZyRecommendOutput empty = new ZyRecommendOutput(
             List.of(), null, null,
             new ZyRecommendOutput.ConclusionAdvice("", null),
-            null, List.of(), List.of()
+            null, List.of(), List.of(),
+            List.of(new ZyRecommendOutput.AbandonedReason("中山大学", "位次差距过大"))
         );
 
         doReturn(mockAgentWithOutput(buildRationalityOutput())).when(agentBuilder).buildZyRationality(any(), any());
@@ -609,7 +615,8 @@ class ZyDiagnosisOrchestratorTest {
             new ZyRecommendOutput.ConclusionAdvice("填报策略合理", "保持梯度;增加省外院校"),
             "A+",
             List.of(new ZyRecommendOutput.TitledText("梯度合理", "冲稳保比例恰当")),
-            List.of(new ZyRecommendOutput.TitledText("勾选调剂", "降低退档风险"))
+            List.of(new ZyRecommendOutput.TitledText("勾选调剂", "降低退档风险")),
+            List.of(new ZyRecommendOutput.AbandonedReason("中山大学", "位次差距过大"))
         );
     }
 
