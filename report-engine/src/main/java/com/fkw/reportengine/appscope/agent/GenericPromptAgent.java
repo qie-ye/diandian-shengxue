@@ -65,6 +65,7 @@ public class GenericPromptAgent implements ReportAgent {
             if (output == null || output.isBlank()) {
                 throw new IllegalStateException("Agent 输出为空: " + agentCode);
             }
+            log.info("[GenericPromptAgent] {} 完成 promptVersion={} outLen={}", agentCode, resolved.versionId(), output.length());
             return AgentResult.ok(agentCode, output, resolved.versionId());
         }).onErrorMap(e -> {
             log.warn("[GenericPromptAgent] {} 执行失败: {}", agentCode, e.getMessage());

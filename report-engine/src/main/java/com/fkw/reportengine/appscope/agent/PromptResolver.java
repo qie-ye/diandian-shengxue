@@ -47,6 +47,10 @@ public class PromptResolver {
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
 
+    /** 专家知识底座装载器（V1.1；可选注入，单测/无专家包环境为 null 不影响解析） */
+    @Autowired(required = false)
+    private ExpertPackageService expertPackageService;
+
     /** 本实例缓存：agentCode → ResolvedPrompt（发布后失效） */
     private final com.github.benmanes.caffeine.cache.Cache<String, ResolvedPrompt> cache =
             Caffeine.newBuilder().maximumSize(200).expireAfterWrite(30, TimeUnit.SECONDS).build();
@@ -80,6 +84,13 @@ public class PromptResolver {
             }
             prompt = new ResolvedPrompt(content, 0);
             log.warn("[PromptResolver] agent {} 走 Catalog 兜底（DB 无发布版）", agentCode);
+        }
+        // V1.1 专家知识底座：按 agent 的 DB role 把专家包作为 System Prompt 最前端前缀注入
+        if (expertPackageService != null) {
+            String injected = expertPackageService.prepend(agentCode, prompt.content());
+            if (injected != prompt.content()) {
+                prompt = new ResolvedPrompt(injected, prompt.versionId());
+            }
         }
         cache.put(agentCode, prompt);
         return prompt;

@@ -28,20 +28,11 @@ public class Resilience4jConfig {
                 .permittedNumberOfCallsInHalfOpenState(3)
                 .build();
 
-        CircuitBreakerConfig energyBeanConfig = CircuitBreakerConfig.custom()
-                .failureRateThreshold(50)
-                .waitDurationInOpenState(Duration.ofSeconds(30))
-                .slidingWindowSize(10)
-                .minimumNumberOfCalls(5)
-                .permittedNumberOfCallsInHalfOpenState(3)
-                .build();
-
         CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(Map.of(
-                "dataAssetClient", dataAssetConfig,
-                "energyBeanClient", energyBeanConfig
+                "dataAssetClient", dataAssetConfig
         ));
 
-        log.info("[Resilience4j] CircuitBreaker 注册完成: dataAssetClient + energyBeanClient");
+        log.info("[Resilience4j] CircuitBreaker 注册完成: dataAssetClient");
         return registry;
     }
 
@@ -64,7 +55,6 @@ public class Resilience4jConfig {
             if (allClosed) {
                 return Health.up()
                         .withDetail("dataAssetClient", "CLOSED")
-                        .withDetail("energyBeanClient", "CLOSED")
                         .build();
             }
             Health.Builder builder = Health.down();

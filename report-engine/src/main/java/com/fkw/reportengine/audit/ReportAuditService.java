@@ -188,9 +188,8 @@ public class ReportAuditService {
     /**
      * 成功事件
      */
-    public void logSuccessEvent(Long userId, Long templateId, String templateCode, String level, Integer energyCost) {
-        logBizEvent("success", userId, templateId, templateCode,
-            java.util.Map.of("energyCost", energyCost), level);
+    public void logSuccessEvent(Long userId, Long templateId, String templateCode, String level) {
+        logBizEvent("success", userId, templateId, templateCode, null, level);
     }
 
     /**
@@ -199,14 +198,6 @@ public class ReportAuditService {
     public void logFailEvent(Long userId, Long templateId, String templateCode, String level, String error) {
         logBizEvent("fail", userId, templateId, templateCode,
             java.util.Map.of("error", error), level);
-    }
-
-    /**
-     * 付费事件
-     */
-    public void logPurchaseEvent(Long userId, Long templateId, String templateCode, String level, Integer energyCost) {
-        logBizEvent("purchase", userId, templateId, templateCode,
-            java.util.Map.of("energyCost", energyCost, "level", level), level);
     }
 
     private static class MultiLevelRenderer {

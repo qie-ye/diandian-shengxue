@@ -33,6 +33,13 @@ public class AgentPrompt {
     @Column(nullable = false, length = 32)
     private String module;
 
+    /**
+     * 角色 Agent 类型（AG-01~05）；业务 Agent 为 NULL（V81 加列）。
+     * <p>专家知识底座（V1.1）按此列决定是否注入对应角色专家包前缀。
+     */
+    @Column(length = 16)
+    private String role;
+
     /** 展示名 */
     @Column(name = "agent_name", length = 100)
     private String agentName;

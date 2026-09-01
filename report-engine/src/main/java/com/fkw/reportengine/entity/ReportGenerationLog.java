@@ -63,10 +63,6 @@ public class ReportGenerationLog {
     @Column(name = "report_title", length = 255)
     private String reportTitle;
 
-    /** 消耗的能量点数 */
-    @Column(name = "energy_cost")
-    private Integer energyCost;
-
     /** AI调用消耗的Token数 */
     @Column(name = "ai_tokens_used")
     private Integer aiTokensUsed;

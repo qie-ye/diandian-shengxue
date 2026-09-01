@@ -6,9 +6,9 @@ spring:
   lifecycle:
     timeout-per-shutdown-phase: 60s     # 优雅停机等待60s
   datasource:
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:diandian}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+    url: jdbc:mysql://${DB_HOST:8.130.162.12}:${DB_PORT:3306}/${DB_NAME:fkw_ava}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
     username: ${DB_USER:root}
-    password: ${DB_PASSWORD:root}
+    password: ${DB_PASSWORD:your-db-password}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: 20
@@ -36,6 +36,8 @@ spring:
     baseline-on-migrate: true
     locations: classpath:db/migration/common
     validate-on-migrate: false
+    # 模板迁移内嵌 FreeMarker ${...}（如 V117 ${topMajors?size}），关闭 Flyway 占位符解析避免误替换
+    placeholder-replacement: false
 
 server:
   port: ${PORT:8081}
@@ -107,11 +109,6 @@ fkw:
       timeout: 10000
       api-version: "1.0"
       max-retries: 1
-    app-service:
-      url: ${APP_SERVICE_URL:http://localhost:8083}
-      timeout: 3000
-  internal:
-    token: ${INTERNAL_TOKEN:your-internal-token}
 
 agentscope:
   deepseek:

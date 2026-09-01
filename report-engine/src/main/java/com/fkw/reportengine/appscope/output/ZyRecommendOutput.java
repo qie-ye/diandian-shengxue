@@ -9,7 +9,8 @@ public record ZyRecommendOutput(
         ConclusionAdvice conclusionAdvice,
         String grade,
         List<TitledText> conclusions,
-        List<TitledText> tips
+        List<TitledText> tips,
+        List<AbandonedReason> abandonedReasons
 ) {
     public record AdmissionTrend(
             String universityName,
@@ -53,5 +54,11 @@ public record ZyRecommendOutput(
     public record TitledText(
             String title,
             String text
+    ) {}
+
+    /** V0 第三刀：专家权衡后舍弃的候选校及理由（至少 2 所） */
+    public record AbandonedReason(
+            String universityName,
+            String reason
     ) {}
 }

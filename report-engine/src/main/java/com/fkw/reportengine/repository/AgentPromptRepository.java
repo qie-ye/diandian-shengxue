@@ -18,4 +18,7 @@ public interface AgentPromptRepository extends JpaRepository<AgentPrompt, Long> 
 
     /** 按模块查询 */
     List<AgentPrompt> findByModuleOrderByIdAsc(String module);
+
+    /** 按角色查询（AG-01~05，V124 分配；供知识库管理左侧"角色→智能体"映射展示） */
+    List<AgentPrompt> findByRoleOrderByAgentCodeAsc(String role);
 }
