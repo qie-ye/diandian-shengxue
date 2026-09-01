@@ -56,6 +56,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '提示词管理', group: 'prod', nav: true },
   },
   {
+    path: '/expert',
+    name: 'expert',
+    component: () => import('@/views/ExpertPackageView.vue'),
+    meta: { title: '知识库管理', group: 'prod', nav: true },
+  },
+  {
     path: '/builder',
     name: 'builder',
     component: () => import('@/views/builder/BuilderListView.vue'),
