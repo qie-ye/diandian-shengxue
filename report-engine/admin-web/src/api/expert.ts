@@ -85,3 +85,15 @@ export function validateExpertPackage(role: string, content: string): Promise<Va
     body: { role, content },
   })
 }
+
+/** 专家包注入开关（A/B 对比：关闭则只走 DB 提示词、不注入专家包前缀） */
+export function getInjectEnabled(): Promise<{ enabled: boolean }> {
+  return apiFetch<{ enabled: boolean }>('/api/admin/expert/config/inject-enabled')
+}
+
+export function setInjectEnabled(enabled: boolean): Promise<{ enabled: boolean }> {
+  return apiFetch<{ enabled: boolean }>('/api/admin/expert/config/inject-enabled', {
+    method: 'POST',
+    body: { enabled },
+  })
+}

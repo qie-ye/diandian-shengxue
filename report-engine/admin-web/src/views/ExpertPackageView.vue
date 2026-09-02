@@ -8,6 +8,8 @@ import {
   saveExpertPackage,
   resetExpertPackage,
   validateExpertPackage,
+  getInjectEnabled,
+  setInjectEnabled,
 } from '@/api/expert'
 import type { ExpertPackageItem, ExpertPackageDetail } from '@/api/expert'
 
@@ -27,9 +29,21 @@ const warnings = ref<string[]>([])
 const showBuiltin = ref(false)
 const expanded = ref<Record<string, boolean>>({})
 const fileInput = ref<HTMLInputElement>()
+const bulkFileInput = ref<HTMLInputElement>()
+
+/** 未保存草稿：role → 编辑器内容（切角色不丢失） */
+const drafts = ref<Record<string, string>>({})
 
 const current = computed(() => packages.value.find((p) => p.role === activeRole.value))
 const dirty = computed(() => detail.value !== null && content.value !== (detail.value.content || ''))
+
+/** 专家包注入开关（A/B 对比：关=只走 DB 提示词） */
+const injectEnabled = ref(true)
+
+/** 该角色是否有未保存草稿（一键导入/编辑后未点保存） */
+function hasDraft(role: string): boolean {
+  return drafts.value[role] !== undefined
+}
 
 function toggleAgents(role: string) {
   expanded.value = { ...expanded.value, [role]: !expanded.value[role] }
@@ -37,6 +51,96 @@ function toggleAgents(role: string) {
 
 function triggerImport() {
   fileInput.value?.click()
+}
+
+function triggerBulkImport() {
+  bulkFileInput.value?.click()
+}
+
+/**
+ * 解析多角色 md：按角色的 H1~H3 标题分节，标题行内必须含 `AG-0X`（X=1~5）。
+ * 兼容以下写法（均视为一个角色节起始）：
+ *   `# AG-01 ...`                      （一级标题）
+ *   `## 二、AG-01 升学规划顾问 · ...`  （二级标题 + 章节号）
+ *   `### AG-02 ...`                    （三级标题）
+ * 内容从标题行的**下一行**开始取（剔除标题行），到下一个角色标题行前结束。
+ *
+ * 额外处理「全局约束段」：若文档中存在标题含"全局约束"的段落（如 `## 第一节 · 全局约束`，
+ * 内含 G1~G3），将其识别为 universal 前缀，**自动并入每个角色的内容最前面**
+ * （合并稿约定"导入时每个角色必须随带全局约束"）。
+ */
+function parseMultiRoleMd(text: string): { role: string; content: string }[] {
+  const lines = text.split('\n')
+  const markers: { line: number; role: string }[] = []
+  const re = /^#{1,3}\s+.*?\b(AG-0[1-5])\b/
+  lines.forEach((ln, i) => {
+    const m = ln.match(re)
+    if (m) markers.push({ line: i, role: m[1] })
+  })
+  if (markers.length === 0) return []
+
+  // 全局约束段：标题行含"全局约束"，取到下一个 `---` 分隔线或下一个角色标题前
+  let globalLine = -1
+  lines.forEach((ln, i) => {
+    if (globalLine === -1 && /^#{1,3}\s+.*全局约束/.test(ln)) globalLine = i
+  })
+  let globalSection = ''
+  if (globalLine !== -1) {
+    let end = lines.length
+    for (let i = globalLine + 1; i < lines.length; i++) {
+      const t = lines[i].trim()
+      if (t === '---' || re.test(lines[i])) {
+        end = i
+        break
+      }
+    }
+    globalSection = lines.slice(globalLine, end).join('\n').trim()
+  }
+
+  const out: { role: string; content: string }[] = []
+  for (let i = 0; i < markers.length; i++) {
+    const start = markers[i].line + 1 // 跳过标题行
+    const end = i + 1 < markers.length ? markers[i + 1].line : lines.length
+    let content = lines.slice(start, end).join('\n').trim()
+    if (content) {
+      // 全局约束并入每个角色内容最前面（不重复：仅当该角色内容里没有才拼）
+      if (globalSection && content.indexOf('全局约束') === -1) {
+        content = globalSection + '\n\n' + content
+      }
+      out.push({ role: markers[i].role, content })
+    }
+  }
+  return out
+}
+
+/**
+ * 一键导入 md：解析出多个角色（# AG-01~AG-05 各一节）→ 填入各角色草稿 → 提示逐角色确认保存。
+ * 不直接写库（保留人工审核关），原有"导入 .MD / 填入示例"入口不变。
+ */
+function onBulkFileImport(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    const sections = parseMultiRoleMd(String(reader.result || ''))
+    if (sections.length === 0) {
+      ElMessage.error('未解析到任何角色分节。请确认 md 以 `# AG-01 ` 开头（H1 标题），每角色一节。')
+      return
+    }
+    const prevRole = activeRole.value
+    if (detail.value) drafts.value[prevRole] = content.value // 保存当前未提交内容
+    for (const s of sections) drafts.value[s.role] = s.content
+    // 切到第一个导入的角色，展示其草稿
+    activeRole.value = sections[0].role
+    void loadDetail()
+    ElMessage.success(
+      `已解析 ${sections.length} 个角色（${sections.map((s) => s.role).join(' / ')}）并填入草稿，请逐个确认后「保存并生效」。`,
+    )
+  }
+  reader.onerror = () => ElMessage.error('文件读取失败，请确认 .md 文件编码为 UTF-8')
+  reader.readAsText(file, 'utf-8')
+  input.value = ''
 }
 
 /** 示例参考包（仅用于理解格式与测试注入，非业务最终内容；填入编辑器后仍需保存才生效） */
@@ -183,6 +287,7 @@ const EXAMPLES: Record<string, string> = {
 function fillExample() {
   const ex = EXAMPLES[activeRole.value]
   if (!ex) return
+  drafts.value[activeRole.value] = ex
   content.value = ex
   warnings.value = []
   ElMessage.info('已填入示例参考内容（含"⚠️ 示例参考"标注）。请替换为您业务团队自己的原则与案例后再保存。')
@@ -195,7 +300,8 @@ function onFileImport(e: Event) {
   if (!file) return
   const reader = new FileReader()
   reader.onload = () => {
-    content.value = String(reader.result || '')
+    drafts.value[activeRole.value] = String(reader.result || '')
+    content.value = drafts.value[activeRole.value]
     warnings.value = []
     ElMessage.success(`已导入「${file.name}」内容，请检查后点击「保存并生效」`)
   }
@@ -210,10 +316,28 @@ async function load(role?: string) {
     packages.value = await listExpertPackages()
     if (role) activeRole.value = role
     await loadDetail()
+    // 加载注入开关状态（失败保持默认开，不阻断）
+    try {
+      injectEnabled.value = (await getInjectEnabled()).enabled
+    } catch (e: any) {
+      console.warn('加载注入开关失败：', e?.message)
+    }
   } catch (e: any) {
     ElMessage.error(e?.message || '加载失败')
   } finally {
     loading.value = false
+  }
+}
+
+/** 切换专家包注入开关（写 Redis，立即对后续生成生效，缓存30s内可能仍注入） */
+async function toggleInjectEnabled(val: boolean) {
+  try {
+    const res = await setInjectEnabled(val)
+    injectEnabled.value = res.enabled
+    ElMessage.success(`专家包注入已${res.enabled ? '开启' : '关闭'}（新报告生成时生效；30s 内已缓存提示词仍可能注入）`)
+  } catch (e: any) {
+    injectEnabled.value = !val // 回滚显示
+    ElMessage.error(e?.message || '切换失败')
   }
 }
 
@@ -223,13 +347,17 @@ async function loadDetail() {
   showBuiltin.value = false
   try {
     detail.value = await getExpertPackage(activeRole.value)
-    content.value = detail.value.content || ''
+    // 草稿优先（未保存的编辑在切角色后仍保留）；否则回退 DB 当前内容
+    content.value = drafts.value[activeRole.value] ?? (detail.value.content || '')
   } catch (e: any) {
     ElMessage.error(e?.message || '加载详情失败')
   }
 }
 
 function select(role: string) {
+  if (role === activeRole.value) return
+  // 切换前把当前编辑内容存入草稿，避免丢失
+  if (detail.value) drafts.value[activeRole.value] = content.value
   activeRole.value = role
   loadDetail()
 }
@@ -266,6 +394,7 @@ async function doSave() {
   try {
     const res = await saveExpertPackage(activeRole.value, content.value)
     warnings.value = res.warnings
+    delete drafts.value[activeRole.value] // 已保存，清除草稿
     ElMessage.success(`已保存，版本 ${res.version}（立即生效）`)
     await load(activeRole.value)
   } catch (e: any) {
@@ -287,6 +416,7 @@ async function doReset() {
   }
   try {
     const res = await resetExpertPackage(activeRole.value)
+    delete drafts.value[activeRole.value] // 重置后清除草稿
     ElMessage.success(`已重置为内置模板（版本 ${res.version}）`)
     await load(activeRole.value)
   } catch (e: any) {
@@ -299,6 +429,20 @@ onMounted(() => load())
 
 <template>
   <div class="expert-page">
+    <!-- 顶部：专家包注入开关（A/B 对比：关闭则新生成只走 DB 提示词、不注入专家包前缀） -->
+    <div class="inject-bar">
+      <span class="inject-label">专家包注入</span>
+      <el-switch
+        v-model="injectEnabled"
+        active-text="开启"
+        inactive-text="关闭"
+        @change="toggleInjectEnabled"
+      />
+      <span class="inject-hint">
+        开启=提示词前端注入专家包（AG-01~05）；关闭=仅 DB 提示词（用于对比专家包是否影响输出）
+      </span>
+    </div>
+
     <!-- 左：5 个角色专家包列表 -->
     <div class="expert-side">
       <div class="side-head">角色专家包（AG-01~05）</div>
@@ -320,6 +464,15 @@ onMounted(() => load())
               class="pkg-badge"
             >
               {{ p.filled ? '已填写' : '未填写' }}
+            </el-tag>
+            <el-tag
+              v-if="hasDraft(p.role)"
+              type="warning"
+              size="small"
+              effect="dark"
+              class="pkg-badge"
+            >
+              待保存
             </el-tag>
           </div>
           <div class="pkg-meta">
@@ -364,6 +517,7 @@ onMounted(() => load())
           <el-tag size="small" v-if="detail.updatedAt" class="ml8">更新 {{ detail.updatedAt }}</el-tag>
         </div>
         <div class="editor-actions">
+          <el-button size="small" @click="triggerBulkImport">一键导入 MD</el-button>
           <el-button size="small" @click="fillExample">填入示例</el-button>
           <el-button size="small" @click="triggerImport">导入 .MD</el-button>
           <el-button size="small" @click="showBuiltin = !showBuiltin">
@@ -415,15 +569,43 @@ onMounted(() => load())
       style="display: none"
       @change="onFileImport"
     />
+    <!-- 隐藏文件输入：一键导入多角色 md（按 # AG-0X H1 分节） -->
+    <input
+      ref="bulkFileInput"
+      type="file"
+      accept=".md,.markdown,.txt"
+      style="display: none"
+      @change="onBulkFileImport"
+    />
   </div>
 </template>
 
 <style scoped>
 .expert-page {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   height: calc(100vh - 120px);
   padding: 16px;
+}
+.inject-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 8px 14px;
+}
+.inject-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2937;
+}
+.inject-hint {
+  font-size: 12px;
+  color: #9ca3af;
 }
 .expert-side {
   width: 340px;

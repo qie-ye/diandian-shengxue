@@ -55,6 +55,40 @@ public class ExpertPackageService {
     @Autowired(required = false)
     private com.fkw.reportengine.repository.ExpertPackageRepository expertPackageRepository;
 
+    /** 专家包注入开关的 Redis key（默认开；关=只走 DB 提示词，不注入专家包前缀，用于 A/B 对比） */
+    public static final String INJECT_ENABLED_REDIS_KEY = "report:config:expert-inject-enabled";
+
+    @Autowired(required = false)
+    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+
+    /** 专家包注入是否开启（Redis 优先，缺失默认 true） */
+    public boolean isInjectEnabled() {
+        if (redisTemplate != null) {
+            try {
+                String v = redisTemplate.opsForValue().get(INJECT_ENABLED_REDIS_KEY);
+                if (v != null && !v.isBlank()) {
+                    return !"false".equalsIgnoreCase(v.trim()) && !"0".equals(v.trim());
+                }
+            } catch (Exception e) {
+                log.warn("[ExpertPackage] 读取注入开关失败(按开启处理): {}", e.getMessage());
+            }
+        }
+        return true;
+    }
+
+    /** 设置专家包注入开关（写 Redis；返回实际生效值） */
+    public boolean setInjectEnabled(boolean enabled) {
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.opsForValue().set(INJECT_ENABLED_REDIS_KEY, enabled ? "true" : "false");
+            } catch (Exception e) {
+                log.warn("[ExpertPackage] 写入注入开关失败: {}", e.getMessage());
+            }
+        }
+        log.info("[ExpertPackage] 专家包注入开关 -> {}", enabled ? "开启" : "关闭");
+        return isInjectEnabled();
+    }
+
     @PostConstruct
     public void load() {
         for (String role : ROLES) {
@@ -142,6 +176,10 @@ public class ExpertPackageService {
      */
     public String prepend(String agentCode, String systemPrompt) {
         if (agentCode == null || systemPrompt == null || systemPrompt.isBlank()) {
+            return systemPrompt;
+        }
+        // A/B 对比开关：关闭则只走 DB 提示词，不注入专家包前缀
+        if (!isInjectEnabled()) {
             return systemPrompt;
         }
         String role = resolveRole(agentCode);

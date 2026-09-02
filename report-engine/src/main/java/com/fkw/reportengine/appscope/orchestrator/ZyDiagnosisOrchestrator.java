@@ -259,21 +259,27 @@ public class ZyDiagnosisOrchestrator {
             try {
                 ReActAgent agent = agentBuilder.buildZyRecommend(dataContext);
                 ZyRecommendOutput out = null;
-                List<String> lastErrors = new ArrayList<>();
-                // V0 第三刀：校验不过 → 报错重试（最多2次），不再静默剔除任何院校
+                List<String> lastFatal = new ArrayList<>();
+                // V0 第三刀（方案2修订）：仅「防编造类致命错误」触发重试（最多2次）；
+                // 展示增强类问题（abandonedReasons/档位口径）降为警告，不再整组降级。
                 for (int attempt = 1; attempt <= 2; attempt++) {
                     String prompt = buildRecommendPrompt(dataContext, aspList, ai, meta);
                     Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "r3");
                     out = parseOutput(result, ZyRecommendOutput.class);
-                    lastErrors = validateRecommend(out, aspList);
-                    if (lastErrors.isEmpty()) {
+                    lastFatal = validateRecommendFatal(out, aspList);
+                    if (lastFatal.isEmpty()) {
+                        // 放行后记展示增强类警告（不重试）
+                        List<String> warns = validateRecommendWarn(out, aspList);
+                        if (!warns.isEmpty()) {
+                            log.warn("[ZyDiagnosis] 3推荐展示增强警告(放行): {}", String.join("; ", warns));
+                        }
                         break;
                     }
-                    log.warn("[ZyDiagnosis] 3推荐校验未通过，第{}次重试: {}", attempt, String.join("; ", lastErrors));
+                    log.warn("[ZyDiagnosis] 3推荐校验未通过(致命/防编造)，第{}次重试: {}", attempt, String.join("; ", lastFatal));
                     out = null;
                 }
-                if (out == null || !lastErrors.isEmpty()) {
-                    throw new IllegalStateException("推荐校验未通过: " + String.join("; ", lastErrors));
+                if (out == null || !lastFatal.isEmpty()) {
+                    throw new IllegalStateException("推荐校验未通过(致命): " + String.join("; ", lastFatal));
                 }
 
                 // admissionTrendList: 独立产出
@@ -285,7 +291,7 @@ public class ZyDiagnosisOrchestrator {
                 ai.put("recommendedVolunteer", rv != null
                         ? toVolunteerMap(rv) : java.util.Collections.emptyMap());
 
-                // recommendationSet: 已过档位/志愿表校验，合法保留
+                // recommendationSet: 已过防编造校验，合法保留（档位口径警告不阻塞）
                 Map<String, Object> recSet = new LinkedHashMap<>();
                 if (out.recommendationSet() != null) {
                     if (out.recommendationSet().rush() != null) recSet.put("rush", toVolunteerMap(out.recommendationSet().rush()));
@@ -296,8 +302,9 @@ public class ZyDiagnosisOrchestrator {
                     ai.put("recommendationSet", recSet);
                 }
 
-                // V0 第三刀：专家取舍理由渲染到报告（E1 模板 10.5 节读取 ai.abandonedReasons）
-                ai.put("abandonedReasons", toAbandonedList(out.abandonedReasons()));
+                // V0 第三刀：专家取舍理由渲染到报告（E1 模板 10.5 节读取 ai.abandonedReasons；
+                // 不合规条目跳过渲染，但不整组降级）
+                ai.put("abandonedReasons", toAbandonedList(out.abandonedReasons(), aspList, out));
 
                 // conclusionAdvice: 有实质总结才写入（防空卡片伪装 OK）
                 boolean hasConclusion = false;
@@ -611,58 +618,82 @@ public class ZyDiagnosisOrchestrator {
     private static final double TIER_SAFETY_MIN = 0.80;    // rate > 0.80 → 保底
 
     /**
-     * V0 第三刀：推荐输出合规校验（破除静默剔除）。
-     * 任一错误 → 调用方报错并让模型重试，而非偷偷删掉。
+     * V0 第三刀（方案2修订）：推荐输出合规校验，分「致命错误」与「警告」。
+     *
+     * <p><b>致命错误</b>（触发重试/FALLBACK）：防编造类——推荐院校不在志愿表；
+     * 输出为空；无实质产出。为守住"破静默剔除"初衷，防编造仍一票否决。
+     *
+     * <p><b>警告</b>（不触发重试，仅记录日志并放行）：展示增强类——abandonedReasons
+     * 缺失/不足/校名模糊、档位与录取概率矛盾、admissionRate 缺失。这些是模型易错、
+     * 且不值得为它们牺牲整张卡片 10/11/结论的字段；不合规时保留其余核心产出继续渲染。
      */
-    private List<String> validateRecommend(ZyRecommendOutput out, List<Map<String, Object>> aspList) {
+    private List<String> validateRecommendFatal(ZyRecommendOutput out, List<Map<String, Object>> aspList) {
         List<String> errors = new ArrayList<>();
         if (out == null) {
             errors.add("推荐输出为空");
             return errors;
         }
-        // 1) 每个推荐志愿必须来自志愿表（防编造）
+        // 1) 每个推荐志愿必须来自志愿表（防编造，一票否决）
         ZyRecommendOutput.RecommendedVolunteer rv = out.recommendedVolunteer();
         if (rv != null && !isValidRec(rv, aspList)) {
             errors.add("推荐院校不在志愿表: " + rv.universityName());
         }
         if (out.recommendationSet() != null) {
-            checkTier(out.recommendationSet().rush(), "rush", errors, aspList);
-            checkTier(out.recommendationSet().steady(), "steady", errors, aspList);
-            checkTier(out.recommendationSet().safety(), "safety", errors, aspList);
-        }
-        // 2) abandoned_reasons（V0 第三刀硬约束）：志愿表 <4 所时降为至少 1 所，避免小表无法满足
-        List<ZyRecommendOutput.AbandonedReason> ars = out.abandonedReasons();
-        int required = aspList.size() >= 4 ? 2 : 1;
-        if (ars == null || ars.isEmpty()) {
-            errors.add("abandonedReasons 缺失（第三刀硬约束，至少 " + required + " 所）");
-        } else if (ars.size() < required) {
-            errors.add("abandonedReasons 不足 " + required + " 所，实际 " + ars.size());
-        } else {
-            for (int i = 0; i < ars.size(); i++) {
-                ZyRecommendOutput.AbandonedReason ar = ars.get(i);
-                if (ar == null || !isNotBlank(ar.universityName()) || !isNotBlank(ar.reason())) {
-                    errors.add("abandonedReasons[" + i + "] 缺少院校名或舍弃理由");
-                    continue;
-                }
-                if (!isValidRec(ar.universityName(), aspList)) {
-                    errors.add("abandonedReasons[" + i + "] 院校不在志愿表(禁止编造): " + ar.universityName());
-                }
-                if (isRecommended(out, ar.universityName())) {
-                    errors.add("abandonedReasons[" + i + "] 与推荐院校矛盾: " + ar.universityName());
-                }
-            }
+            checkTierFatal(out.recommendationSet().rush(), "rush", errors, aspList);
+            checkTierFatal(out.recommendationSet().steady(), "steady", errors, aspList);
+            checkTierFatal(out.recommendationSet().safety(), "safety", errors, aspList);
         }
         return errors;
     }
 
-    /** 档位与录取概率一致性（V0 第一刀/第三刀：阈值 = 提示词铁律0） */
-    private void checkTier(ZyRecommendOutput.RecommendedVolunteer rv, String slot,
-                           List<String> errors, List<Map<String, Object>> aspList) {
+    /** 展示增强类警告（abandonedReasons / 档位口径 / admissionRate 缺失）——记日志，不拦输出 */
+    private List<String> validateRecommendWarn(ZyRecommendOutput out, List<Map<String, Object>> aspList) {
+        List<String> warnings = new ArrayList<>();
+        if (out == null) return warnings;
+        // 档位与录取概率口径（模型自估易错，降为警告；防编造仍在上面的 Fatal 管）
+        if (out.recommendationSet() != null) {
+            checkTierWarn(out.recommendationSet().rush(), "rush", warnings);
+            checkTierWarn(out.recommendationSet().steady(), "steady", warnings);
+            checkTierWarn(out.recommendationSet().safety(), "safety", warnings);
+        }
+        // abandoned_reasons（V0 第三刀展示增强）：不足/校名问题不整组降级，只记警告
+        List<ZyRecommendOutput.AbandonedReason> ars = out.abandonedReasons();
+        int required = aspList.size() >= 4 ? 2 : 1;
+        if (ars == null || ars.isEmpty()) {
+            warnings.add("abandonedReasons 缺失（第三刀建议至少 " + required + " 所，已放行）");
+        } else if (ars.size() < required) {
+            warnings.add("abandonedReasons 不足 " + required + " 所，实际 " + ars.size() + "（已放行，渲染现有条目）");
+        } else {
+            for (int i = 0; i < ars.size(); i++) {
+                ZyRecommendOutput.AbandonedReason ar = ars.get(i);
+                if (ar == null || !isNotBlank(ar.universityName()) || !isNotBlank(ar.reason())) {
+                    warnings.add("abandonedReasons[" + i + "] 缺少院校名或舍弃理由（将跳过渲染该条）");
+                    continue;
+                }
+                if (!isValidRec(ar.universityName(), aspList)) {
+                    warnings.add("abandonedReasons[" + i + "] 院校不在志愿表: " + ar.universityName() + "（将跳过渲染该条）");
+                    continue;
+                }
+                if (isRecommended(out, ar.universityName())) {
+                    warnings.add("abandonedReasons[" + i + "] 与推荐院校矛盾: " + ar.universityName() + "（将跳过渲染该条）");
+                }
+            }
+        }
+        return warnings;
+    }
+
+    /** 防编造：档位院校不在志愿表 → 致命错误（触发重试）。档位与概率矛盾不再在此处理。 */
+    private void checkTierFatal(ZyRecommendOutput.RecommendedVolunteer rv, String slot,
+                                List<String> errors, List<Map<String, Object>> aspList) {
         if (rv == null) return; // 某档位无候选可合法为空（数据服务同语义）
         if (!isValidRec(rv, aspList)) {
             errors.add("recommendationSet." + slot + " 院校不在志愿表: " + rv.universityName());
-            return;
         }
+    }
+
+    /** 档位与录取概率一致性 → 警告（口径冲突/自估概率易错，不值得为它整组降级） */
+    private void checkTierWarn(ZyRecommendOutput.RecommendedVolunteer rv, String slot, List<String> warnings) {
+        if (rv == null) return;
         double r = rv.admissionRate();
         boolean ok = switch (slot) {
             case "rush" -> r < TIER_RUSH_MAX;
@@ -670,10 +701,11 @@ public class ZyDiagnosisOrchestrator {
             case "safety" -> r > TIER_SAFETY_MIN;
             default -> true;
         };
-        if (!ok) {
-            errors.add("recommendationSet." + slot + " 档位与录取概率矛盾: " + rv.universityName()
-                    + " admissionRate=" + r + "（冲<" + TIER_RUSH_MAX + "/稳" + TIER_STEADY_MIN + "~" + TIER_STEADY_MAX
-                    + "/保>" + TIER_SAFETY_MIN + "，铁律0）");
+        if (r <= 0 && !Double.isNaN(r)) {
+            warnings.add("recommendationSet." + slot + " admissionRate 缺失/非法(=" + r + ")，档位口径未校验（已放行）: " + rv.universityName());
+        } else if (!ok) {
+            warnings.add("recommendationSet." + slot + " 档位与录取概率口径不一致(=" + r + ")，已放行（铁律0建议 冲<" + TIER_RUSH_MAX
+                    + "/稳" + TIER_STEADY_MIN + "~" + TIER_STEADY_MAX + "/保>" + TIER_SAFETY_MIN + "）: " + rv.universityName());
         }
     }
 
@@ -692,17 +724,22 @@ public class ZyDiagnosisOrchestrator {
     }
 
     /** abandonedReasons → ai map（E1 模板 10.5 节渲染，XML 转义） */
-    private List<Map<String, Object>> toAbandonedList(List<ZyRecommendOutput.AbandonedReason> list) {
+    private List<Map<String, Object>> toAbandonedList(List<ZyRecommendOutput.AbandonedReason> list,
+                                                      List<Map<String, Object>> aspList,
+                                                      ZyRecommendOutput out) {
         if (list == null) return java.util.Collections.emptyList();
-        List<Map<String, Object>> out = new ArrayList<>();
+        List<Map<String, Object>> result = new ArrayList<>();
         for (ZyRecommendOutput.AbandonedReason ar : list) {
-            if (ar == null) continue;
+            if (ar == null || !isNotBlank(ar.universityName()) || !isNotBlank(ar.reason())) continue;
+            // 展示增强：跳过不合规条目（不在志愿表=疑似编造；与推荐重叠=自相矛盾），不整组降级
+            if (!isValidRec(ar.universityName(), aspList)) continue;
+            if (isRecommended(out, ar.universityName())) continue;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("universityName", escapeXml(ar.universityName()));
             m.put("reason", escapeXml(ar.reason()));
-            out.add(m);
+            result.add(m);
         }
-        return out;
+        return result;
     }
 
     /** 专业解读 4 维度至少一项有内容（防空板块伪装 OK） */
