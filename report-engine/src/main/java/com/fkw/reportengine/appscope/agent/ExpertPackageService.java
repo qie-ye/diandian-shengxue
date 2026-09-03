@@ -1,5 +1,7 @@
 package com.fkw.reportengine.appscope.agent;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fkw.reportengine.entity.AgentPrompt;
 import com.fkw.reportengine.repository.AgentPromptRepository;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -9,10 +11,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 专家知识底座 · 装载机制（V1.1 步骤②运行时前缀注入）。
@@ -46,6 +52,10 @@ public class ExpertPackageService {
 
     /** agentCode → role（30s 缓存；与 PromptResolver 的 30s resolve 缓存节奏一致） */
     private final com.github.benmanes.caffeine.cache.Cache<String, String> roleCache =
+            Caffeine.newBuilder().maximumSize(200).expireAfterWrite(30, TimeUnit.SECONDS).build();
+
+    /** agentCode → 专家包分段清单（30s 缓存；NULL/空=整包） */
+    private final com.github.benmanes.caffeine.cache.Cache<String, List<String>> sectionsCache =
             Caffeine.newBuilder().maximumSize(200).expireAfterWrite(30, TimeUnit.SECONDS).build();
 
     @Autowired(required = false)
@@ -190,9 +200,15 @@ public class ExpertPackageService {
         if (pkg == null || pkg.isBlank() || pkg.contains(PLACEHOLDER_MARKER)) {
             return systemPrompt; // 空白/未填写模板不注入
         }
-        String combined = pkg + "\n\n" + systemPrompt;
-        log.info("[ExpertPackage] 注入专家包 agent={} role={} pkgLen={} sysLen={}", agentCode, role,
-                pkg.length(), systemPrompt.length());
+        // 分段注入（V136）：agent 配置了 expert_sections 则只注入 base+所选段；未配置=整包（向后兼容）
+        List<String> sections = resolveSections(agentCode);
+        String toInject = (sections == null || sections.isEmpty()) ? pkg : selectSections(pkg, sections);
+        if (toInject == null || toInject.isBlank()) {
+            return systemPrompt;
+        }
+        String combined = toInject + "\n\n" + systemPrompt;
+        log.info("[ExpertPackage] 注入专家包 agent={} role={} 分段={} pkgLen={}->{} sysLen={}", agentCode, role,
+                sections == null ? "整包" : sections, pkg.length(), toInject.length(), systemPrompt.length());
         return combined;
     }
 
@@ -228,5 +244,113 @@ public class ExpertPackageService {
             log.warn("[ExpertPackage] 角色解析失败(忽略): agent={} error={}", agentCode, e.getMessage());
             return null;
         }
+    }
+
+    // ============================================================
+    //  专家包分段注入（V136）
+    // ============================================================
+
+    private static final ObjectMapper SECTION_MAPPER = new ObjectMapper();
+
+    /** 读取 agent 的专家包分段配置（DB t_agent_prompt.expert_sections，JSON 数组；NULL/空=整包） */
+    private List<String> resolveSections(String agentCode) {
+        List<String> cached = sectionsCache.getIfPresent(agentCode);
+        if (cached != null) {
+            return cached;
+        }
+        if (agentPromptRepository == null) {
+            return null;
+        }
+        try {
+            String raw = agentPromptRepository.findByAgentCode(agentCode)
+                    .map(AgentPrompt::getExpertSections).orElse(null);
+            List<String> sections = null;
+            if (raw != null && !raw.isBlank()) {
+                List<String> parsed = parseSectionList(raw);
+                if (parsed != null && !parsed.isEmpty()) {
+                    sections = parsed;
+                }
+            }
+            sectionsCache.put(agentCode, sections);
+            return sections;
+        } catch (Exception e) {
+            log.warn("[ExpertPackage] 分段配置解析失败(忽略,按整包): agent={} error={}", agentCode, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 解析 expert_sections JSON 数组（如 ["原则 1","案例 3"]）；非法/空返回 null（整包） */
+    static List<String> parseSectionList(String raw) {
+        try {
+            List<String> list = SECTION_MAPPER.readValue(raw, new TypeReference<List<String>>() {});
+            if (list == null) {
+                return null;
+            }
+            return list.stream().filter(s -> s != null && !s.isBlank()).toList();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 从专家包中提取 base（全局约束/导言，恒注入）+ 指定段（原则/案例块），按包内顺序拼装 */
+    static String selectSections(String pkg, List<String> keys) {
+        Sectioned sp = parseSections(pkg);
+        StringBuilder sb = new StringBuilder();
+        if (sp.base() != null && !sp.base().isBlank()) {
+            sb.append(sp.base().trim());
+        }
+        for (String key : keys) {
+            String block = sp.sections().get(key);
+            if (block == null || block.isBlank()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append("\n\n");
+            }
+            sb.append(block.trim());
+        }
+        return sb.toString();
+    }
+
+    /** 段解析结果：base = 非原则/案例内容（全局约束/导言），sections = keyed 原则/案例块 */
+    record Sectioned(String base, LinkedHashMap<String, String> sections) {}
+
+    /** 把专家包按 "### 原则 N"/"### 案例 N" 拆分为 base + 各段（原则组等非段内容并入前一段） */
+    static Sectioned parseSections(String pkg) {
+        StringBuilder base = new StringBuilder();
+        LinkedHashMap<String, String> sections = new LinkedHashMap<>();
+        String currentKey = null;
+        StringBuilder current = new StringBuilder();
+        for (String line : pkg.split("\n", -1)) {
+            String key = sectionKeyOf(line);
+            if (key != null) {
+                if (currentKey != null) {
+                    sections.put(currentKey, current.toString().trim());
+                }
+                currentKey = key;
+                current.setLength(0);
+                current.append(line);
+            } else if (currentKey != null) {
+                current.append('\n').append(line);
+            } else {
+                base.append(line).append('\n');
+            }
+        }
+        if (currentKey != null) {
+            sections.put(currentKey, current.toString().trim());
+        }
+        return new Sectioned(base.toString().trim(), sections);
+    }
+
+    /** 行是否为段头：### 原则 N / ### 案例 N → 段键 "原则 N"/"案例 N" */
+    static String sectionKeyOf(String line) {
+        if (line == null) {
+            return null;
+        }
+        Matcher m = Pattern.compile("^### (原则|案例) (\\d+)\\s*[：:]?").matcher(line);
+        if (m.find()) {
+            return m.group(1) + " " + m.group(2);
+        }
+        return null;
     }
 }

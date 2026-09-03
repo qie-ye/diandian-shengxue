@@ -40,6 +40,13 @@ public class AgentPrompt {
     @Column(length = 16)
     private String role;
 
+    /**
+     * 专家包分段注入配置（V136 加列）：JSON 数组，如 ["原则 1","案例 3"]。
+     * NULL/空 = 注入该角色专家包整包（向后兼容）；非空 = 只注入 base（全局约束/导言）+ 所列段（原则/案例块）。
+     */
+    @Column(name = "expert_sections", length = 1024)
+    private String expertSections;
+
     /** 展示名 */
     @Column(name = "agent_name", length = 100)
     private String agentName;
