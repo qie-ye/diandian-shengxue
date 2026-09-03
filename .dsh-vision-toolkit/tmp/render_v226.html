@@ -83,11 +83,6 @@ p,li{font-size:15px;color:var(--text)}
 .chart-wrap{background:#FAFBFD;border:1px solid var(--border);border-radius:var(--radius-md);padding:14px 8px 8px;margin-top:16px}
 .chart-cap{display:flex;justify-content:center;gap:16px;font-size:11px;color:var(--text-sub);padding:8px 0 4px}
 .chart-cap i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
-.fixed-cta{position:fixed;bottom:0;left:0;right:0;z-index:60;padding:0 24px 14px;box-sizing:border-box;background:rgba(255,255,255,.95);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-top:1px solid var(--border)}
-.fixed-cta .cta-row{display:flex;gap:12px}
-.fixed-cta .cta-btn{flex:1;height:44px;border-radius:22px;background:#fff;color:var(--primary);border:1px solid var(--primary);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:500;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:all .2s ease}
-.fixed-cta .cta-btn:active{opacity:.8}
-@media print{.fixed-cta{display:none!important}}
 .so-what{background:var(--info-bg);border-left:3px solid var(--info);border-radius:0 var(--radius-sm) var(--radius-sm) 0;padding:10px 12px;font-size:12.5px;color:#2C4A7A;margin-top:14px;line-height:1.7}
 .conv-flow{display:flex;flex-direction:column;gap:0;margin:16px 0}
 .conv-step{display:flex;gap:12px;position:relative;padding-bottom:20px}
@@ -354,6 +349,4 @@ summary.collapse-header::-webkit-details-marker{display:none}
 <script>/*D1NAV*/(function(){function d1nv(){var L=document.querySelectorAll('.top-nav .nav-item');var M={};
 L.forEach(function(a){M[a.getAttribute('href').slice(1)]=a;});var S=Object.keys(M).map(function(id){return document.getElementById(id);}).filter(Boolean);function set(t){L.forEach(function(a){a.classList.toggle('active',a===t);});}L.forEach(function(a){a.addEventListener('click',function(){set(a);});});function os(){var y=window.scrollY+96,cur=S[0];S.forEach(function(s){if(!(s.offsetTop>y+0))cur=s;});if(cur&&M[cur.id])set(M[cur.id]);}window.addEventListener('scroll',os,{passive:true});os();}d1nv();})();</script>
 <script>/*D1COLLAPSE*/document.querySelectorAll("details.collapse").forEach(function(d){var h=d.querySelector(".collapse-hint");if(h){d.addEventListener("toggle",function(){h.textContent=d.open?"点击收起":"点击展开";});}});</script>
-<div class="fixed-cta no-print"><div class="cta-row"><button type="button" class="cta-btn" onclick="ddReportDownload()">下载报告</button><button type="button" class="cta-btn" onclick="ddReportForward()">转发报告</button></div></div>
-<script>/*DDCTA*/function ddReportDownload(){if(window.parent){try{window.parent.postMessage({type:"DD_REPORT_DOWNLOAD"},"*");return;}catch(e){}}try{var p=location.pathname||"";var i=p.indexOf("/html/");if(i>=0){var base=location.origin||"";location.href=(base?base:"")+p.slice(0,i)+"/download/"+p.slice(i+6);}}catch(e2){}}function ddReportForward(){if(window.parent){try{window.parent.postMessage({type:"DD_REPORT_FORWARD"},"*");return;}catch(e){}}try{location.href="mailto:?subject="+encodeURIComponent("点点升学 · 升学评估报告");}catch(e2){}}</script>
 </body></html>
