@@ -264,6 +264,12 @@ public class ZyDiagnosisOrchestrator {
                 // 展示增强类问题（abandonedReasons/档位口径）降为警告，不再整组降级。
                 for (int attempt = 1; attempt <= 2; attempt++) {
                     String prompt = buildRecommendPrompt(dataContext, aspList, ai, meta);
+                    // 重试反馈：把上次致命校验原因喂回 prompt，避免模型重复引用志愿表外院校
+                    if (!lastFatal.isEmpty()) {
+                        prompt = prompt + "\n## 上次推荐校验失败(本次必须修正)\n"
+                                + String.join("; ", lastFatal)
+                                + "\n请仅从【志愿表(全量)】中选取冲/稳/保推荐院校，严禁引用志愿表之外的院校。\n";
+                    }
                     Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "r3");
                     out = parseOutput(result, ZyRecommendOutput.class);
                     lastFatal = validateRecommendFatal(out, aspList);
@@ -1226,10 +1232,14 @@ public class ZyDiagnosisOrchestrator {
         StringBuilder sb = new StringBuilder();
         sb.append("## 考生信息\n```json\n").append(toJson(ctx.get("student"))).append("\n```\n");
         sb.append("## 志愿表(全量)\n").append(serializeAspirations(aspList));
+        sb.append("\n**铁律(最重要)**：冲/稳/保推荐院校必须来自【志愿表(全量)】；数据服务推荐志愿/专业历年录取数据中的院校，仅当其在志愿表内才可引用，严禁推荐志愿表之外的院校。若某档位在志愿表内找不到合适院校，宁可该档位留空，也不得引用志愿表外的院校。\n");
         Object recommendMajors = ctx.get("recommendMajors");
         if (recommendMajors != null) {
-            sb.append("\n## 数据服务推荐志愿(冲/稳/保，引用此结果, 不要改写院校名和专业名)\n```json\n")
-              .append(toJson(recommendMajors)).append("\n```\n");
+            Object filtered = filterRecommendMajorsToTable(recommendMajors, aspList);
+            if (filtered != null) {
+                sb.append("\n## 数据服务推荐志愿(冲/稳/保，仅保留【志愿表内】院校，引用此结果, 不要改写院校名和专业名)\n```json\n")
+                  .append(toJson(filtered)).append("\n```\n");
+            }
         }
         Object admissionHistory = ctx.get("majorAdmissionHistory");
         if (admissionHistory != null) {
@@ -1258,6 +1268,46 @@ public class ZyDiagnosisOrchestrator {
             sb.append("\n").append(quota2);
         }
         return sb.toString();
+    }
+
+    /**
+     * 过滤数据服务推荐志愿：仅保留院校在考生志愿表内的条目。
+     *
+     * <p>生产问题背景：prompt 原指示"引用此结果"（数据服务推荐志愿），但防编造校验只认志愿表；
+     * 数据服务推荐可能含志愿表外院校（如按分数推荐的高职院校），导致模型引用后触发致命校验、
+     * 重试仍重犯 → 推荐板块整体降级（卡片10~12）。本方法在拼 prompt 前把推荐候选过滤为志愿表子集，
+     * 从机制上消除 prompt 与校验的矛盾。全部不在志愿表时返回 null（不注入该段，避免误导模型）。
+     */
+    private Object filterRecommendMajorsToTable(Object recommendMajors, List<Map<String, Object>> aspList) {
+        if (!(recommendMajors instanceof Map<?, ?> rm)) {
+            return recommendMajors;
+        }
+        Object rawMajors = rm.get("majors");
+        if (!(rawMajors instanceof List<?> majors)) {
+            return recommendMajors;
+        }
+        List<Object> kept = new ArrayList<>();
+        for (Object item : majors) {
+            if (item instanceof Map<?, ?> m && isInAspiration(m.get("universityName"), aspList)) {
+                kept.add(item);
+            }
+        }
+        if (kept.isEmpty()) {
+            return null;
+        }
+        Map<Object, Object> filtered = new LinkedHashMap<>(rm);
+        filtered.put("majors", kept);
+        return filtered;
+    }
+
+    /** 院校名是否在考生志愿表（universityName / collegeName 精确匹配，与防编造校验口径一致） */
+    private static boolean isInAspiration(Object universityName, List<Map<String, Object>> aspList) {
+        if (universityName == null) {
+            return false;
+        }
+        String name = universityName.toString();
+        return aspList.stream()
+                .anyMatch(a -> name.equals(str(a.get("universityName"))) || name.equals(str(a.get("collegeName"))));
     }
 
     /**
