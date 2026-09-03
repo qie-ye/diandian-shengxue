@@ -41,3 +41,14 @@ report-engine/src/main/resources/static/admin/
 dsh-autostart/
 文档归档/
 流程图-*.html
+
+# DSH vision tool 渲染调试临时产物
+.dsh-vision-toolkit/
+
+# 本地启动脚本/压缩包等杂项
+start-report-engine.cmd
+
+
+# 杂项文件
+文档归档*.rar
+_tmp_check.sh
