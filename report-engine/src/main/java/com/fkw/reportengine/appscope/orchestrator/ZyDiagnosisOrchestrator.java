@@ -566,6 +566,11 @@ public class ZyDiagnosisOrchestrator {
 
     @SuppressWarnings("unchecked")
     private <T> T parseOutputText(String raw, Class<T> clazz) throws Exception {
+        // 剥 markdown 代码围栏（```json ... ```）：模型偶发以代码块包裹 JSON，直接解析必然失败
+        // （反引号不是合法 JSON 字符）。与 parseMajorInsight 的容错一致，通用入口同样处理。
+        if (raw.startsWith("```")) {
+            raw = raw.replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "").trim();
+        }
         // 优先直接解析（LLM 正常输出通常就是合法 JSON，避免额外处理引入问题）
         try {
             return objectMapper.readValue(raw, clazz);
