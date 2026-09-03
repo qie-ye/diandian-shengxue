@@ -1,5 +1,6 @@
 package com.fkw.reportengine.appscope.builder;
 
+import com.fkw.reportengine.appscope.agent.ExpertPackageService;
 import com.fkw.reportengine.appscope.core.AgentScopeConfig;
 import com.fkw.reportengine.appscope.skill.ProvinceRuleService;
 import io.agentscope.core.ReActAgent;
@@ -35,6 +36,21 @@ public class ReportAgentBuilder {
     @Autowired(required = false)
     private com.fkw.reportengine.repository.AgentPromptRepository promptRepository;
 
+    /** 专家知识底座装载器（V1.1，P1 接线）：志愿老链路（zy_*）同样按角色注入专家包前缀。
+     *  可选注入；无 DB / 单测 / 未接线环境为 null 时零副作用。 */
+    @Autowired(required = false)
+    private ExpertPackageService expertPackageService;
+
+    /** 测试注入：提示词库（无 Spring 上下文时） */
+    void setPromptRepository(com.fkw.reportengine.repository.AgentPromptRepository repository) {
+        this.promptRepository = repository;
+    }
+
+    /** 测试注入：专家包装载器（无 Spring 上下文时） */
+    void setExpertPackageService(ExpertPackageService service) {
+        this.expertPackageService = service;
+    }
+
     @Autowired
     public ReportAgentBuilder(AgentScopeConfig config, OpenAIChatModel model, Toolkit toolkit,
                               ProvinceRuleService provinceRuleService) {
@@ -56,22 +72,36 @@ public class ReportAgentBuilder {
      * 志愿分析提示词：DB 发布版优先（前端提示词管理可编辑生效），Java 硬编码兜底。
      * 只取主表 content（不含全局约束，与旧链路硬编码行为一致）。
      *
+     * <p><b>专家包注入（专家知识底座 V1.1，P1 接线）</b>：与 {@link com.fkw.reportengine.appscope.agent.PromptResolver}
+     * 的注入点对齐，解析后按该 agent 的 DB role 调 {@link ExpertPackageService#prepend} 把专家包作为
+     * System Prompt 最前端前缀拼接——志愿老链路（zy_rationality/zy_employment/zy_major_insight/zy_recommend）
+     * 同样吃到专家知识底座。专家包未填写（含"请填写"占位）/ 角色未分配 / 注入开关关闭 → 原样返回，零副作用
+     * （与 ExpertPackageService 空壳语义一致）。
+     *
      * @param agentCode    DB 中的 agentCode（如 zy_rationality）
      * @param javaFallback Java 硬编码提示词（DB 缺失/无 DB 环境时使用）
      */
-    private String zyPrompt(String agentCode, String javaFallback) {
+    String zyPrompt(String agentCode, String javaFallback) {
+        String content = javaFallback;
         if (promptRepository != null) {
             try {
                 var opt = promptRepository.findByAgentCode(agentCode);
                 if (opt.isPresent() && opt.get().getContent() != null && !opt.get().getContent().isBlank()) {
-                    return opt.get().getContent();
+                    content = opt.get().getContent();
                 }
             } catch (Exception e) {
                 log.warn("[ReportAgentBuilder] 读取 DB 提示词失败，回退 Java 硬编码: agentCode={}, error={}",
                         agentCode, e.getMessage());
             }
         }
-        return javaFallback;
+        // 专家包前缀注入（与 PromptResolver.resolve() 的注入点一致；无角色/未填写/开关关闭 → 原样返回）
+        if (expertPackageService != null) {
+            String injected = expertPackageService.prepend(agentCode, content);
+            if (injected != null) {
+                content = injected;
+            }
+        }
+        return content;
     }
 
     /**
