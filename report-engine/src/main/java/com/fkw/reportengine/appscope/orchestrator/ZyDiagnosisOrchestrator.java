@@ -219,21 +219,45 @@ public class ZyDiagnosisOrchestrator {
         Mono a2b = Mono.fromRunnable(() -> {
             try {
                 ReActAgent agent = agentBuilder.buildZyMajorInsight();
-                String prompt = buildMajorInsightPrompt(dataContext);
-                Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "m2");
-                ZyMajorInsightOutput out = parseMajorInsight(result);
+                InsightEnsured ensured = null;
+                List<String> lastError = new ArrayList<>();
                 List<Map<String, Object>> aiInsights = new ArrayList<>();
-                if (out.majorInsights() != null) {
-                    for (ZyMajorInsightOutput.MajorInsight mi : out.majorInsights()) {
-                        // 过滤：4 维度至少一项有内容才保留（防空板块伪装 OK）
-                        if (hasAnyInsightText(mi)) {
-                            aiInsights.add(buildInsightMap(mi.majorName(), mi));
+                // 生产问题(卡片5专业解读降级)：模型输出超长(实测19872字符/3专业)被截断或JSON括号失衡 →
+                // 解析失败 → 全 fallback。此处最多重试 1 次，用"精简+JSON完整性"反馈重出
+                // （重试在精简指令下通常产出短输出，延迟可控；并行阶段仍在编排器预算内）。
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    String prompt = buildMajorInsightPrompt(dataContext);
+                    if (!lastError.isEmpty()) {
+                        prompt = prompt + "\n## 上次专业解读解析失败(本次必须修正)\n"
+                                + String.join("; ", lastError)
+                                + "\n请严格精简：thresholdText/subjectBridgeText/careerPathText/riskCheckText 各字段 ≤90~100字，"
+                                + "输出简短合法的 {\"majorInsights\":[...]}，确保括号闭合、字段完整，严禁超长或截断。\n";
+                    }
+                    Msg result = invokeAgent(agent, prompt, sessionUser, sessionPrefix + "m2");
+                    ZyMajorInsightOutput out = parseMajorInsight(result);
+                    aiInsights.clear();
+                    if (out.majorInsights() != null) {
+                        for (ZyMajorInsightOutput.MajorInsight mi : out.majorInsights()) {
+                            // 过滤：4 维度至少一项有内容才保留（防空板块伪装 OK）
+                            if (hasAnyInsightText(mi)) {
+                                aiInsights.add(buildInsightMap(mi.majorName(), mi));
+                            }
                         }
                     }
+                    InsightEnsured tmp = ensureMajorInsights(dataContext, aiInsights);
+                    if (tmp.insights().isEmpty()) {
+                        lastError.add("解析后无有效专业解读(输出可能过长/JSON非法)");
+                        continue;
+                    }
+                    if (tmp.matched() == 0) {
+                        lastError.add("全部专业未命中 AI 解读(输出无效)，需精简重出");
+                        continue;
+                    }
+                    ensured = tmp;
+                    break;
                 }
-                InsightEnsured ensured = ensureMajorInsights(dataContext, aiInsights);
-                if (ensured.insights().isEmpty()) {
-                    throw new IllegalStateException("专业解读无数据专业可渲染");
+                if (ensured == null) {
+                    throw new IllegalStateException("专业解读解析失败(重试已尽力): " + String.join("; ", lastError));
                 }
                 ai.put("majorInsights", ensured.insights());
                 // 审计：存在兜底即记 FALLBACK（majorInsights 仍完整渲染，meta 与渲染数据分离）
@@ -242,7 +266,7 @@ public class ZyDiagnosisOrchestrator {
                         ensured.matched() + ensured.fallback(), aiInsights.size(),
                         ensured.matched(), ensured.fallback(), ensured.ignored());
             } catch (Exception e) {
-                log.warn("[ZyDiagnosis] 2b专业解读降级: {}", e.getMessage(), e);
+                log.warn("[ZyDiagnosis] 2b专业解读降级(重试已尽力): {}", e.getMessage(), e);
                 // 整体失败/超时/解析失败：为所有数据专业写入通用兜底，保证卡片5 不空
                 InsightEnsured ensured = ensureMajorInsights(dataContext, Collections.emptyList());
                 if (!ensured.insights().isEmpty()) {
@@ -1224,6 +1248,8 @@ public class ZyDiagnosisOrchestrator {
         sb.append("1. 只输出专业解读JSON，禁止输出任何内部字段名、枚举值或拼音标注。\n");
         sb.append("2. 禁止输出 markdown 残留（**、#、```、| 表格等）、JSON 之外的说明或调试信息。\n");
         sb.append("3. 用词规范无错别字，中文标点统一全角。\n");
+        sb.append("4. **严格控制篇幅**：thresholdText≤90字、subjectBridgeText≤100字、careerPathText≤90字、riskCheckText≤90字；每个专业只用简短要点句，严禁展开成长段落，整个 majorInsights 输出务必精简。\n");
+        sb.append("5. **必须输出完整合法 JSON**：确保所有括号/引号闭合、字段完整无缺失，宁可精简也不要截断；输出会被程序直接解析，JSON 非法即整段作废。\n");
         return sb.toString();
     }
 
