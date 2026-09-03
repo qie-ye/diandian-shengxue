@@ -356,8 +356,11 @@ async function loadDetail() {
 
 function select(role: string) {
   if (role === activeRole.value) return
-  // 切换前把当前编辑内容存入草稿，避免丢失
-  if (detail.value) drafts.value[activeRole.value] = content.value
+  // 仅当当前内容相对已保存内容有改动时才写入草稿（避免丢失未保存编辑）；
+  // 刚保存过的角色不写回，否则其"待保存"角标会被重新点亮（保存完逐个切换仍显示待保存的根因）
+  if (detail.value && content.value !== (detail.value.content || '')) {
+    drafts.value[activeRole.value] = content.value
+  }
   activeRole.value = role
   loadDetail()
 }
