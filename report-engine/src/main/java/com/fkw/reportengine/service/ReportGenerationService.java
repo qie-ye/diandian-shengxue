@@ -1706,8 +1706,8 @@ public class ReportGenerationService {
                 }
                 if ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
                     (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-                    try {
-                        Object parsed = objectMapper.readValue(trimmed, Object.class);
+                    Object parsed = parseJsonStringValue(trimmed);
+                    if (parsed != null) {
                         if (parsed instanceof Map) {
                             Map<String, Object> nestedMap = (Map<String, Object>) parsed;
                             deepParseJsonStrings(nestedMap); // 递归解析嵌套 JSON
@@ -1715,11 +1715,50 @@ public class ReportGenerationService {
                         } else {
                             entry.setValue(parsed);
                         }
-                    } catch (Exception e) {
-                        // 不是 JSON 或解析失败，保持原值
+                    } else {
                         log.debug("[ReportGenerationService] deepParseJsonStrings: 非JSON字符串, key={}", entry.getKey());
                     }
+                } else if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+                    // 模型偶发把整个 JSON 对象再序列化成一个 JSON 字符串（外层带引号、内部 \\n/\\" 为字面量转义），
+                    // 模板取不到子字段导致整块降级。先反序列化外层字符串得到内部 JSON 文本，再递归解析。
+                    try {
+                        String inner = objectMapper.readValue(trimmed, String.class);
+                        Object parsed = parseJsonStringValue(inner);
+                        if (parsed != null) {
+                            if (parsed instanceof Map) {
+                                Map<String, Object> nestedMap = (Map<String, Object>) parsed;
+                                deepParseJsonStrings(nestedMap);
+                                entry.setValue(nestedMap);
+                            } else {
+                                entry.setValue(parsed);
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.debug("[ReportGenerationService] deepParseJsonStrings: 双层JSON字符串解析失败, key={}", entry.getKey());
+                    }
                 }
+            }
+        }
+    }
+
+    /**
+     * 解析 JSON 字符串值，兼容两种模型输出形态：
+     * <ol>
+     *   <li>正常 JSON 文本；</li>
+     *   <li>换行被转义成字面量 {@code \n}（反斜杠+n）的非标形态——Jackson 见 {@code {\\n "key"} 直接报
+     *       "expecting double-quote"，模板取不到子字段导致整块降级。将字面量 {@code \n} 还原为真实换行后再解析。</li>
+     * </ol>
+     * 无法解析返回 null。
+     */
+    private Object parseJsonStringValue(String raw) {
+        try {
+            return objectMapper.readValue(raw, Object.class);
+        } catch (Exception directEx) {
+            try {
+                String normalized = raw.replace("\\n", "\n");
+                return objectMapper.readValue(normalized, Object.class);
+            } catch (Exception normalizeEx) {
+                return null;
             }
         }
     }

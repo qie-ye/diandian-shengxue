@@ -35,17 +35,10 @@ public class AgentPrompt {
 
     /**
      * 角色 Agent 类型（AG-01~05）；业务 Agent 为 NULL（V81 加列）。
-     * <p>专家知识底座（V1.1）按此列决定是否注入对应角色专家包前缀。
+     * <p>专家知识底座（V2 本地文件知识库）按此列决定是否注入角色知识库指引。
      */
     @Column(length = 16)
     private String role;
-
-    /**
-     * 专家包分段注入配置（V136 加列）：JSON 数组，如 ["原则 1","案例 3"]。
-     * NULL/空 = 注入该角色专家包整包（向后兼容）；非空 = 只注入 base（全局约束/导言）+ 所列段（原则/案例块）。
-     */
-    @Column(name = "expert_sections", length = 1024)
-    private String expertSections;
 
     /** 展示名 */
     @Column(name = "agent_name", length = 100)

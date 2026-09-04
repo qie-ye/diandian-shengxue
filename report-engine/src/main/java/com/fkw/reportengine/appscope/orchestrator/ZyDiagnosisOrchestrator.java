@@ -44,6 +44,8 @@ public class ZyDiagnosisOrchestrator {
     private final ObjectMapper objectMapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     private static final Duration AGENT_TIMEOUT = Duration.ofSeconds(45);
+    /** majorInsight 重试预算（ms）：首轮失败后仅当未超此预算才重试，防止并行阶段拖爆外层 180s AI 预算 */
+    private static final long MAJOR_INSIGHT_RETRY_BUDGET_MS = 20_000L;
     private static final String FALLBACK_RATIONALITY = "志愿合理性分析暂不可用。";
     private static final String FALLBACK_EMPLOYMENT  = "就业市场分析暂不可用。";
     private static final String FALLBACK_RECOMMEND   = "录取趋势与总结暂不可用。";
@@ -225,6 +227,7 @@ public class ZyDiagnosisOrchestrator {
                 // 生产问题(卡片5专业解读降级)：模型输出超长(实测19872字符/3专业)被截断或JSON括号失衡 →
                 // 解析失败 → 全 fallback。此处最多重试 1 次，用"精简+JSON完整性"反馈重出
                 // （重试在精简指令下通常产出短输出，延迟可控；并行阶段仍在编排器预算内）。
+                long mStart = System.currentTimeMillis();
                 for (int attempt = 1; attempt <= 2; attempt++) {
                     String prompt = buildMajorInsightPrompt(dataContext);
                     if (!lastError.isEmpty()) {
@@ -245,12 +248,14 @@ public class ZyDiagnosisOrchestrator {
                         }
                     }
                     InsightEnsured tmp = ensureMajorInsights(dataContext, aiInsights);
-                    if (tmp.insights().isEmpty()) {
-                        lastError.add("解析后无有效专业解读(输出可能过长/JSON非法)");
-                        continue;
-                    }
-                    if (tmp.matched() == 0) {
-                        lastError.add("全部专业未命中 AI 解读(输出无效)，需精简重出");
+                    if (tmp.insights().isEmpty() || tmp.matched() == 0) {
+                        lastError.add(tmp.insights().isEmpty()
+                                ? "解析后无有效专业解读(输出可能过长/JSON非法)"
+                                : "全部专业未命中 AI 解读(输出无效)，需精简重出");
+                        // 预算护栏：首轮(含内部重试)已超时预算则不再重试，防止并行阶段拖爆外层 180s AI 预算
+                        if (System.currentTimeMillis() - mStart > MAJOR_INSIGHT_RETRY_BUDGET_MS) {
+                            break;
+                        }
                         continue;
                     }
                     ensured = tmp;

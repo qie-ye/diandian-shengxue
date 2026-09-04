@@ -1,6 +1,7 @@
 package com.fkw.reportengine.appscope.core;
 
 import com.fkw.reportengine.appscope.tools.DataQueryTools;
+import com.fkw.reportengine.appscope.tools.KnowledgeFileTool;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.tool.Toolkit;
@@ -64,10 +65,25 @@ public class AgentScopeConfig {
     }
 
     @Bean
-    public Toolkit reportToolkit(DataQueryTools dataQueryTools) {
+    public Toolkit reportToolkit(DataQueryTools dataQueryTools, KnowledgeFileTool knowledgeFileTool) {
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(dataQueryTools);
-        log.info("[AgentScope] Toolkit registered with DataQueryTools");
+        toolkit.registerTool(knowledgeFileTool);
+        log.info("[AgentScope] Toolkit registered with DataQueryTools + KnowledgeFileTool");
+        return toolkit;
+    }
+
+    /**
+     * 文件知识库专用 Toolkit（仅注册 {@link KnowledgeFileTool}）。
+     *
+     * <p>挂到新链路配置驱动 agent（GenericPromptAgent → AgentScopeModelGateway）的 ReActAgent，
+     * 只开放知识文件寻道能力，不引入 DataQueryTools（避免改变该链路既有的纯提示词→文本行为）。
+     */
+    @Bean
+    public Toolkit knowledgeToolkit(KnowledgeFileTool knowledgeFileTool) {
+        Toolkit toolkit = new Toolkit();
+        toolkit.registerTool(knowledgeFileTool);
+        log.info("[AgentScope] knowledgeToolkit registered with KnowledgeFileTool");
         return toolkit;
     }
 

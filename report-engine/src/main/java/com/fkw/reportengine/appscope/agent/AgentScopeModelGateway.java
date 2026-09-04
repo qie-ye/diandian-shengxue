@@ -4,8 +4,11 @@ import com.fkw.reportengine.appscope.core.RuntimeContextFactory;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -36,6 +39,11 @@ public class AgentScopeModelGateway implements ModelGateway {
 
     private final OpenAIChatModel model;
 
+    /** 文件知识库专用 Toolkit（仅 KnowledgeFileTool；可选注入，无 AgentScope 环境为 null 不影响调用） */
+    @Autowired(required = false)
+    @Qualifier("knowledgeToolkit")
+    private Toolkit knowledgeToolkit;
+
     public AgentScopeModelGateway(OpenAIChatModel model) {
         this.model = model;
     }
@@ -54,13 +62,18 @@ public class AgentScopeModelGateway implements ModelGateway {
             log.debug("[AgentScopeModelGateway] userContent(脱敏截断): {}", sanitize(userContent, 800));
         }
 
-        ReActAgent agent = ReActAgent.builder()
+        var builder = ReActAgent.builder()
                 .name(agentName)
                 .sysPrompt(systemPrompt)
                 .model(model)
-                .maxIters(3)
-                .maxRetries(1)
-                .build();
+                // 文件知识库工具寻道需要 list_files→read_file 的 ReAct 轮次，maxIters 放宽到 6；
+                // 无工具时模型一轮直接出结果，maxIters 只是上限不抬高成本
+                .maxIters(6)
+                .maxRetries(1);
+        if (knowledgeToolkit != null) {
+            builder.toolkit(knowledgeToolkit);
+        }
+        ReActAgent agent = builder.build();
 
         // 会话隔离：每次调用使用唯一 sessionId，并以唯一 sessionUser 作为 AgentScope 记忆维度，
         // 避免同一 userId 连续生成多份报告时会话记忆被复用/串数据（表现为报告内容错乱）。

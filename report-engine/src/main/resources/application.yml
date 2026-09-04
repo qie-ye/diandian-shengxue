@@ -31,6 +31,10 @@ spring:
       boolean_format: true,false
       date_format: yyyy-MM-dd
       datetime_format: yyyy-MM-dd HH:mm:ss
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
   flyway:
     enabled: true
     baseline-on-migrate: true
@@ -144,6 +148,12 @@ diandian:
       stats-min-seconds: 3
       stats-max-seconds: 120
       min-samples: 5
+    # 本地文件知识库（专家知识底座 V2：不引入向量库，知识以 .md 文件维护 + list_files/read_file 工具按需寻道）
+    expert:
+      # 知识库根目录：运维按角色放 AG-01~AG-05/*.md；空 = ${user.dir}/knowledge（目录缺失时回退 classpath 内置模板）
+      base-dir: ${EXPERT_KB_BASE_DIR:}
+      # read_file 单文件读取上限（字符），超限截断提示
+      read-max-bytes: 200000
     minio:
       enabled: true
       endpoint: ${MINIO_ENDPOINT:http://8.130.162.12:9000}

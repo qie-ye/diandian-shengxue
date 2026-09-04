@@ -151,3 +151,46 @@ export async function apiFetchBlob(path: string, opts: RequestOptions = {}): Pro
 
   return await resp.blob()
 }
+
+/**
+ * 上传请求（multipart/form-data，如知识文件上传）。
+ * 鉴权/401/错误处理与 apiFetch 一致；不手动设置 Content-Type（由浏览器带 boundary）。
+ */
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  const token = getToken()
+  const headers: Record<string, string> = {}
+  if (token) headers['Authorization'] = `Bearer ${token}`
+
+  let resp: Response
+  try {
+    resp = await fetch(path, {
+      method: 'POST',
+      headers,
+      body: formData,
+      signal: AbortSignal.timeout(60_000),
+    })
+  } catch (e: any) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      throw new ApiError(-1, '请求超时，请稍后重试')
+    }
+    throw new ApiError(-1, '网络错误，请检查连接')
+  }
+
+  if (resp.status === 401) {
+    clearAuth()
+    window.location.href = '/admin/login'
+    throw new ApiError(401, '登录已过期，请重新登录')
+  }
+
+  if (resp.status >= 400) {
+    const body = await resp.json().catch(() => ({}))
+    throw new ApiError(body?.code || resp.status, body?.message || `请求失败(${resp.status})`, body?.data)
+  }
+
+  const json = await resp.json().catch(() => null)
+  if (!json) return json as T
+  if (json.code !== 0) {
+    throw new ApiError(json.code, json.message || '业务错误', json.data)
+  }
+  return json.data as T
+}

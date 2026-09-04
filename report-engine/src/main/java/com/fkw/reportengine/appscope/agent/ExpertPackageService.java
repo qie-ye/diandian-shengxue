@@ -2,6 +2,9 @@ package com.fkw.reportengine.appscope.agent;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fkw.common.ApiException;
+import com.fkw.common.ErrorCode;
+import com.fkw.reportengine.config.ReportProperties;
 import com.fkw.reportengine.entity.AgentPrompt;
 import com.fkw.reportengine.repository.AgentPromptRepository;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -10,7 +13,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,23 +26,32 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
- * 专家知识底座 · 装载机制（V1.1 步骤②运行时前缀注入）。
+ * 专家知识底座 · 本地文件知识库装载与指引注入（V2 重构）。
  *
- * <p>职责：启动时从 classpath 加载 5 个角色专家包（expert/principles_cases_AG01~05.md，
- * 内容由业务团队按 V1.1 SOP 填写），在 Agent 执行前按该 agent 的 DB role
- * （t_agent_prompt.role，取值 AG-01~05）把对应专家包作为 <b>System Prompt 最前端前缀</b>拼接。
+ * <p><b>背景（V1.1 → V2）</b>：原方案把角色专家包（原则/案例）整体作为 System Prompt 最前端
+ * 前缀注入，每次调用都吃掉全部角色知识，Token 成本固定且大文本下注意力易失焦。按《Java 21 +
+ * AgentScope 轻量级文件知识库落地实施手册》改为<b>文件知识库 + 工具寻道</b>：
+ * <ul>
+ *   <li>角色知识以本地 .md 文件维护（{@code {base-dir}/AG-01..AG-05/*.md}），不引入向量库/RAG 切块；</li>
+ *   <li>正文<b>不再注入</b> System Prompt，只注入紧凑的<b>角色身份 + 知识库寻道指引</b>；</li>
+ *   <li>agent 需要原则/案例/政策/规则时，通过 {@code KnowledgeFileTool} 的
+ *       {@code list_files}/{@code read_file} 按需读取（命中文件才产生 Token）。</li>
+ * </ul>
  *
- * <p><b>配置驱动（红线 #1）</b>：agentCode→role 映射不写死在代码里，而是读 DB role 列；
- * role→专家包 的映射是常量角色集合（AG-01~05），非业务分支。
+ * <p><b>装载</b>：文件系统目录优先（运维可直接改文件 + 热加载），classpath 内置模板
+ * （expert/principles_cases_AGxx.md）兜底（无目录时零行为变化）。
  *
- * <p><b>空壳语义</b>：专家包未填写（含占位符"请填写"）或 agent 未分配角色时原样返回，
- * 零副作用——机制先行，内容由业务团队补齐后自动生效。
+ * <p><b>配置驱动（红线 #1）</b>：agentCode→role 映射读 DB role 列，不写死在代码里；
+ * role→角色名/指引 的映射是常量角色集合（AG-01~05），非业务分支。
  *
- * <p><b>注入点</b>：{@link PromptResolver#resolve(String)}（DB 与 Catalog 两路径的汇聚处），
- * 单点覆盖 GenericPromptAgent / 动态注册 agent / Catalog 兜底；老链路
- * （ReportAgentBuilder 直读 DB 的 zy_*）为后续接入点。
+ * <p><b>空壳语义</b>：角色未分配 / 知识未填写（含占位符"请填写"）/ 注入开关关闭 →
+ * 原样返回，零副作用——机制先行，知识文件补齐后自动生效。
+ *
+ * <p><b>注入点</b>：{@link PromptResolver#resolve(String)}（新链路汇聚处）与
+ * {@link com.fkw.reportengine.appscope.builder.ReportAgentBuilder#zyPrompt}（志愿老链路）。
  */
 @Slf4j
 @Component
@@ -44,28 +60,46 @@ public class ExpertPackageService {
     private static final String RESOURCE_PREFIX = "expert/principles_cases_";
     private static final Set<String> ROLES = Set.of("AG-01", "AG-02", "AG-03", "AG-04", "AG-05");
 
+    /** 角色有序清单（AG-01~05，供加载/重载/状态展示固定顺序） */
+    static final List<String> ROLE_ORDER = List.of("AG-01", "AG-02", "AG-03", "AG-04", "AG-05");
+
+    /** 共享知识伪角色（不绑定具体角色，全局可用，存放于 {base-dir}/SHARED/；不参与指引注入） */
+    public static final String SHARED_ROLE = "SHARED";
+
+    /** 知识桶有序清单：AG-01~05 + 共享（供加载/重载/状态展示） */
+    static final List<String> BUCKET_ORDER = List.of(
+            "AG-01", "AG-02", "AG-03", "AG-04", "AG-05", SHARED_ROLE);
+
+    /** 角色名（有序：AG-01~05，供状态展示/指引文案） */
+    public static final Map<String, String> ROLE_NAMES;
+    static {
+        LinkedHashMap<String, String> m = new LinkedHashMap<>();
+        m.put("AG-01", "升学规划顾问");
+        m.put("AG-02", "班主任");
+        m.put("AG-03", "政策解读员");
+        m.put("AG-04", "结论撰写员");
+        m.put("AG-05", "叙事作者");
+        ROLE_NAMES = Map.copyOf(m);
+    }
+
     /** 空白模板占位标记：含此标记视为"未填写"，不注入 */
     private static final String PLACEHOLDER_MARKER = "请填写";
 
-    /** 角色 → 专家包内容（启动时加载；测试可覆盖） */
+    /** 角色 → 知识内容（启动时加载；测试可覆盖） */
     private final Map<String, String> packages = new ConcurrentHashMap<>();
 
     /** agentCode → role（30s 缓存；与 PromptResolver 的 30s resolve 缓存节奏一致） */
     private final com.github.benmanes.caffeine.cache.Cache<String, String> roleCache =
             Caffeine.newBuilder().maximumSize(200).expireAfterWrite(30, TimeUnit.SECONDS).build();
 
-    /** agentCode → 专家包分段清单（30s 缓存；NULL/空=整包） */
-    private final com.github.benmanes.caffeine.cache.Cache<String, List<String>> sectionsCache =
-            Caffeine.newBuilder().maximumSize(200).expireAfterWrite(30, TimeUnit.SECONDS).build();
+    /** 知识库根目录配置（report.expert.base-dir；可选注入，测试可覆盖） */
+    @Autowired(required = false)
+    private ReportProperties reportProperties;
 
     @Autowired(required = false)
     private AgentPromptRepository agentPromptRepository;
 
-    /** 专家包可写来源（V123 表；NULL 时回退内置模板） */
-    @Autowired(required = false)
-    private com.fkw.reportengine.repository.ExpertPackageRepository expertPackageRepository;
-
-    /** 专家包注入开关的 Redis key（默认开；关=只走 DB 提示词，不注入专家包前缀，用于 A/B 对比） */
+    /** 知识库注入开关的 Redis key（默认开；关 = 不注入角色指引，用于 A/B 对比） */
     public static final String INJECT_ENABLED_REDIS_KEY = "report:config:expert-inject-enabled";
 
     @Autowired(required = false)
@@ -95,39 +129,108 @@ public class ExpertPackageService {
                 log.warn("[ExpertPackage] 写入注入开关失败: {}", e.getMessage());
             }
         }
-        log.info("[ExpertPackage] 专家包注入开关 -> {}", enabled ? "开启" : "关闭");
+        log.info("[ExpertPackage] 知识库指引注入开关 -> {}", enabled ? "开启" : "关闭");
         return isInjectEnabled();
     }
 
     @PostConstruct
     public void load() {
-        for (String role : ROLES) {
-            String content = loadEffective(role);
-            packages.put(role, content == null ? "" : content);
-            log.info("[ExpertPackage] 专家包加载: {} 来源={} ({} 字符, 含占位符={})", role, sourceOf(role),
+        for (String bucket : BUCKET_ORDER) {
+            String content = loadEffective(bucket);
+            packages.put(bucket, content == null ? "" : content);
+            log.info("[ExpertPackage] 知识加载: {} 来源={} ({} 字符, 含占位符={})", bucket, sourceOf(bucket),
                     content == null ? 0 : content.length(),
                     content != null && content.contains(PLACEHOLDER_MARKER));
         }
     }
 
-    /** 生效内容：DB 非空优先，否则内置模板（classpath） */
+    /** 生效内容：文件系统目录优先，否则内置模板（classpath） */
     private String loadEffective(String role) {
-        if (expertPackageRepository != null) {
-            try {
-                var row = expertPackageRepository.findByRole(role);
-                if (row.isPresent() && row.get().getContent() != null && !row.get().getContent().isBlank()) {
-                    return row.get().getContent().trim();
-                }
-            } catch (Exception e) {
-                log.warn("[ExpertPackage] DB 读取失败(回退内置模板): role={} error={}", role, e.getMessage());
-            }
+        String fromFile = fileContent(role);
+        if (fromFile != null) {
+            return fromFile;
         }
         return builtinContent(role);
     }
 
+    /** 文件系统知识库：{base-dir}/{role}/*.md（文件名排序合并为一个逻辑包）；目录缺失/空返回 null */
+    private String fileContent(String role) {
+        Path roleDir = resolveRoleDir(role);
+        if (roleDir == null || !Files.isDirectory(roleDir)) {
+            return null;
+        }
+        List<String> parts = new ArrayList<>();
+        try (Stream<Path> s = Files.list(roleDir)) {
+            List<Path> files = s.filter(Files::isRegularFile)
+                    .filter(ExpertPackageService::isTextKnowledgeFile)
+                    .sorted()
+                    .toList();
+            for (Path f : files) {
+                try {
+                    String c = Files.readString(f, StandardCharsets.UTF_8).trim();
+                    if (!c.isEmpty()) {
+                        parts.add(c);
+                    }
+                } catch (IOException e) {
+                    log.warn("[ExpertPackage] 知识文件读取失败(跳过): {} error={}", f, e.getMessage());
+                }
+            }
+        } catch (IOException e) {
+            log.warn("[ExpertPackage] 知识目录读取失败: {} error={}", roleDir, e.getMessage());
+        }
+        if (parts.isEmpty()) {
+            return null;
+        }
+        return String.join("\n\n", parts);
+    }
+
+    /** 角色知识文件数（status 观测用） */
+    private int fileCountOf(String role) {
+        return fileNamesOf(role).size();
+    }
+
+    /** 角色目录下的知识文件名（排序；无目录返回空） */
+    private List<String> fileNamesOf(String role) {
+        Path roleDir = resolveRoleDir(role);
+        if (roleDir == null || !Files.isDirectory(roleDir)) {
+            return List.of();
+        }
+        try (Stream<Path> s = Files.list(roleDir)) {
+            return s.filter(Files::isRegularFile)
+                    .filter(ExpertPackageService::isTextKnowledgeFile)
+                    .map(p -> p.getFileName().toString())
+                    .sorted()
+                    .toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    private static boolean isTextKnowledgeFile(Path p) {
+        String n = p.getFileName().toString().toLowerCase();
+        return n.endsWith(".md") || n.endsWith(".txt") || n.endsWith(".json") || n.endsWith(".csv");
+    }
+
+    private Path resolveRoleDir(String role) {
+        String base = baseDir();
+        if (base == null || base.isBlank()) {
+            return null;
+        }
+        return Path.of(base).toAbsolutePath().normalize().resolve(role);
+    }
+
+    private String baseDir() {
+        if (reportProperties != null && reportProperties.getExpert() != null
+                && reportProperties.getExpert().getBaseDir() != null
+                && !reportProperties.getExpert().getBaseDir().isBlank()) {
+            return reportProperties.getExpert().getBaseDir();
+        }
+        // 默认 ${user.dir}/knowledge
+        return Path.of(System.getProperty("user.dir"), "knowledge").toString();
+    }
+
     /** 内置模板内容（classpath resources/expert/*.md）。
-     *  <p>文件名为无连字符的 AG01~AG05（V1.1 §步骤①规格），角色常量为 AG-01~AG-05，
-     *  拼接文件名时去掉连字符，避免路径不匹配导致内置模板静默缺失。 */
+     *  <p>文件名为无连字符的 AG01~AG05，角色常量为 AG-01~AG-05，拼接文件名时去掉连字符。 */
     private String builtinContent(String role) {
         String file = RESOURCE_PREFIX + (role == null ? role : role.replace("-", "")) + ".md";
         try (var in = getClass().getClassLoader().getResourceAsStream(file)) {
@@ -142,53 +245,193 @@ public class ExpertPackageService {
         }
     }
 
-    /** 当前生效内容（DB 或内置模板） */
+    /** 当前生效内容（文件系统或内置模板） */
     public String contentFor(String role) {
         return packages.get(role);
     }
 
-    /** 当前来源：db=管理端已编辑，builtin=内置模板 */
+    /** 当前来源：file=文件系统知识库，builtin=内置模板，none=均缺失 */
     public String sourceOf(String role) {
-        if (expertPackageRepository != null) {
-            try {
-                var row = expertPackageRepository.findByRole(role);
-                if (row.isPresent() && row.get().getContent() != null && !row.get().getContent().isBlank()) {
-                    return "db";
-                }
-            } catch (Exception ignored) {
-                // 读取失败按内置处理
-            }
+        if (fileContent(role) != null) {
+            return "file";
         }
-        return "builtin";
+        return builtinContent(role) != null ? "builtin" : "none";
     }
 
-    /** 内置模板内容（管理端"查看内置模板"） */
+    /** 内置模板内容（查看内置模板） */
     public String builtinOf(String role) {
         return builtinContent(role);
     }
 
-    /** 管理端保存/重置后热重载单角色专家包（无需重启） */
+    /** 重载单角色知识（文件/内置重读，无需重启） */
     public void reloadRole(String role) {
         String content = loadEffective(role);
         packages.put(role, content == null ? "" : content);
-        log.info("[ExpertPackage] 专家包重载: role={} 来源={} ({} 字符)", role, sourceOf(role),
+        log.info("[ExpertPackage] 角色知识重载: role={} 来源={} ({} 字符)", role, sourceOf(role),
                 content == null ? 0 : content.length());
     }
 
+    /** 重载全部知识桶（角色 + 共享；管理端运维 reload） */
+    public void reloadAll() {
+        for (String bucket : BUCKET_ORDER) {
+            reloadRole(bucket);
+        }
+    }
+
+    /** 知识库状态（管理端 status 观测：来源/文件数/文件清单/字符数/是否注入指引 + 根目录 + 注入开关） */
+    public Map<String, Object> status() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String bucket : BUCKET_ORDER) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("role", bucket);
+            m.put("roleName", SHARED_ROLE.equals(bucket) ? "共享知识（全局）" : ROLE_NAMES.get(bucket));
+            m.put("source", sourceOf(bucket));
+            m.put("fileCount", fileCountOf(bucket));
+            m.put("files", fileNamesOf(bucket));
+            String content = packages.get(bucket);
+            m.put("chars", content == null ? 0 : content.length());
+            // 共享知识不参与角色指引注入
+            m.put("injectable", SHARED_ROLE.equals(bucket) ? Boolean.FALSE : isInjectable(content));
+            out.put(bucket, m);
+        }
+        out.put("baseDir", baseDir());
+        out.put("injectEnabled", isInjectEnabled());
+        return out;
+    }
+
+    private boolean isInjectable(String content) {
+        return content != null && !content.isBlank() && !content.contains(PLACEHOLDER_MARKER);
+    }
+
+    // ============================================================
+    //  知识文件维护：上传 / 在线编辑 / 导出（管理端运维页配套）
+    // ============================================================
+
+    /** 上传/编辑仅支持 Markdown 文件 */
+    private static final String UPLOAD_EXTENSION = ".md";
+    /** 上传单文件大小上限（字节） */
+    private static final long MAX_UPLOAD_BYTES = 1_000_000L;
+
+    /** 保存上传的 .md 知识文件到 {base-dir}/{role}/；随后热重载该角色 */
+    public String saveUploadedFile(String role, String originalName, byte[] content) {
+        String fileName = sanitizeFileName(originalName);
+        if (fileName == null) {
+            throw new ApiException(ErrorCode.PARAM_INVALID,
+                    "文件名非法：仅支持 .md 文件，且文件名不含路径/非法字符");
+        }
+        if (content == null || content.length == 0) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "文件内容为空");
+        }
+        if (content.length > MAX_UPLOAD_BYTES) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "文件超过 1MB 上限");
+        }
+        writeRoleFile(role, fileName, content);
+        reloadRole(role);
+        return fileName;
+    }
+
+    /** 在线编辑/新建 .md 知识文件（覆盖写入）；随后热重载该角色 */
+    public String saveFile(String role, String fileName, String content) {
+        String safeName = sanitizeFileName(fileName);
+        if (safeName == null) {
+            throw new ApiException(ErrorCode.PARAM_INVALID,
+                    "文件名非法：仅支持 .md 文件，且文件名不含路径/非法字符");
+        }
+        if (content == null) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "文件内容不能为空");
+        }
+        writeRoleFile(role, safeName, content.getBytes(StandardCharsets.UTF_8));
+        reloadRole(role);
+        return safeName;
+    }
+
+    /** 导出角色知识：文件系统合并内容优先，无则内置模板；均无返回 null */
+    public String exportRole(String role) {
+        checkRole(role);
+        return loadEffective(role);
+    }
+
+    /** 读取指定角色的 .md 知识文件内容（在线编辑预填）；文件不存在返回 null */
+    public String readFileContent(String role, String fileName) {
+        checkRole(role);
+        String safeName = sanitizeFileName(fileName);
+        if (safeName == null) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "文件名非法：仅支持 .md 文件");
+        }
+        Path roleDir = resolveRoleDir(role);
+        if (roleDir == null || !Files.isDirectory(roleDir)) {
+            return null;
+        }
+        try {
+            Path target = roleDir.resolve(safeName).normalize();
+            if (!target.startsWith(roleDir) || !Files.isRegularFile(target)) {
+                return null;
+            }
+            return Files.readString(target, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new ApiException(ErrorCode.INTERNAL_ERROR, "读取知识文件失败: " + e.getMessage());
+        }
+    }
+
+    private void writeRoleFile(String role, String fileName, byte[] content) {
+        checkRole(role);
+        Path roleDir = resolveRoleDir(role);
+        if (roleDir == null) {
+            throw new ApiException(ErrorCode.CONFIG_INVALID, "知识库根目录未配置（report.expert.base-dir）");
+        }
+        try {
+            Files.createDirectories(roleDir);
+            Path target = roleDir.resolve(fileName).normalize();
+            if (!target.startsWith(roleDir)) {
+                throw new ApiException(ErrorCode.PARAM_INVALID, "文件名非法（路径穿越被拒绝）");
+            }
+            Files.write(target, content);
+            log.info("[ExpertPackage] 知识文件写入: role={} file={} bytes={}", role, fileName, content.length);
+        } catch (IOException e) {
+            throw new ApiException(ErrorCode.INTERNAL_ERROR, "知识文件写入失败: " + e.getMessage());
+        }
+    }
+
+    private void checkRole(String role) {
+        if (role == null || (!ROLE_ORDER.contains(role) && !SHARED_ROLE.equals(role))) {
+            throw new ApiException(ErrorCode.PARAM_INVALID, "无效角色: " + role + "（应为 AG-01~AG-05 或 SHARED）");
+        }
+    }
+
+    /** 文件名消毒：取最后一段、去非法字符、仅允许 .md；非法返回 null */
+    static String sanitizeFileName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String base = name.replace('\\', '/');
+        int slash = base.lastIndexOf('/');
+        String file = (slash >= 0 ? base.substring(slash + 1) : base).trim();
+        String cleaned = file.replaceAll("[^\\p{L}\\p{N}._\\-]", "_");
+        if (cleaned.isEmpty() || cleaned.equals(".") || cleaned.equals("..")) {
+            return null;
+        }
+        if (!cleaned.toLowerCase().endsWith(UPLOAD_EXTENSION)) {
+            return null;
+        }
+        return cleaned;
+    }
+
     /**
-     * 注入专家包前缀。
+     * 注入角色知识库指引（TOOL_GUIDANCE 模式）。
      *
-     * <p>无角色 / 专家包未填写（含占位符）/ 加载失败 → 原样返回，零副作用。
+     * <p>不再把原则/案例正文整体注入；无角色 / 知识未填写（含占位符）/ 开关关闭 →
+     * 原样返回，零副作用。注入内容为紧凑的角色身份 + 知识库寻道指引，引导 agent 调
+     * {@code list_files}/{@code read_file} 按需读取。
      *
      * @param agentCode    agent 编码（用于查 DB role）
      * @param systemPrompt 已解析的 System Prompt
-     * @return 注入专家包后的 System Prompt（无注入时原样）
+     * @return 注入指引后的 System Prompt（无注入时原样）
      */
     public String prepend(String agentCode, String systemPrompt) {
         if (agentCode == null || systemPrompt == null || systemPrompt.isBlank()) {
             return systemPrompt;
         }
-        // A/B 对比开关：关闭则只走 DB 提示词，不注入专家包前缀
+        // A/B 对比开关：关闭则只走 DB 提示词，不注入角色指引
         if (!isInjectEnabled()) {
             return systemPrompt;
         }
@@ -197,28 +440,37 @@ public class ExpertPackageService {
             return systemPrompt;
         }
         String pkg = packages.get(role);
-        if (pkg == null || pkg.isBlank() || pkg.contains(PLACEHOLDER_MARKER)) {
+        if (!isInjectable(pkg)) {
             return systemPrompt; // 空白/未填写模板不注入
         }
-        // 分段注入（V136）：agent 配置了 expert_sections 则只注入 base+所选段；未配置=整包（向后兼容）
-        List<String> sections = resolveSections(agentCode);
-        String toInject = (sections == null || sections.isEmpty()) ? pkg : selectSections(pkg, sections);
-        if (toInject == null || toInject.isBlank()) {
-            return systemPrompt;
-        }
-        String combined = toInject + "\n\n" + systemPrompt;
-        log.info("[ExpertPackage] 注入专家包 agent={} role={} 分段={} pkgLen={}->{} sysLen={}", agentCode, role,
-                sections == null ? "整包" : sections, pkg.length(), toInject.length(), systemPrompt.length());
+        String guidance = guidanceFor(role);
+        String combined = guidance + "\n\n" + systemPrompt;
+        log.info("[ExpertPackage] 注入知识库指引 agent={} role={} guidanceLen={} sysLen={}", agentCode, role,
+                guidance.length(), systemPrompt.length());
         return combined;
     }
 
-    /** 测试/运维覆盖：手工注册某角色专家包（如内容热更后需重启或调本方法） */
+    /** 角色身份 + 知识库寻道指引（常量文案，非业务分支） */
+    private String guidanceFor(String role) {
+        String label = ROLE_NAMES.getOrDefault(role, role);
+        return "## 角色知识库\n"
+                + "你的角色：" + role + "（" + label + "）。\n"
+                + "涉及【核心原则 / 高价值案例 / 政策规则】等角色知识时，必须遵循：\n"
+                + "1. 先调用 list_files 查看知识库中可用的知识文件（含本角色目录 " + role + "/ 与共享目录 "
+                + SHARED_ROLE + "/）；\n"
+                + "2. 再调用 read_file 按需读取与问题最相关的文件（相对路径形如 " + role + "/xxx.md 或 "
+                + SHARED_ROLE + "/xxx.md），严格依据文档内容回答，禁止编造文档中未提及的内容；\n"
+                + "3. 共享目录（" + SHARED_ROLE + "/）的知识对所有角色可用，与角色知识同等效力；\n"
+                + "4. 禁止一次性盲目读取所有文件，只读取必要的最小文件集合。";
+    }
+
+    /** 测试/运维覆盖：手工注册某角色知识（如测试注入真实内容） */
     void registerPackage(String role, String content) {
         if (role == null || content == null) return;
         packages.put(role, content);
     }
 
-    /** 已加载专家包数量（测试/观测用） */
+    /** 已加载角色数量（测试/观测用） */
     int packageCount() {
         return packages.size();
     }
@@ -226,6 +478,11 @@ public class ExpertPackageService {
     /** 测试注入仓库（无 Spring 上下文时） */
     void setAgentPromptRepository(AgentPromptRepository repository) {
         this.agentPromptRepository = repository;
+    }
+
+    /** 测试注入知识库根目录配置 */
+    void setReportProperties(ReportProperties props) {
+        this.reportProperties = props;
     }
 
     private String resolveRole(String agentCode) {
@@ -247,37 +504,10 @@ public class ExpertPackageService {
     }
 
     // ============================================================
-    //  专家包分段注入（V136）
+    //  专家包分段解析（V136 保留，供未来 HYBRID 模式复用；当前 TOOL_GUIDANCE 路径不使用）
     // ============================================================
 
     private static final ObjectMapper SECTION_MAPPER = new ObjectMapper();
-
-    /** 读取 agent 的专家包分段配置（DB t_agent_prompt.expert_sections，JSON 数组；NULL/空=整包） */
-    private List<String> resolveSections(String agentCode) {
-        List<String> cached = sectionsCache.getIfPresent(agentCode);
-        if (cached != null) {
-            return cached;
-        }
-        if (agentPromptRepository == null) {
-            return null;
-        }
-        try {
-            String raw = agentPromptRepository.findByAgentCode(agentCode)
-                    .map(AgentPrompt::getExpertSections).orElse(null);
-            List<String> sections = null;
-            if (raw != null && !raw.isBlank()) {
-                List<String> parsed = parseSectionList(raw);
-                if (parsed != null && !parsed.isEmpty()) {
-                    sections = parsed;
-                }
-            }
-            sectionsCache.put(agentCode, sections);
-            return sections;
-        } catch (Exception e) {
-            log.warn("[ExpertPackage] 分段配置解析失败(忽略,按整包): agent={} error={}", agentCode, e.getMessage());
-            return null;
-        }
-    }
 
     /** 解析 expert_sections JSON 数组（如 ["原则 1","案例 3"]）；非法/空返回 null（整包） */
     static List<String> parseSectionList(String raw) {

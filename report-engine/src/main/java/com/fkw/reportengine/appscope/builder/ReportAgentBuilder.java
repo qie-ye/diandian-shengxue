@@ -8,6 +8,7 @@ import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -52,7 +53,8 @@ public class ReportAgentBuilder {
     }
 
     @Autowired
-    public ReportAgentBuilder(AgentScopeConfig config, OpenAIChatModel model, Toolkit toolkit,
+    public ReportAgentBuilder(AgentScopeConfig config, OpenAIChatModel model,
+                              @Qualifier("reportToolkit") Toolkit toolkit,
                               ProvinceRuleService provinceRuleService) {
         this.maxIters = config.getMaxIters();
         this.model = model;

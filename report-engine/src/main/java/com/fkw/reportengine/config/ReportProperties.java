@@ -83,6 +83,10 @@ public class ReportProperties {
     @Max(3600)
     private Integer overrideSeconds;
 
+    /** 本地文件知识库（轻量级：不引入向量库，知识以 .md 文件维护，agent 经 list_files/read_file 工具按需寻道读取） */
+    @Valid
+    private ExpertKbConfig expert = new ExpertKbConfig();
+
     @Data
     public static class GrayConfig {
         /** 默认灰度比例 */
@@ -160,5 +164,17 @@ public class ReportProperties {
         @Min(1)
         @Max(300)
         private int uploadTimeoutSeconds = 30;
+    }
+
+    /** 本地文件知识库配置（report.expert.*，对应 ExpertPackageService / KnowledgeFileTool） */
+    @Data
+    public static class ExpertKbConfig {
+        /** 知识库根目录：运维直接按角色放 AG-01~AG-05/*.md。空 = ${user.dir}/knowledge（目录缺失时回退 classpath 内置模板） */
+        private String baseDir = "";
+
+        /** read_file 单文件读取上限（字符），超限截断并提示，防大文件撑爆上下文 */
+        @Min(1024)
+        @Max(5_000_000)
+        private int readMaxBytes = 200_000;
     }
 }
