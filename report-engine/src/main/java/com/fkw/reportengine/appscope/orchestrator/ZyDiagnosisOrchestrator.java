@@ -2,6 +2,7 @@ package com.fkw.reportengine.appscope.orchestrator;
 
 import com.fkw.common.ErrorCode;
 import com.fkw.common.ApiException;
+import com.fkw.reportengine.appscope.agent.ExpertPackageService;
 import com.fkw.reportengine.appscope.builder.ReportAgentBuilder;
 import com.fkw.reportengine.appscope.core.AgentScopeConfig;
 import com.fkw.reportengine.client.DataAssetClient;
@@ -66,6 +67,10 @@ public class ZyDiagnosisOrchestrator {
      * AI 阶段整体反而更快收敛在预算内。轻载单份报告无竞争，行为与改动前完全一致。
      */
     private final Semaphore aiConcurrency;
+
+    /** 专家知识底座（可选）：知识库开关开启时，给每个 zy agent 的用户消息前置"先调工具"指令（用户消息级指令模型遵循度最高，探针已验证） */
+    @Autowired(required = false)
+    private ExpertPackageService expertPackageService;
 
     public ZyDiagnosisOrchestrator(ReportAgentBuilder agentBuilder, DataAssetClient dataAssetClient) {
         this(agentBuilder, dataAssetClient, null);
@@ -506,6 +511,21 @@ public class ZyDiagnosisOrchestrator {
         return note != null ? note.toString() : null;
     }
 
+    /** 知识库开关开启时，前置到 zy agent 用户消息的"先调工具"指令（用户消息级指令，模型遵循度最高） */
+    private static final String KNOWLEDGE_STEP_PROMPT =
+            "【知识库要求（必须执行）】\n"
+            + "在生成最终 JSON 之前，你必须先调用 list_files 查看知识库中可用的知识文件，"
+            + "再用 read_file 读取本角色专家包中与当前任务最相关的文件（相对路径形如 AG-01/xxx.md 或 SHARED/xxx.md），"
+            + "严格依据专家包原则作答后再输出。禁止跳过工具调用直接凭通用经验输出。\n\n";
+
+    /** 知识库开关开启时给用户消息前置工具调用指令；关闭时原样返回（不影响开关关闭场景）。 */
+    private String maybePrependKnowledgeStep(String prompt) {
+        if (expertPackageService != null && expertPackageService.isInjectEnabled()) {
+            return KNOWLEDGE_STEP_PROMPT + prompt;
+        }
+        return prompt;
+    }
+
     /**
      * 调用 Agent 并自动重试。
      *
@@ -515,6 +535,7 @@ public class ZyDiagnosisOrchestrator {
      * @param sessionId   会话 ID（已含 taskId 前缀，每次生成唯一）
      */
     private Msg invokeAgent(ReActAgent agent, String prompt, String sessionUser, String sessionId) {
+        String userContent = maybePrependKnowledgeStep(prompt);
         // LLM 偶发失败（超时/网络抖动/限流）自动重试 1 次，降低单点故障导致的降级概率
         for (int attempt = 1; attempt <= 2; attempt++) {
             // 并发护栏：公平地获取一个 DeepSeek 调用许可，防止并发的多份报告把端点打满后
@@ -532,7 +553,7 @@ public class ZyDiagnosisOrchestrator {
             }
             try {
                 final int curAttempt = attempt;
-                Msg result = agent.call(List.of(new UserMessage(prompt)),
+                Msg result = agent.call(List.of(new UserMessage(userContent)),
                         RuntimeContextFactory.create(sessionUser, sessionId + "_a" + attempt))
                     .timeout(AGENT_TIMEOUT)
                     .onErrorResume(e -> {

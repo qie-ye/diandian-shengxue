@@ -74,7 +74,8 @@ public class KnowledgeFileTool {
                     .filter(Files::isRegularFile)
                     .filter(KnowledgeFileTool::isTextFile)
                     .map(root::relativize)
-                    .map(Path::toString)
+                    // 统一正斜杠（Windows Path::toString 用反斜杠，与指引示例/跨平台一致）
+                    .map(p -> p.toString().replace('\\', '/'))
                     .sorted()
                     .toList();
             if (files.isEmpty()) {
@@ -97,7 +98,8 @@ public class KnowledgeFileTool {
             return "错误：知识库根目录未配置。";
         }
         try {
-            Path target = root.resolve(relativePath).normalize();
+            // 兼容反斜杠输入（Windows 用户/旧输出），统一按正斜杠解析
+            Path target = root.resolve(relativePath.replace('\\', '/')).normalize();
             // 安全防范：防止使用 ../ 越权读取知识库目录以外的敏感系统文件
             if (!target.startsWith(root)) {
                 log.warn("[KnowledgeFileTool] read_file 越权路径被拒: {}", relativePath);

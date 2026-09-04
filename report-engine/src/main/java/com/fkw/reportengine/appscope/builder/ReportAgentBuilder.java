@@ -196,8 +196,8 @@ public class ReportAgentBuilder {
                 2. 严格区分: "志愿"=一个院校/院校专业组(数量上限见配额); "专业"=志愿内部选择的具体学科(每志愿最多可报数量见配额)。统计志愿数量一律按志愿(院校/院校专业组)计数
                 3. 绝对禁止把专业数量当作志愿数量、或把志愿数量当作专业数量。分析"志愿是否填满""梯度是否科学"均以省份配额中的志愿总数为基准
                 4. 若下方未给出明确配额, 才可基于通用常识分析, 但必须标注"按通用常识, 仅供参考"
-                """) + batchSuffix + skillForProvince(dataContext);
-        return buildAgentZy("zy-rationality", sys, 1);
+                """ + knowledgeToolStep()) + batchSuffix + skillForProvince(dataContext);
+        return buildAgentZy("zy-rationality", sys, 4, true);
     }
 
     public ReActAgent buildZyEmployment() {
@@ -238,8 +238,8 @@ public class ReportAgentBuilder {
                 3. employmentFallback 是必填字段，每个专业必须输出一条（数据完整的也要原样填入，缺失的必须估算）
                 4. 严禁在JSON外输出markdown标记或解释文字
                 5. 薪酬估算值必须符合国内毕业生真实水平：本科应届起薪年薪不高于 12 万，专科/高职应届起薪年薪不高于 8 万；院校所在城市仅作区间内微调依据，不得据此突破上限
-                """);
-        return buildAgentZy("zy-employment", sys, 1);
+                """ + knowledgeToolStep());
+        return buildAgentZy("zy-employment", sys, 4, true);
     }
 
     public ReActAgent buildZyMajorInsight() {
@@ -263,8 +263,8 @@ public class ReportAgentBuilder {
                 2. 条件数据缺失（null）时，对应解读基于该专业通用门槛撰写，并避免断言考生个人数据
                 3. 定量数据（薪资/就业率/行业占比）一律不输出，由数据服务提供
                 4. 严禁在JSON外输出markdown标记或解释文字
-                """);
-        return buildAgentZy("zy-major-insight", sys, 1);
+                """ + knowledgeToolStep());
+        return buildAgentZy("zy-major-insight", sys, 4, true);
     }
 
     public ReActAgent buildZyRecommend(Map<String, Object> dataContext) {
@@ -304,8 +304,21 @@ public class ReportAgentBuilder {
                 1. 必须先依据下方【高考招生规则】中的"志愿填报配额"判定该考生所在省份本批次允许填报的志愿总数与每志愿可报专业数
                 2. "志愿"=一个院校/院校专业组(数量上限见配额); "专业"=志愿内部选择的具体学科。统计志愿数量一律按志愿(院校/院校专业组)计数
                 3. 绝对禁止把专业数量当作志愿数量、或把志愿数量当作专业数量。涉及志愿数/专业数的表述(如"共填报X个志愿""每志愿可报Y个专业")必须与省份配额和志愿表实际一致
-                """) + skillForProvince(dataContext);
+                """ + knowledgeToolStep()) + skillForProvince(dataContext);
         return buildAgentZy("zy-recommend", sys, 4, true);
+    }
+
+    /**
+     * 知识库工具调用第一步（V2 文件知识库，配置驱动）：
+     * 仅当系统提示含「角色知识库（强制使用）」（= 知识库开关开启时由 ExpertPackageService 注入该指引块）才强制先调工具再输出；
+     * 开关关闭时不注入指引块 → 本步条件不成立，行为与历史一致（不影响开关关闭场景）。
+     */
+    private String knowledgeToolStep() {
+        return """
+
+                ## 知识库工具调用（仅当系统提示含「角色知识库（强制使用）」时强制执行）
+                如果系统提示中包含「角色知识库（强制使用）」：在输出最终 JSON 之前，你必须先调用 list_files 查看知识库，再用 read_file 读取本角色专家包中与当前任务最相关的文件（相对路径形如 AG-01/xxx.md 或 SHARED/xxx.md），严格依据专家包原则作答。禁止跳过工具调用直接凭通用经验输出；在引用知识库的同时，仍须严格遵守本提示词上方的数据铁律与字段约束。
+                """;
     }
 
     /**

@@ -5,6 +5,7 @@ import com.fkw.common.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fkw.reportengine.appscope.agent.AgentConfig;
 import com.fkw.reportengine.appscope.agent.AiResult;
+import com.fkw.reportengine.appscope.agent.ExpertPackageService;
 import com.fkw.reportengine.appscope.agent.ReportContext;
 import com.fkw.reportengine.appscope.bridge.AgentScopeBridge;
 import com.fkw.reportengine.appscope.orchestrator.GenericAgentOrchestrator;
@@ -127,6 +128,10 @@ public class ReportGenerationService {
     /** 内容兜底失败人工干预站内信服务（可选，缺失不阻断） */
     @Autowired(required = false)
     private ReportInterventionService interventionService;
+
+    /** 专家知识底座（可选）：知识库注入开关参与幂等键（A/B 隔离——切开关 → 生成新报告） */
+    @Autowired(required = false)
+    private ExpertPackageService expertPackageService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final TemplateRenderer templateRenderer;
@@ -312,12 +317,16 @@ public class ReportGenerationService {
      * taskId 吞掉（TTL 顺延后窗口达分钟级），本次已并入维度修复。
      */
     private String idempotencyDiscriminator(ReportUserController.GenerateRequest request) {
+        // 知识库注入开关参与生成身份（A/B 隔离）：切开关 → 幂等键变化 → 生成新报告；
+        // 正常用户开关不变 → 去重语义不变（不重复扣费）。
+        String expert = (expertPackageService != null && expertPackageService.isInjectEnabled()) ? "k1" : "k0";
         String hash = snapshotHash(request);
         String title = request.getReportTitle() != null ? request.getReportTitle().trim() : "";
         if (hash.isEmpty() && title.isEmpty()) {
-            return request.getGkInfoId() != null ? "gk" + request.getGkInfoId() : "";
+            String gk = request.getGkInfoId() != null ? "gk" + request.getGkInfoId() : "";
+            return gk.isEmpty() ? expert : gk + ":k:" + expert;
         }
-        return hash + ":t:" + title;
+        return hash + ":t:" + title + ":k:" + expert;
     }
 
     /**
