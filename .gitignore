@@ -52,3 +52,6 @@ start-report-engine.cmd
 # 杂项文件
 文档归档*.rar
 _tmp_check.sh
+
+# reportData 解析对比调试产物
+.cmp/
