@@ -58,3 +58,5 @@ _tmp_check.sh
 
 # README 截图放行
 !docs/screenshots/
+
+!docs/screenshots/*.png
