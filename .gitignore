@@ -55,3 +55,6 @@ _tmp_check.sh
 
 # reportData 解析对比调试产物
 .cmp/
+
+# README 截图放行
+!docs/screenshots/

@@ -6,9 +6,9 @@ spring:
   lifecycle:
     timeout-per-shutdown-phase: 60s     # 优雅停机等待60s
   datasource:
-    url: jdbc:mysql://${DB_HOST:8.130.162.12}:${DB_PORT:3306}/${DB_NAME:fkw_ava}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:fkw_ava}?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
     username: ${DB_USER:root}
-    password: ${DB_PASSWORD:your-db-password}
+    password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: 20
@@ -109,7 +109,7 @@ fkw:
   services:
     data-asset:
       # 远程 SIT 数据服务（score_weight_result/score_rank 等 dataView 在此可用，8082 为旧版不含 score_weight_result）
-      url: ${DATA_ASSET_URL:http://8.130.162.12:8084}
+      url: ${DATA_ASSET_URL:http://localhost:8084}
       timeout: 10000
       api-version: "1.0"
       max-retries: 1
